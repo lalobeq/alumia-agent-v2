@@ -1,30 +1,23 @@
-// This package loads and validates the configuration for the relay agent.
 package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
-// Source is one listener. The agent never dials out. MyLaps T&S is
-// configured with our address and connects to us.
 type Source struct {
-	// Name identifies this listener in logs and on the status page
-	Name string `toml:"name"`
-
-	// Listen is the bind address in host:port form.
+	Name   string `toml:"name"`
 	Listen string `toml:"listen"`
 }
 
-// Store is the local durable buffer. Every passing lands here before
-// any other thing happens. In case internet connection fails.
 type Store struct {
-	// Path is the database file
-	Path string `toml:"path"`
-
-	// RetentionDays refers to how long events are kept in the
-	// local store before being deleted.
-	RetentionDays int `toml:"retention_days"`
+	Path          string `toml:"path"`
+	RetentionDays int    `toml:"retention_days"`
 }
 
 type Duration time.Duration
@@ -53,4 +46,97 @@ type Upload struct {
 
 type Feed struct {
 	IdleTimeout Duration `toml:"idle_timeout"`
+}
+
+type Status struct {
+	Listen   string   `toml:"listen"`
+	Open     bool     `toml:"open"`
+	Endpoint string   `toml:"endpoint"`
+	Interval Duration `toml:"interval"`
+}
+
+type Log struct {
+	Level     string `toml:"level"`
+	Format    string `toml:"format"`
+	File      string `toml:"file"`
+	MaxSizeMB int    `toml:"max_size_mb"`
+	Keep      int    `toml:"keep"`
+}
+
+type Config struct {
+	AgentID string   `toml:"agent_id"`
+	Sources []Source `toml:"sources"`
+	Store   Store    `toml:"store"`
+	Upload  Upload   `toml:"upload"`
+	Feed    Feed     `toml:"feed"`
+	Status  Status   `toml:"status"`
+	Log     Log      `toml:"log"`
+}
+
+func Defaults() Config {
+	return Config{
+		Store: Store{
+			Path:          "alumia-relay-agent.db",
+			RetentionDays: 14,
+		},
+		Upload: Upload{
+			BatchMaxEvents: 200,
+			BatchMaxWait:   Duration(1 * time.Second),
+			Timeout:        Duration(15 * time.Second),
+			RetryMin:       Duration(1 * time.Second),
+			RetryMax:       Duration(60 * time.Second),
+		},
+		Feed: Feed{
+			IdleTimeout: Duration(10 * time.Second),
+		},
+		Status: Status{
+			Listen:   "127.0.0.1:8090",
+			Interval: Duration(30 * time.Second),
+		},
+		Log: Log{
+			Level:     "info",
+			Format:    "text",
+			MaxSizeMB: 10,
+			Keep:      5,
+		},
+	}
+}
+
+const EnvAPIKey = "ALUMIA_UPLOAD_API_KEY"
+
+func Load(path string) (Config, error) {
+	cfg := Defaults()
+
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return cfg, fmt.Errorf("failed to get absolute path of config file %q: %w", path, err)
+	}
+
+	md, err := toml.DecodeFile(abs, &cfg)
+	if err != nil {
+		return cfg, fmt.Errorf("failed to decode config file %s: %w", abs, err)
+	}
+
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		keys := make([]string, len(undecoded))
+		for i, k := range undecoded {
+			keys[i] = k.String()
+		}
+		return cfg, fmt.Errorf("unknown config keys in %s: %s", abs, strings.Join(keys, ", "))
+	}
+	if key := os.Getenv(EnvAPIKey); key != "" {
+		cfg.Upload.APIKey = key
+	}
+	dir := filepath.Dir(abs)
+	cfg.Store.Path = resolve(dir, cfg.Store.Path)
+	cfg.Log.File = resolve(dir, cfg.Log.File)
+
+	return cfg, nil
+}
+
+func resolve(base, path string) string {
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(base, path)
 }
