@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code map — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html" class="here">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-main.html">main</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Code map</p>
+  <h1>Every file, and what it is for</h1>
+  <p class="lede">
+    The repository as it stands, plus the directories the remaining phases will add. Two Go files
+    exist. Everything else here is either documentation, vendor material, or a marker for work
+    that has not started.
+  </p>
+</header>
+
+<section>
+  <h2>The tree</h2>
+  <pre><code><b>alumia-agent-v2/</b>
+├── <b>cmd/</b>
+│   └── <b>alumia-relay-agent/</b>
+│       └── main.go            <i>entry point — stub</i>
+├── <b>internal/</b>
+│   └── <b>config/</b>
+│       └── config.go          <i>types, defaults, Load, Validate</i>
+├── <b>docs/</b>
+│   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
+│   ├── <b>wiki/</b>               <i>this document</i>
+│   └── <b>mylaps-docs/</b>        <i>vendor PDFs — not committed</i>
+├── <b>bin/</b>                    <i>build output — not committed</i>
+├── go.mod
+├── go.sum
+├── .gitignore
+├── mentor-prompt.md           <i>how this project is being built</i>
+└── aicode.md                  <i>scratch buffer</i></code></pre>
+  <p class="note">
+    Standard Go layout. <code>cmd/</code> holds executables, one directory per binary;
+    <code>internal/</code> holds packages the Go toolchain will refuse to let anything outside
+    this module import, which is the right default for everything here.
+  </p>
+</section>
+
+<section>
+  <h2>Go source</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Path</th><th>Package</th><th>Status</th><th>Responsibility</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="k"><a href="pkg-main.html">cmd/alumia-relay-agent/main.go</a></td>
+        <td class="k">main</td>
+        <td class="nowrap"><span class="tag stub">Stub</span></td>
+        <td>Process entry point. Eventually: parse the subcommand and flags, load and validate
+            config, wire the stages together, run until a signal, shut down cleanly, choose the
+            exit code. Currently six lines that print <code>Hello, World!</code>.</td>
+      </tr>
+      <tr>
+        <td class="k"><a href="pkg-config.html">internal/config/config.go</a></td>
+        <td class="k">config</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>The whole configuration surface: the struct types the TOML file decodes into, the
+            defaults that decide what is optional, loading with environment override and path
+            resolution, and validation that reports every problem at once.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">
+    That is all of it. Two files, roughly 200 lines. There are no tests yet — the config test
+    file, including one config with three simultaneous faults, is still ahead in Phase 0.
+  </p>
+</section>
+
+<section>
+  <h2>Packages the remaining phases add</h2>
+  <p class="note">
+    Names and boundaries are provisional: a package exists here when its first line of code does,
+    not before. Listed so the shape of the finished tree is visible.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Likely path</th><th>Phase</th><th>Responsibility</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="k">internal/protocol</td><td class="nowrap">1</td>
+        <td>Framing and record parsing for MYLAPS T&amp;S TCP/IP V2, in both directions, plus the
+            error taxonomy that says what is malformed, what is unsupported and what is fatal.</td>
+      </tr>
+      <tr>
+        <td class="k">internal/listener</td><td class="nowrap">2</td>
+        <td>Bind, accept, a goroutine per connection, bounded reads, the idle watchdog, and the
+            acknowledgement path.</td>
+      </tr>
+      <tr>
+        <td class="k">internal/store</td><td class="nowrap">3</td>
+        <td>The durable outbox: append, mark sent, quarantine, prune by retention, and the
+            content-derived identity that makes a repeat harmless.</td>
+      </tr>
+      <tr>
+        <td class="k">internal/upload</td><td class="nowrap">4</td>
+        <td>Batching, the HTTPS client, retry with backoff and jitter, per-event quarantine on
+            rejection.</td>
+      </tr>
+      <tr>
+        <td class="k">internal/status</td><td class="nowrap">extra</td>
+        <td>The loopback HTTP server and the page a human reads to see the thing is working.</td>
+      </tr>
+      <tr>
+        <td class="k">internal/service</td><td class="nowrap">7</td>
+        <td>Windows service integration: install, start, stop, remove, and the lifecycle hooks
+            that drive the same <code>run</code> path.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Everything that is not Go</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Path</th><th>Committed</th><th>What it is</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="k">go.mod</td><td class="nowrap">yes</td>
+        <td>Module <code>github.com/lalobeq/alumia-agent-v2</code>, Go 1.26, one dependency:
+            <code>github.com/BurntSushi/toml</code>. The <code>go</code> directive is a hard
+            minimum, so it is pinned at minor version — <code>go 1.26.1</code> would exclude
+            anyone on an earlier patch for no reason.</td>
+      </tr>
+      <tr>
+        <td class="k">go.sum</td><td class="nowrap">yes</td>
+        <td>Checksums for the one dependency.</td>
+      </tr>
+      <tr>
+        <td class="k">.gitignore</td><td class="nowrap">yes</td>
+        <td>Excludes <code>docs/mylaps-docs/</code>, <code>bin/</code> and <code>*.exe</code>.
+            The vendor PDFs are excluded deliberately — see below.</td>
+      </tr>
+      <tr>
+        <td class="k">docs/plan/</td><td class="nowrap">yes</td>
+        <td>The running record: seven phases with their gates, the decisions and what each one
+            defends against, open questions, and a dated log. Written by the mentor, decided by
+            the author.</td>
+      </tr>
+      <tr>
+        <td class="k">docs/wiki/</td><td class="nowrap">yes</td>
+        <td>This document. Structural rather than chronological — see
+            <a href="index.html">Overview</a>.</td>
+      </tr>
+      <tr>
+        <td class="k">docs/mylaps-docs/</td><td class="nowrap">no</td>
+        <td>Four vendor PDFs, plus a <code>README.md</code> on how to read them. The protocol
+            manual is the only description of the wire format that exists. They are the vendor's
+            and this repository has a public remote, so the directory is git-ignored.</td>
+      </tr>
+      <tr>
+        <td class="k">bin/</td><td class="nowrap">no</td>
+        <td>Build output. Contains <code>alumia-relay-agent</code> locally.</td>
+      </tr>
+      <tr>
+        <td class="k">mentor-prompt.md</td><td class="nowrap">yes</td>
+        <td>The working agreement for how this project is built: the author writes every line,
+            the curriculum of phases and gates, and the list of traps to be named before each
+            piece is written rather than discovered afterwards.</td>
+      </tr>
+      <tr>
+        <td class="k">aicode.md</td><td class="nowrap">untracked</td>
+        <td>A scratch buffer — currently a copy of <code>Validate</code> and
+            <code>checkListenAddr</code> pasted out for review. Not part of the program.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="callout trap">
+    <span class="label">Trap · the vendor PDFs do not extract as text</span>
+    <p>
+      <code>pdftotext</code> exits cleanly, prints something plausible, and silently omits most of
+      the document — three full A4 pages came out as 969 characters, with the field tables
+      rendered as empty bullets. The monospace protocol examples survive; every sentence
+      explaining them, and the parameter appendix naming every key a passing can carry, do not.
+    </p>
+    <p>
+      Render the pages as images instead:
+      <code>pdftoppm -png -r 130 "&lt;file&gt;.pdf" protocol</code>. The failure is silent, which
+      is why it is worth knowing before an hour is spent working from a key list that was never
+      there. Full write-up in <code>docs/mylaps-docs/README.md</code>.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Build and run</h2>
+  <p class="note">
+    There is no Makefile yet — it is a Phase 0 part, and it will define exactly what CI runs.
+    Until then:
+  </p>
+  <pre><code><i># build and run locally</i>
+go build -o bin/alumia-relay-agent ./cmd/alumia-relay-agent
+./bin/alumia-relay-agent
+
+<i># the checks that will become the CI job</i>
+go vet ./...
+go test -race ./...
+
+<i># cross-compile for the target — proves the compiler works, and nothing else</i>
+GOOS=windows GOARCH=amd64 go build -o bin/alumia-relay-agent.exe ./cmd/alumia-relay-agent</code></pre>
+  <div class="callout trap">
+    <span class="label">Trap · cross-compiling is not testing</span>
+    <p>
+      The last command produces an <code>.exe</code> on a Mac and proves only that the code
+      compiles. The Phase 0 gate is deliberately stricter: a <code>windows-latest</code> runner
+      must <em>execute</em> the binary against a real config file and assert on its exit code and
+      output.
+    </p>
+  </div>
+</section>
+
+<footer>
+  <code>docs/wiki/codemap.html</code> ·
+  Deep dives: <a href="pkg-config.html">config</a>, <a href="pkg-main.html">main</a>.
+</footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossary — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-main.html">main</a>
+    <a href="glossary.html" class="here">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Glossary</p>
+  <h1>The words this codebase uses without explaining</h1>
+  <p class="lede">
+    Two vocabularies meet in this program: race timing, which comes from MYLAPS and the sport, and
+    distributed delivery, which comes from the fact that the venue's internet is not to be trusted.
+    Both are used in variable names.
+  </p>
+</header>
+
+<section>
+  <h2>Race timing</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Term</th><th>Means</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Passing</td>
+          <td><b>The unit of data this whole program exists to move.</b> One runner crossing one
+              timing point, once: a chip identifier, a location, and a timestamp. It is an
+              observation of something that has already happened and cannot be requested again —
+              which is the reason for every durability decision here.</td></tr>
+      <tr><td class="k">Chip / transponder</td>
+          <td>The tag on the runner (in a bib, on a shoe) that the mat reads. MYLAPS BibTag is the
+              system in the vendor manuals.</td></tr>
+      <tr><td class="k">Decoder</td>
+          <td>The hardware at the timing point. It reads chips off the mat and reports crossings to
+              Timing &amp; Scoring. It has already done <em>repeat-read filtering</em> — deciding
+              that one runner standing on a mat produces one passing rather than five — before the
+              agent sees anything.</td></tr>
+      <tr><td class="k">Location</td>
+          <td>A named timing point: start, 5K, finish. <b>Location travels on the wire</b>, inside
+              the passing record, which is why the agent's config names ports but not locations,
+              and why one port can serve a whole event.</td></tr>
+      <tr><td class="k">T&amp;S</td>
+          <td>MYLAPS <b>Timing &amp; Scoring</b>, the PC software the decoders report into. It is
+              the agent's only client.</td></tr>
+      <tr><td class="k">Exporter</td>
+          <td>The part of T&amp;S configured to push data out over TCP/IP. It is pointed at an
+              address and port and <b>dials out</b> to the agent, reconnecting on its own. The
+              agent never dials T&amp;S — which is why there is no reconnect backoff in the
+              config.</td></tr>
+      <tr><td class="k">Send ping</td>
+          <td>A T&amp;S exporter setting that keeps the connection audible between passings. The
+              idle watchdog depends on it: without traffic during a quiet stretch, silence and
+              a dead socket are indistinguishable.</td></tr>
+      <tr><td class="k">Timing PC</td>
+          <td>The Windows machine at the venue running T&amp;S — and the agent. Often started by
+              someone who is not the person who configured it, at 6am, in a tent.</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Delivery and durability</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Term</th><th>Means</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Outbox / store</td>
+          <td>The local file on disk holding every passing received, and whether it has been
+              delivered. The seam of the program: the receiving half writes to it, the sending
+              half reads from it, and nothing passes between them in memory.</td></tr>
+      <tr><td class="k">Durable</td>
+          <td>Survives the power being cut at this exact instant. Not "written" — written can mean
+              sitting in an operating-system buffer that a power cut discards. The distinction is
+              the whole of Phase 3.</td></tr>
+      <tr><td class="k">Acknowledgement</td>
+          <td>The reply the agent sends T&amp;S saying a passing was received. <b>It is a promise
+              about durability</b>: once sent, the exporter is free to forget the passing. Sending
+              it before the write is durable turns the promise into a lie that only shows up as a
+              missing runner.</td></tr>
+      <tr><td class="k">At-least-once</td>
+          <td>The delivery guarantee. A passing may reach the server more than once — after a
+              reconnect, a retry, or a crash between the write and the acknowledgement — and never
+              zero times. The alternative, at-most-once, loses data, which is not available here.</td></tr>
+      <tr><td class="k">Content-derived identity</td>
+          <td>An event's identity computed from its own bytes rather than from a counter. It makes
+              a duplicate <em>recognisable</em>, which is what makes at-least-once safe. A
+              generated ID makes the same passing look new the moment a network misbehaves.</td></tr>
+      <tr><td class="k">Idempotent</td>
+          <td>Doing it twice has the same effect as doing it once. What the server's ingest has to
+              be, given at-least-once delivery.</td></tr>
+      <tr><td class="k">Framing</td>
+          <td>Finding message boundaries in a byte stream. TCP delivers bytes, not messages: one
+              <code>Read</code> can return half a message, or two and a half. Every parsing bug
+              that only appears under load starts here.</td></tr>
+      <tr><td class="k">Idle watchdog</td>
+          <td>A timer that closes a connection that has gone <b>silent</b>. Keyed to silence, not
+              to message length — a half-open socket, where the peer is gone but no FIN arrived,
+              looks healthy from the accept side indefinitely.</td></tr>
+      <tr><td class="k">Backoff and jitter</td>
+          <td>Waiting longer after each failed upload, up to a ceiling, with a random offset. The
+              ceiling stops the delay growing to hours; the jitter stops every agent in the fleet
+              retrying on the same second and finishing off a server that was recovering.</td></tr>
+      <tr><td class="k">Poison payload</td>
+          <td>One event the server will never accept, no matter how often it is retried. Without
+              per-event quarantine it blocks every event behind it forever.</td></tr>
+      <tr><td class="k">Quarantine</td>
+          <td>Setting a rejected event aside so the rest of the batch can proceed, keeping it for
+              inspection rather than deleting it.</td></tr>
+      <tr><td class="k">Retention</td>
+          <td>How long delivered passings stay in the local store before pruning —
+              <code>store.retention_days</code>, default 14. Long enough to answer "what did you
+              actually send us on Sunday?".</td></tr>
+      <tr><td class="k">Reconciliation</td>
+          <td>Comparing what the agent sent with what the server holds. Done by <b>matching the
+              sets</b>, never the counts: two counts can agree while both sides hold different
+              events.</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Project vocabulary</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Term</th><th>Means</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Phase</td>
+          <td>One of the seven build stages on the <a href="../plan/index.html">plan page</a>. Each
+              ends at a gate.</td></tr>
+      <tr><td class="k">Gate</td>
+          <td>A specific, demonstrable thing that must be true before the next phase starts. Not
+              passed on a spot check, and not passed by a test that has never been seen to fail.</td></tr>
+      <tr><td class="k">Trap</td>
+          <td>A design mistake with a known consequence, named before the code that would fall into
+              it is written. Both this wiki and the plan page mark them.</td></tr>
+      <tr><td class="k">Session 0</td>
+          <td>The Windows session services run in since Vista. It has no desktop, so a service
+              cannot draw a window — which is why the status display is an HTTP page on loopback
+              rather than a GUI.</td></tr>
+      <tr><td class="k">Soak</td>
+          <td>Running for hours unattended with faults injected on both sides, then comparing the
+              event sets. Phase 6. The evidence that "it worked when I tested it" cannot
+              provide.</td></tr>
+      <tr><td class="k">Fake / harness</td>
+          <td>A stand-in T&amp;S exporter that dials in and misbehaves on demand: closing abruptly,
+              going half-open, sending garbage, truncating mid-message. Built to be hostile, since
+              a fake that only sends valid input tests nothing.</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<footer>
+  <code>docs/wiki/glossary.html</code> ·
+  Add a term the moment it appears in a variable name and needs a sentence of explanation.
+</footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay Agent — Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html" class="here">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-main.html">main</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Overview</p>
+  <h1>alumia-relay-agent</h1>
+  <p class="lede">
+    A single Go executable that runs on the timing PC at a race venue. MYLAPS Timing &amp; Scoring
+    connects to it over TCP and sends passings — one per runner per crossing of a timing mat. The
+    agent writes each one to a local outbox on disk, acknowledges it, and forwards it to a web
+    server over HTTPS.
+  </p>
+  <div class="meta">
+    <span><b>Module</b> github.com/lalobeq/alumia-agent-v2</span>
+    <span><b>Binary</b> alumia-relay-agent</span>
+    <span><b>Ships to</b> windows/amd64</span>
+    <span><b>Developed on</b> macOS</span>
+    <span><b>Go</b> 1.26</span>
+  </div>
+</header>
+
+<section>
+  <h2>The one rule</h2>
+  <div class="callout rule">
+    <span class="label">Durability contract</span>
+    <p>
+      <b>Nothing is acknowledged before it is on disk, and nothing is sent from anywhere but the
+      disk.</b>
+    </p>
+    <p>
+      A passing cannot be asked for again. The runner has already gone past; the decoder has moved
+      on. Every design decision in this program comes back to that sentence — the acknowledgement
+      the agent sends back to Timing &amp; Scoring is a promise about durability, so it cannot be
+      sent from memory, and the uploader cannot be given a shortcut that bypasses the store.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Where the code is today</h2>
+  <p class="note">
+    This wiki describes both what exists and the shape the rest is being built towards. Everything
+    is tagged, so a reader can tell the two apart at a glance.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Area</th><th>Status</th><th>What that means</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="k">internal/config</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>Types, <code>Defaults()</code>, <code>Load()</code> and <code>Validate()</code> are
+            written. <code>Redacted()</code> and the package's tests are not.</td>
+      </tr>
+      <tr>
+        <td class="k">cmd/alumia-relay-agent</td>
+        <td class="nowrap"><span class="tag stub">Stub</span></td>
+        <td>Prints <code>Hello, World!</code>. No flags, no subcommands, no config wiring yet.</td>
+      </tr>
+      <tr>
+        <td class="k">protocol codec</td>
+        <td class="nowrap"><span class="tag planned">Planned</span></td>
+        <td>Phase 1. Framing and record parsing for the MYLAPS T&amp;S TCP/IP V2 protocol.</td>
+      </tr>
+      <tr>
+        <td class="k">listener</td>
+        <td class="nowrap"><span class="tag planned">Planned</span></td>
+        <td>Phase 2. Accepts exporter connections, applies the idle watchdog, acknowledges.</td>
+      </tr>
+      <tr>
+        <td class="k">store</td>
+        <td class="nowrap"><span class="tag planned">Planned</span></td>
+        <td>Phase 3. The durable outbox. Survives <code>kill -9</code> mid-write.</td>
+      </tr>
+      <tr>
+        <td class="k">uploader</td>
+        <td class="nowrap"><span class="tag planned">Planned</span></td>
+        <td>Phase 4. Batching, retries with backoff and jitter, at-least-once delivery.</td>
+      </tr>
+      <tr>
+        <td class="k">status page</td>
+        <td class="nowrap"><span class="tag planned">Planned</span></td>
+        <td>Served over HTTP on loopback so a human can see the thing is working.</td>
+      </tr>
+      <tr>
+        <td class="k">service wrapper</td>
+        <td class="nowrap"><span class="tag planned">Planned</span></td>
+        <td>Phase 7. Install, start, verify, stop, remove — as a Windows service.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Start here</h2>
+  <div class="cards">
+    <a class="card" href="architecture.html">
+      <h3>Architecture</h3>
+      <p>The data path from a runner crossing a mat to a row on the server, the invariants that
+         hold along it, and what happens when each stage fails.</p>
+      <span class="dest">architecture.html</span>
+    </a>
+    <a class="card" href="codemap.html">
+      <h3>Code map</h3>
+      <p>Every file in the repository, what it is responsible for, and which ones do not exist
+         yet.</p>
+      <span class="dest">codemap.html</span>
+    </a>
+    <a class="card" href="pkg-config.html">
+      <h3>Package: config</h3>
+      <p>Every type, field, default and function in <code>internal/config</code> — the only
+         package with real code in it today.</p>
+      <span class="dest">pkg-config.html</span>
+    </a>
+    <a class="card" href="pkg-main.html">
+      <h3>Command: main</h3>
+      <p>The entry point as it stands, and the subcommand surface it is being built towards.</p>
+      <span class="dest">pkg-main.html</span>
+    </a>
+    <a class="card" href="glossary.html">
+      <h3>Glossary</h3>
+      <p>Passing, location, exporter, outbox, at-least-once — the domain words this codebase
+         uses without explaining.</p>
+      <span class="dest">glossary.html</span>
+    </a>
+    <a class="card" href="../plan/index.html">
+      <h3>Build plan &rarr;</h3>
+      <p>The other document: phases, gates, decisions and the running log. This wiki explains
+         the program; the plan records the decisions.</p>
+      <span class="dest">../plan/index.html</span>
+    </a>
+  </div>
+</section>
+
+<section>
+  <h2>How to read this alongside the plan</h2>
+  <p>
+    Two documents, deliberately separate. <a href="../plan/index.html">docs/plan</a> is
+    chronological: what was decided, when, why, and what is left. It answers <em>how did we get
+    here</em>. This wiki is structural: what the program is, right now, and how its parts fit.
+    It answers <em>what am I looking at</em>.
+  </p>
+  <p>
+    When a decision on the plan page changes how the program works, the change lands here too —
+    the plan keeps the reasoning and the date, the wiki keeps the resulting behaviour.
+  </p>
+</section>
+
+<section>
+  <h2>Keeping this wiki</h2>
+  <ul class="plain">
+    <li><b>One page per package</b>, named <code>pkg-&lt;name&gt;.html</code>, added when the
+        package gets its first real code — not before.</li>
+    <li><b>Tag every claim about unwritten code</b> as <span class="tag planned">Planned</span>.
+        A wiki that describes a program that does not exist yet is worse than no wiki.</li>
+    <li><b>Signatures are copied, not paraphrased.</b> If a signature here does not match the
+        source, the page is a bug.</li>
+    <li><b>Add new pages to the nav</b> in every page's <code>&lt;nav class="site"&gt;</code>
+        block. There is no build step and no templating; the nav is duplicated on purpose so the
+        pages stay openable straight from the filesystem.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/</code> · plain static HTML, no build step — open <code>index.html</code> in a
+  browser, or serve the directory with <code>python3 -m http.server</code>.
+  See also <a href="../plan/index.html">docs/plan</a>.
+</footer>
+
+</div>
+</body>
+</html>

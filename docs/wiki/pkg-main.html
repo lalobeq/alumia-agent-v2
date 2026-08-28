@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cmd/alumia-relay-agent — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-main.html" class="here">main</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Command</p>
+  <h1>cmd/alumia-relay-agent</h1>
+  <p class="lede">
+    The only executable in the module. Its job is to be thin: read the command line, load and
+    validate the config, build the stages, run them until something says stop, shut them down in
+    the right order, and choose an exit code. No relay logic lives here.
+  </p>
+  <div class="meta">
+    <span><b>Status</b> stub</span>
+    <span><b>Package</b> main</span>
+    <span><b>Binary</b> alumia-relay-agent</span>
+    <span><b>Target</b> windows/amd64</span>
+  </div>
+</header>
+
+<section>
+  <h2>What it does today</h2>
+  <pre><code>package main
+
+import "fmt"
+
+func main() {
+	fmt.Println("Hello, World!")
+}</code></pre>
+  <p class="note">
+    Six lines, and only one thing has been decided by writing them: the binary lives at
+    <code>cmd/alumia-relay-agent/</code> rather than the repository root. That move was prompted by
+    the editor guessing the package name — a directory named after the module is a directory that
+    is about to hold a library, not a command.
+  </p>
+</section>
+
+<section>
+  <h2>Where it is going</h2>
+  <p class="note">
+    <span class="tag planned">Planned</span> — nothing below exists. It is written down so the
+    shape can be argued with before it is typed.
+  </p>
+
+  <h3>One binary, several subcommands</h3>
+  <p>
+    <code>run</code> executes in the foreground: what development, CI and a human at a terminal
+    use. <code>validate</code> loads the config, validates it, prints what it found and exits —
+    which is why <a href="pkg-config.html"><code>Load</code> and <code>Validate</code> are separate
+    calls</a>. The service verbs arrive in Phase 7 and drive the same code path as
+    <code>run</code>; the lifecycle owner changes, the program does not. No installer, no second
+    executable.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Verb</th><th>Phase</th><th>Does</th></tr></thead>
+    <tbody>
+      <tr><td class="k">run</td><td class="nowrap">0</td>
+          <td>Load, validate, start everything, block until signal, shut down cleanly.</td></tr>
+      <tr><td class="k">validate</td><td class="nowrap">0</td>
+          <td>Load and validate only. Exits non-zero and prints every problem if the config is
+              wrong. This is what CI runs on a Windows runner against a real config file.</td></tr>
+      <tr><td class="k">install / start / stop / remove</td><td class="nowrap">7</td>
+          <td>Windows service lifecycle. Each has to be demonstrated on the real OS — installing
+              is not the gate, <em>working after installation</em> is.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>Flags</h3>
+  <p>
+    <code>-config &lt;path&gt;</code>, explicit and required. There is no search path and no magic
+    default location: when the file is missing, the error names the exact absolute path that was
+    tried. A program that hunts through three directories for a config is a program that will one
+    day load the wrong one at a venue and give no sign of it.
+  </p>
+
+  <h3>Startup order</h3>
+  <ol class="steps">
+    <li><b>Parse the command line.</b> An unknown verb or a missing <code>-config</code> is a usage
+        error, not a crash.</li>
+    <li><b>Load and validate.</b> Every configuration problem is printed at once, and the process
+        exits before anything binds a port or opens a file.</li>
+    <li><b>Log what was loaded</b>, through <code>Redacted()</code> so the API key is not in the
+        log file that gets emailed to support.</li>
+    <li><b>Open the store first.</b> Nothing may be accepted before there is somewhere durable to
+        put it — the durability contract has to hold from the first passing, not from the second.</li>
+    <li><b>Start the uploader</b>, which drains whatever the last run left behind before any new
+        passing arrives.</li>
+    <li><b>Bind the listeners last.</b> Binding is the moment the agent starts making promises to
+        T&amp;S.</li>
+    <li><b>Block until a signal</b>, then shut down in the reverse order: stop accepting, drain
+        in-flight connections, flush the uploader, close the store.</li>
+  </ol>
+  <div class="callout trap">
+    <span class="label">Trap · signals are not portable</span>
+    <p>
+      <code>SIGTERM</code> does not exist on Windows in the form Unix habits expect, and a crash
+      test built on a signal the target OS does not have proves nothing about the target OS.
+      Shutdown has to be driven by something that exists on both — <code>os/signal</code> with
+      <code>os.Interrupt</code>, plus the service control handler in Phase 7 — and it has to be
+      demonstrated on Windows, not inferred from a passing test on a Mac.
+    </p>
+  </div>
+
+  <h3>Exit codes</h3>
+  <p>
+    CI asserts on them, so they are part of the interface rather than an afterthought:
+    <code>0</code> for a clean run or a valid config, non-zero for a configuration or startup
+    failure. The Phase 0 gate is a Windows runner executing the built <code>.exe</code> against a
+    real config file and asserting on its exit code and output — which only means something if the
+    codes are deliberate.
+  </p>
+</section>
+
+<section>
+  <h2>What must not end up here</h2>
+  <ul class="plain">
+    <li><b>Parsing, storing or uploading logic.</b> Anything in <code>main</code> is unreachable
+        from a test that does not build a binary and run it.</li>
+    <li><b>Defaults.</b> They belong in <code>config.Defaults()</code>, where absence is what makes
+        a field required. A default applied in <code>main</code> is a default the validator cannot
+        see.</li>
+    <li><b>Path resolution.</b> Already done, once, in <code>config.Load</code>. Doing it twice is
+        how the two copies come to disagree.</li>
+    <li><b><code>os.Exit</code> scattered through helpers.</b> It skips deferred functions, which
+        is precisely how a store gets left un-flushed on the way out.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/pkg-main.html</code> · source: <code>cmd/alumia-relay-agent/main.go</code> ·
+  see also <a href="architecture.html">Architecture</a>.
+</footer>
+
+</div>
+</body>
+</html>

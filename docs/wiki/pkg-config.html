@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>internal/config — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html" class="here">config</a>
+    <a href="pkg-main.html">main</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Package</p>
+  <h1>internal/config</h1>
+  <p class="lede">
+    One file, <code>internal/config/config.go</code>. It owns every setting the program has: the
+    types the TOML file decodes into, the defaults that decide what is optional, the loader that
+    layers file over defaults and environment over file, and the validator that reports every
+    problem in one go.
+  </p>
+  <div class="meta">
+    <span><b>Status</b> in progress</span>
+    <span><b>Imports</b> errors, fmt, net, os, path/filepath, strconv, strings, time, BurntSushi/toml</span>
+    <span><b>Exported API</b> 8 types, 3 functions, 1 constant</span>
+  </div>
+</header>
+
+<section>
+  <h2>What this package is defending against</h2>
+  <p>
+    A configuration package looks like plumbing, which is exactly why it is worth being careful
+    about. Everything here exists because of a specific way the naive version fails at a venue at
+    6am — the wrong directory, a silently ignored typo, one error per run, or a secret pasted into
+    a support email.
+  </p>
+  <div class="callout rule">
+    <span class="label">The organising idea</span>
+    <p>
+      The loader starts from a <b>fully defaulted</b> <code>Config</code> and decodes the file on
+      top of it. An absent key keeps its default; a present key overrides it. The consequence is
+      that <b>absence from <code>Defaults()</code> is what makes a field required</b> — the list
+      of defaults and the list of required fields are the same list read from opposite ends, and
+      cannot drift apart the way two hand-maintained lists would.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>The load pipeline</h2>
+  <ol class="steps">
+    <li><b>Defaults.</b> <code>Load</code> begins with <code>Defaults()</code>, so every optional
+        field already holds its value before the file is opened.</li>
+    <li><b>Absolute path first.</b> The config path is made absolute <em>before</em> anything else,
+        because the directory of a relative path is <code>"."</code> — which is still relative to
+        the working directory being escaped.</li>
+    <li><b>Decode the file over the defaults.</b> <code>toml.DecodeFile</code> writes only the keys
+        the file actually contains.</li>
+    <li><b>Reject unknown keys.</b> The decoder hands back the keys it did not use; if there are
+        any, the load fails and names them all.</li>
+    <li><b>Environment override.</b> <code>ALUMIA_UPLOAD_API_KEY</code>, if set and non-empty,
+        replaces <code>upload.api_key</code>.</li>
+    <li><b>Resolve paths.</b> <code>store.path</code> and <code>log.file</code> are resolved
+        against the <em>config file's</em> directory, not the working directory.</li>
+    <li><b>Validate separately.</b> <code>Validate</code> is a method the caller invokes; loading
+        and judging are different jobs, and keeping them apart is what lets
+        <code>validate</code> exist as its own subcommand.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>Types</h2>
+  <p class="note">Signatures copied from the source. TOML keys are the struct tags.</p>
+
+  <div class="api">
+    <span class="sig">type <b>Config</b> struct</span>
+    <p class="role">The whole configuration. The top-level fields map onto the file's sections:
+      <code>agent_id</code> at the root, repeated <code>[[source]]</code> tables, and one table
+      each for <code>[store]</code>, <code>[upload]</code>, <code>[feed]</code>,
+      <code>[status]</code> and <code>[log]</code>.</p>
+    <h4>Fields</h4>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Field</th><th>TOML key</th><th>Type</th><th>Default</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td class="k">AgentID</td><td class="k">agent_id</td><td class="k">string</td>
+            <td class="nowrap"><b>none — required</b></td>
+            <td>Identifies this relay in server-side logs. Deliberately has no default: a baked-in
+                value would make a required field optional and tag every venue's passings with the
+                development laptop's identity.</td></tr>
+        <tr><td class="k">Sources</td><td class="k">source</td><td class="k">[]Source</td>
+            <td class="nowrap"><b>none — at least one</b></td>
+            <td>The ports to listen on. An array of tables, so several exporters can be aimed at
+                the agent at once.</td></tr>
+        <tr><td class="k">Store</td><td class="k">store</td><td class="k">Store</td><td>see below</td>
+            <td>Where the durable outbox lives and how long it keeps things.</td></tr>
+        <tr><td class="k">Upload</td><td class="k">upload</td><td class="k">Upload</td><td>see below</td>
+            <td>Where passings are sent, and how hard the agent tries.</td></tr>
+        <tr><td class="k">Feed</td><td class="k">feed</td><td class="k">Feed</td><td>see below</td>
+            <td>Behaviour of an accepted connection.</td></tr>
+        <tr><td class="k">Status</td><td class="k">status</td><td class="k">Status</td><td>see below</td>
+            <td>The human-readable status surface.</td></tr>
+        <tr><td class="k">Log</td><td class="k">log</td><td class="k">Log</td><td>see below</td>
+            <td>Log level, format, destination and rotation.</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <div class="api">
+    <span class="sig">type <b>Source</b> struct { Name string; Listen string }</span>
+    <p class="role">One listening socket. <code>Name</code> is a label used in logs and errors;
+      <code>Listen</code> is a <code>host:port</code> address for <code>net.Listen</code>. Both are
+      required, and both must be unique across the file.</p>
+    <p class="role">Note what is <em>not</em> here: no <code>location_id</code>. The protocol
+      carries location on the wire and one exporter can be linked to several locations, so a
+      single port can serve a whole event. The list is kept anyway, because the vendor's own
+      documentation leans towards one exporter per location — turning up with a program that
+      accepts one connection when three exporters are aimed at it means editing code at a venue.</p>
+    <h4>TOML shape</h4>
+    <pre><code>[[source]]
+name   = "finish"
+listen = ":5000"</code></pre>
+  </div>
+
+  <div class="api">
+    <span class="sig">type <b>Store</b> struct { Path string; RetentionDays int }</span>
+    <h4>Fields</h4>
+    <ul>
+      <li><b>Path</b> <code>path</code> — default <code>"alumia-relay-agent.db"</code>. Rewritten
+          by <code>Load</code> into an absolute path relative to the config file's directory.</li>
+      <li><b>RetentionDays</b> <code>retention_days</code> — default <code>14</code>. How long
+          delivered passings are kept before pruning.</li>
+    </ul>
+  </div>
+
+  <div class="api">
+    <span class="sig">type <b>Duration</b> time.Duration</span>
+    <p class="role">A <code>time.Duration</code> that TOML can decode. TOML has no duration type,
+      and <code>time.Duration</code> is an <code>int64</code> of nanoseconds — decoded straight, a
+      config saying <code>timeout = 15</code> would mean fifteen <em>nanoseconds</em>, and would
+      do it silently. Wrapping the type lets it accept <code>"15s"</code> instead.</p>
+    <h4>Methods</h4>
+    <ul>
+      <li><code>func (d *Duration) <b>UnmarshalText</b>(text []byte) error</code> — implements
+          <code>encoding.TextUnmarshaler</code>, which is the hook the TOML decoder looks for. The
+          pointer receiver is not optional: the method has to write through to the field. On a bad
+          value the error shows the wanted form <em>and</em> what was actually given.</li>
+      <li><code>func (d Duration) <b>Std</b>() time.Duration</code> — converts back for use with the
+          standard library. Keeps the cast in one place instead of scattered through call sites.</li>
+      <li><code>func (d Duration) <b>String</b>() string</code> — prints as
+          <code>time.Duration</code> does, so a duration logged back reads like the one written in
+          the file.</li>
+    </ul>
+  </div>
+
+  <div class="api">
+    <span class="sig">type <b>Upload</b> struct</span>
+    <p class="role">Everything about getting passings off the machine.</p>
+    <h4>Fields</h4>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Field</th><th>TOML key</th><th>Default</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td class="k">Endpoint</td><td class="k">endpoint</td><td class="nowrap"><b>none</b></td>
+            <td>The HTTPS URL batches are POSTed to.</td></tr>
+        <tr><td class="k">APIKey</td><td class="k">api_key</td><td class="nowrap"><b>none</b></td>
+            <td>Overridden by <code>ALUMIA_UPLOAD_API_KEY</code> when that is set.</td></tr>
+        <tr><td class="k">BatchMaxEvents</td><td class="k">batch_max_events</td><td class="nowrap">200</td>
+            <td>Upper bound on events per request.</td></tr>
+        <tr><td class="k">BatchMaxWait</td><td class="k">batch_max_wait</td><td class="nowrap">1s</td>
+            <td>How long a partial batch waits before going anyway. The pair with
+                <code>batch_max_events</code> is what keeps a quiet race from sitting on one
+                passing indefinitely.</td></tr>
+        <tr><td class="k">Timeout</td><td class="k">timeout</td><td class="nowrap">15s</td>
+            <td>Per-request timeout.</td></tr>
+        <tr><td class="k">RetryMin</td><td class="k">retry_min</td><td class="nowrap">1s</td>
+            <td>First backoff interval after a failure.</td></tr>
+        <tr><td class="k">RetryMax</td><td class="k">retry_max</td><td class="nowrap">60s</td>
+            <td>Ceiling on backoff. Jitter is applied on top, so a struggling server does not get
+                a synchronised stampede from every agent at once.</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <div class="api">
+    <span class="sig">type <b>Feed</b> struct { IdleTimeout Duration }</span>
+    <p class="role"><code>idle_timeout</code>, default <code>10s</code>. How long an accepted
+      connection may stay silent before it is closed. This is measured against <em>silence</em>,
+      not against message length — a half-open socket looks perfectly healthy from the accept side
+      forever, and silence is the only thing that distinguishes it from a quiet race. T&amp;S has
+      a "Send ping" setting that keeps the connection audible between passings.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">type <b>Status</b> struct { Listen string; Open bool; Endpoint string; Interval Duration }</span>
+    <h4>Fields</h4>
+    <ul>
+      <li><b>Listen</b> <code>listen</code> — default <code>"127.0.0.1:8090"</code>. Loopback by
+          default on purpose: the page shows live race data, and <code>0.0.0.0</code> would
+          publish it to the venue's wifi silently.</li>
+      <li><b>Open</b> <code>open</code> — default <code>false</code> (absent from
+          <code>Defaults()</code>, so it is the zero value).</li>
+      <li><b>Endpoint</b> <code>endpoint</code> — no default.</li>
+      <li><b>Interval</b> <code>interval</code> — default <code>30s</code>.</li>
+    </ul>
+    <div class="callout todo">
+      <span class="label">Not settled</span>
+      <p>
+        No code reads <code>Status</code> yet. <code>Open</code>, <code>Endpoint</code> and
+        <code>Interval</code> are declared but their exact semantics are fixed when the status
+        feature is written; <code>Validate</code> does not check any of them. Fill this entry in
+        then, or delete the fields — an unused field is just a way to be misconfigured.
+      </p>
+    </div>
+  </div>
+
+  <div class="api">
+    <span class="sig">type <b>Log</b> struct { Level, Format, File string; MaxSizeMB, Keep int }</span>
+    <h4>Fields</h4>
+    <ul>
+      <li><b>Level</b> <code>level</code> — default <code>"info"</code>.</li>
+      <li><b>Format</b> <code>format</code> — default <code>"text"</code>.</li>
+      <li><b>File</b> <code>file</code> — no default. Resolved by <code>Load</code> against the
+          config file's directory when non-empty; left empty when unset, so "no file" stays
+          distinguishable from "a file".</li>
+      <li><b>MaxSizeMB</b> <code>max_size_mb</code> — default <code>10</code>.</li>
+      <li><b>Keep</b> <code>keep</code> — default <code>5</code>.</li>
+    </ul>
+    <div class="callout trap">
+      <span class="label">Trap ahead · rotation on Windows</span>
+      <p>
+        <code>max_size_mb</code> and <code>keep</code> imply rotation, and rotation implies
+        renaming or removing a file while a handle is still open on it. That is routine on Unix
+        and is <em>not</em> reliably allowed on Windows. Worth settling before the logging code is
+        written, not after the first four-hour soak ends in a locked file.
+      </p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Functions</h2>
+
+  <div class="api">
+    <span class="sig">func <b>Defaults</b>() Config</span>
+    <p class="role">Returns a <code>Config</code> with every optional field already populated. This
+      is the single source of truth for what is optional: a field that appears here has a default,
+      and a field that does not is required. <code>AgentID</code>, <code>Sources</code>,
+      <code>Upload.Endpoint</code>, <code>Upload.APIKey</code>, <code>Log.File</code>,
+      <code>Status.Open</code> and <code>Status.Endpoint</code> are all absent from it.</p>
+    <p class="role">Returns by value, so no caller can mutate a shared default.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">const <b>EnvAPIKey</b> = "ALUMIA_UPLOAD_API_KEY"</span>
+    <p class="role">The one setting that comes from the environment. The config file is the
+      artefact that gets copied between venues, pasted into a support email, and eventually
+      committed; exactly one secret stays out of it. Exported so tests and the eventual
+      documentation refer to the same string rather than retyping it.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>Load</b>(path string) (Config, error)</span>
+    <p class="role">Reads the TOML file at <code>path</code> onto the defaults and returns the
+      result. Does <em>not</em> validate — that is <code>Validate</code>'s job, and separating them
+      is what lets a <code>validate</code> subcommand exist.</p>
+    <h4>Steps, in order</h4>
+    <ul>
+      <li><b>Absolute first.</b> <code>filepath.Abs(path)</code>. Every error message afterwards
+          names the exact absolute path that was tried, which is the difference between a
+          five-second fix and a phone call.</li>
+      <li><b>Decode.</b> <code>toml.DecodeFile(abs, &amp;cfg)</code> writes over the defaults.</li>
+      <li><b>Unknown keys are fatal.</b> <code>md.Undecoded()</code> returns every key the struct
+          did not claim; if the list is non-empty the load fails and lists them all, comma
+          separated.</li>
+      <li><b>Environment override.</b> A non-empty <code>ALUMIA_UPLOAD_API_KEY</code> replaces
+          <code>cfg.Upload.APIKey</code>. Environment beats file; the file beats defaults.</li>
+      <li><b>Path resolution.</b> <code>cfg.Store.Path</code> and <code>cfg.Log.File</code> are
+          passed through <code>resolve</code> with <code>filepath.Dir(abs)</code> as the base.</li>
+    </ul>
+    <h4>Failure modes</h4>
+    <ul>
+      <li>Path cannot be made absolute — <code>failed to get absolute path of config file …</code></li>
+      <li>File missing or malformed TOML — <code>reading config &lt;abs&gt;: …</code></li>
+      <li>Unknown keys — <code>unknown config keys in &lt;abs&gt;: retry_mim, …</code></li>
+    </ul>
+    <p class="role">On every error path the returned <code>Config</code> is the partially
+      populated one, not a zero value. It is not meant to be used; check the error.</p>
+    <div class="callout trap">
+      <span class="label">Trap · a typo that changes behaviour and reports nothing</span>
+      <p>
+        Without the <code>Undecoded</code> check, <code>retry_mim = "5s"</code> loads cleanly, the
+        agent runs on the 1-second default, and its behaviour contradicts what the file plainly
+        says — with nothing reported anywhere. Three lines of code, and the cheapest defence in
+        the program.
+      </p>
+    </div>
+    <div class="callout trap">
+      <span class="label">Trap · relative paths and the service manager</span>
+      <p>
+        Relative paths resolve against the config file's directory, not the working directory. The
+        Windows service manager starts processes in <code>C:\Windows\System32</code>, so a
+        relative database path would be created there — or, more likely, not created at all. This
+        is why <code>Abs</code> comes first: <code>filepath.Dir</code> of a relative path is
+        <code>"."</code>, which is still relative to the very working directory being escaped.
+      </p>
+    </div>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>resolve</b>(base, path string) string  <i>&nbsp;// unexported</i></span>
+    <p class="role">Returns <code>path</code> unchanged when it is empty or already absolute;
+      otherwise joins it onto <code>base</code>. The empty case matters: an empty
+      <code>log.file</code> means "no log file", and joining it onto a directory would turn that
+      into a request to open the directory itself.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (c Config) <b>Validate</b>() error</span>
+    <p class="role">Checks the whole config and returns <b>every</b> problem at once, joined with
+      <code>errors.Join</code>. This is the piece the phase exists for: a validator that stops at
+      the first fault turns fixing a config into one round trip per mistake, which is intolerable
+      at 6am with a race starting.</p>
+    <h4>What it checks</h4>
+    <ul>
+      <li><b><code>agent_id</code> is set</b> — the error says what the field is <em>for</em>, not
+          just that it is missing.</li>
+      <li><b>At least one <code>[[source]]</code></b> — "or the agent listens for nothing".</li>
+      <li><b>Every source has a name</b>, and names are unique. The duplicate error names the index
+          of the source that used it first.</li>
+      <li><b>Every <code>listen</code> parses</b>, via <code>checkListenAddr</code>, and no two
+          sources share one.</li>
+    </ul>
+    <h4>How the messages locate a fault</h4>
+    <p class="role">Each source error is prefixed with <code>source "finish"</code> when the source
+      has a name, and <code>source[2]</code> when it does not — because the case where the name is
+      missing is exactly the case where the name cannot be used to identify it.</p>
+    <div class="callout todo">
+      <span class="label">Not yet checked</span>
+      <p>
+        <code>upload.endpoint</code> and <code>upload.api_key</code> being present;
+        <code>status.listen</code> being a valid address; <code>log.level</code> and
+        <code>log.format</code> being recognised values; <code>retention_days</code>,
+        <code>batch_max_events</code>, <code>max_size_mb</code> and <code>keep</code> being
+        positive; <code>retry_min &lt;= retry_max</code>. Each of these is a config that loads
+        cleanly today and fails later, somewhere less obvious.
+      </p>
+    </div>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>checkListenAddr</b>(addr string) error  <i>&nbsp;// unexported</i></span>
+    <p class="role">Checks the <code>host:port</code> shape that <code>net.Listen</code> expects,
+      using <code>net.SplitHostPort</code> and then <code>strconv.Atoi</code> on the port with a
+      1–65535 range check.</p>
+    <p class="role">It deliberately does not try to bind. It cannot tell whether the port is free —
+      only binding proves that — so it catches typos and leaves reality to startup. A validator
+      that bound sockets would also have to release them, and would report a different answer
+      depending on whether the agent was already running.</p>
+    <p class="role">Every message shows the wanted form beside the given one:
+      <code>":5000" or "127.0.0.1:5000"</code>.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Still to write in this package</h2>
+  <ul class="plain">
+    <li><b><code>Redacted()</code></b> — print the config back with the API key hidden, so startup
+        can log what it actually loaded without putting the secret in the log file that gets
+        emailed to support.</li>
+    <li><b>Tests</b> — including one config file with three simultaneous faults, asserting that all
+        three are reported by a single call. A validator that collects errors is only as good as
+        the test that proves it collects more than one.</li>
+    <li><b>The gaps in <code>Validate</code></b> listed above.</li>
+    <li><b>An example config file</b> — a Phase 0 part, and the author's to write.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/pkg-config.html</code> · source: <code>internal/config/config.go</code> ·
+  decisions and dates on the <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>
