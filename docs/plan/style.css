@@ -135,3 +135,48 @@ ul.q li b { color: var(--ink); font-weight: 650; }
 code { font-family: var(--mono); font-size: .87em; background: var(--panel-2); padding: .1rem .32rem; border-radius: 3px; }
 
 footer { margin-top: 4rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); color: var(--ink-3); font-size: .8rem; }
+
+/* ---- progress bars ---- */
+.bar {
+  height: 6px; background: var(--panel-2); border: 1px solid var(--rule);
+  border-radius: 99px; overflow: hidden;
+}
+.bar > i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.bar.lg { height: 11px; }
+
+.overall { margin-top: 1.6rem; }
+.overall .row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: .5rem; gap: 1rem; }
+.overall .row b {
+  font-size: .74rem; text-transform: uppercase; letter-spacing: .09em;
+  color: var(--ink-3); font-weight: 700;
+}
+.overall .row span { font-size: .84rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+/* ---- phase blocks ---- */
+.phase-block {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 1.1rem 1.25rem; margin-bottom: .7rem;
+}
+.phase-block.current { border-left: 3px solid var(--accent); }
+.phase-block.blocked { opacity: .6; }
+.phase-head { display: flex; align-items: baseline; gap: .7rem; flex-wrap: wrap; }
+.phase-head .n { font-family: var(--mono); font-size: .8rem; color: var(--ink-3); }
+.phase-head h3 { margin: 0; font-size: 1.02rem; flex: 1 1 12rem; }
+.phase-head .pct { font-size: .78rem; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.phase-block .gate { margin: .55rem 0 .85rem; font-size: .85rem; color: var(--ink-2); }
+.phase-block .gate b { color: var(--ink); font-weight: 650; }
+.phase-block .teaches { margin: .8rem 0 0; font-size: .8rem; color: var(--ink-3); font-style: italic; }
+
+ul.parts { list-style: none; padding: 0; margin: .95rem 0 0; }
+ul.parts li {
+  display: flex; align-items: flex-start; gap: .65rem;
+  padding: .28rem 0; font-size: .88rem; color: var(--ink-3);
+}
+ul.parts li .dot {
+  flex: none; width: .62rem; height: .62rem; margin-top: .4rem;
+  border-radius: 50%; border: 1.5px solid var(--rule); background: transparent;
+}
+ul.parts li.done { color: var(--ink-2); }
+ul.parts li.done .dot { background: var(--ok); border-color: var(--ok); }
+ul.parts li.current { color: var(--ink); font-weight: 650; }
+ul.parts li.current .dot { background: var(--accent); border-color: var(--accent); }

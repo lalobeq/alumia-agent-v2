@@ -35,7 +35,7 @@
   </p>
   <div class="meta">
     <span><b>Status</b> in progress</span>
-    <span><b>Imports</b> errors, fmt, net, os, path/filepath, strconv, strings, time, BurntSushi/toml</span>
+    <span><b>Imports</b> errors, fmt, net, net/url, os, path/filepath, slices, strconv, strings, time, BurntSushi/toml</span>
     <span><b>Exported API</b> 8 types, 3 functions, 1 constant</span>
   </div>
 </header>
@@ -220,12 +220,18 @@ listen = ":5000"</code></pre>
       <li><b>Interval</b> <code>interval</code> — default <code>30s</code>.</li>
     </ul>
     <div class="callout todo">
-      <span class="label">Not settled</span>
+      <span class="label">Partly settled</span>
       <p>
-        No code reads <code>Status</code> yet. <code>Open</code>, <code>Endpoint</code> and
-        <code>Interval</code> are declared but their exact semantics are fixed when the status
-        feature is written; <code>Validate</code> does not check any of them. Fill this entry in
-        then, or delete the fields — an unused field is just a way to be misconfigured.
+        <code>Validate</code> now checks these. An empty <code>listen</code> or
+        <code>endpoint</code> disables that feature and is <em>not</em> an error — both are real
+        choices — but anything non-empty must be a well-formed address or an
+        <code>https</code> URL, and <code>interval</code> is only required to be positive when
+        <code>endpoint</code> is actually set. Validating a field that has no effect just produces
+        noise about something that does not matter.
+      </p>
+      <p>
+        Still open: <code>Open</code>, whose semantics are fixed when the status feature is
+        written. No code reads any of these fields yet.
       </p>
     </div>
   </div>
@@ -346,20 +352,30 @@ listen = ":5000"</code></pre>
           of the source that used it first.</li>
       <li><b>Every <code>listen</code> parses</b>, via <code>checkListenAddr</code>, and no two
           sources share one.</li>
+      <li><b>Then each section validates itself</b> — <code>Store</code>, <code>Upload</code>,
+          <code>Feed</code>, <code>Status</code> and <code>Log</code> each have an unexported
+          <code>validate() []error</code>, appended in turn.</li>
     </ul>
+    <h4>Why the sections are separate methods</h4>
+    <p class="role">One function checking thirty fields is one nobody reads, and adding a field to
+      <code>Upload</code> should mean editing exactly one function that lives beside
+      <code>Upload</code>. They return <code>[]error</code> rather than <code>error</code> because
+      the caller is accumulating; joining at every level and re-splitting would be work for
+      nothing. Only <code>Validate</code> joins, once — and <code>errors.Join</code> returning
+      <code>nil</code> when every element is <code>nil</code> is what lets it end on a single
+      unconditional line rather than a length check.</p>
     <h4>How the messages locate a fault</h4>
     <p class="role">Each source error is prefixed with <code>source "finish"</code> when the source
       has a name, and <code>source[2]</code> when it does not — because the case where the name is
       missing is exactly the case where the name cannot be used to identify it.</p>
-    <div class="callout todo">
-      <span class="label">Not yet checked</span>
+    <div class="callout rule">
+      <span class="label">Strict here, lenient at runtime</span>
       <p>
-        <code>upload.endpoint</code> and <code>upload.api_key</code> being present;
-        <code>status.listen</code> being a valid address; <code>log.level</code> and
-        <code>log.format</code> being recognised values; <code>retention_days</code>,
-        <code>batch_max_events</code>, <code>max_size_mb</code> and <code>keep</code> being
-        positive; <code>retry_min &lt;= retry_max</code>. Each of these is a config that loads
-        cleanly today and fails later, somewhere less obvious.
+        These are opposite postures and both are correct. At validation time a human is standing
+        there with the file open and able to fix anything — so complain about everything, loudly.
+        At runtime nobody is watching and a passing is worth more than a feature — so a status
+        page that fails to bind is logged and the agent keeps relaying. The same subsystem gets
+        opposite treatment, decided by whether anybody is in a position to act on the failure.
       </p>
     </div>
   </div>
@@ -376,6 +392,84 @@ listen = ":5000"</code></pre>
     <p class="role">Every message shows the wanted form beside the given one:
       <code>":5000" or "127.0.0.1:5000"</code>.</p>
   </div>
+
+  <div class="api">
+    <span class="sig">func <b>checkHTTPURL</b>(raw string) error  <i>&nbsp;// unexported</i></span>
+    <p class="role">Requires an absolute <code>http</code> or <code>https</code> URL with a host.
+      Used for both <code>upload.endpoint</code> and <code>status.endpoint</code>, which is
+      correct because both carry the same credential.</p>
+    <div class="callout trap">
+      <span class="label">Trap · http puts the credential on the venue's wifi</span>
+      <p>
+        The API key travels as a bearer token in a request header. Over <code>https</code> that is
+        encrypted; over <code>http</code> it is plaintext on the wire, readable by anyone on the
+        venue network, and nothing anywhere reports that it happened. The only legitimate reason
+        to want <code>http</code> here is a development server on this machine, so that is the
+        only case allowed — <code>localhost</code> or a loopback IP. Everything else must be
+        <code>https</code>. If a dev server on another box ever makes this awkward, relax it
+        deliberately rather than by accident.
+      </p>
+    </div>
+    <p class="role">Go detail: <code>net.ParseIP</code> returns <code>nil</code> for a non-IP
+      string, and <code>IsLoopback()</code> on a nil <code>net.IP</code> is safe — it is a slice
+      method with a length check, so it returns false rather than panicking. That is why
+      <code>localhost</code> needs its own case but the nil path needs no guard.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (s Store) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
+    <p class="role"><code>path</code> non-empty; <code>retention_days</code> at least 1.</p>
+    <p class="role">The floor of 1 is a judgement call. Pruning only ever deletes events already
+      delivered, so it genuinely cannot lose data — but a typo'd <code>0</code> would mean "keep
+      nothing", and a config error is better than a silent policy of immediate deletion.
+      <code>0</code> was deliberately <em>not</em> given the meaning "never prune": one field with
+      two behaviours is a field people misread. To keep everything, set 3650.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (u Upload) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
+    <p class="role">Endpoint via <code>checkHTTPURL</code>; API key present, with the error naming
+      the environment variable to set; <code>batch_max_events</code> at least 1; all four
+      durations positive; and <code>retry_min &lt;= retry_max</code>.</p>
+    <p class="role">The ordering check matters because backoff doubles from min towards max.
+      Inverted, the ceiling is meaningless and the behaviour is silently wrong rather than
+      obviously broken — the worst category.</p>
+    <div class="callout rule">
+      <span class="label">Why the durations iterate a slice, not a map</span>
+      <p>
+        A <code>map[string]Duration</code> would read more neatly and be wrong. Go deliberately
+        randomises map iteration order, so the error output would come out shuffled differently
+        on every run and any test asserting on it would fail intermittently. When order is
+        observable, never iterate a map.
+      </p>
+    </div>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (f Feed) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
+    <p class="role"><code>idle_timeout</code> positive, with no "disabled" value on purpose. That
+      timeout is the watchdog that catches half-open sockets, which the operating system may not
+      notice for minutes — and every one of those minutes is timing data that exists nowhere
+      else. Making it switchable would offer a foot-gun with no legitimate use.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (s Status) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
+    <p class="role">The "empty means disabled" pattern, twice. An empty <code>listen</code> turns
+      the page off and an empty <code>endpoint</code> turns the health ping off; neither is an
+      error. Anything non-empty must be well-formed, and <code>interval</code> is checked only
+      when the endpoint is set.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (l Log) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
+    <p class="role"><code>level</code> and <code>format</code> against the package-level
+      <code>logLevels</code> and <code>logFormats</code> slices via <code>slices.Contains</code>;
+      <code>max_size_mb</code> at least 1; <code>keep</code> not negative.</p>
+    <p class="role">Checking against a slice rather than a <code>switch</code> is deliberate: the
+      error message lists the valid options by joining the same slice that did the checking, so
+      the check and its help text cannot drift apart.</p>
+  </div>
 </section>
 
 <section>
@@ -387,8 +481,9 @@ listen = ":5000"</code></pre>
     <li><b>Tests</b> — including one config file with three simultaneous faults, asserting that all
         three are reported by a single call. A validator that collects errors is only as good as
         the test that proves it collects more than one.</li>
-    <li><b>The gaps in <code>Validate</code></b> listed above.</li>
-    <li><b>An example config file</b> — a Phase 0 part, and the author's to write.</li>
+    <li><b>An example config file</b> — a Phase 0 part. It is also the only honest test of whether
+        the error messages are any good, because it is the first time anyone writes this format
+        from scratch.</li>
   </ul>
 </section>
 

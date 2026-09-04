@@ -3,50 +3,210 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Relay Agent — Build Log</title>
+<title>Relay Agent — Build Plan</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="wrap">
 
 <header class="masthead">
-  <h1>Relay Agent — Build Log</h1>
+  <h1>Relay Agent — Build Plan</h1>
   <p class="lede">
     Relays live race timing from MYLAPS Timing &amp; Scoring at the venue to a web server over
     HTTPS. Runs on the timing PC, accepts passings over TCP, writes every one to a local outbox
-    on disk, and forwards them. Nothing is acknowledged before it is on disk, and nothing is sent
-    from anywhere but the disk.
+    on disk, and forwards them. The design is one sentence: <b>nothing is acknowledged before it
+    is on disk, and nothing is sent from anywhere but the disk.</b>
   </p>
   <div class="meta">
     <span><b>Ships to</b> windows/amd64</span>
     <span><b>Developed on</b> macOS</span>
-    <span><b>Language</b> Go</span>
-    <span><b>Updated</b> 25 Aug 2026</span>
+    <span><b>Module</b> github.com/lalobeq/alumia-agent-v2</span>
+    <span><b>Binary</b> alumia-relay-agent</span>
+    <span><b>Updated</b> 29 Aug 2026</span>
+  </div>
+
+  <div class="overall">
+    <div class="row"><b>Overall</b><span>7 of 52 parts · Phase 0 of 7</span></div>
+    <div class="bar lg"><i style="width:13%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 0 — Skeleton, config, CI</h3>
+    <h3>Phase 0 · part 8 — <code>Redacted()</code></h3>
     <p>
-      Module initialised and the skeleton builds and runs. Next is the config type — the design
-      step of this phase, and the first thing in the project worth arguing about. The field list
-      is still open.
+      Configuration is complete: types, defaults, loading and validation. Every section validates
+      itself and <code>Validate</code> joins the results, so a config with eleven faults reports
+      eleven faults in one run. <code>gofmt</code>, <code>vet</code> and <code>build</code> are
+      clean.
     </p>
     <p>
-      <b>Gate:</b> CI, on a <code>windows-latest</code> runner, executes the built
-      <code>.exe</code> against a real config file and asserts on its exit code and output.
-      A green cross-compile does not count.
+      Next is <code>Redacted</code> — printing the loaded configuration back with the API key
+      hidden, so startup can log what it actually read without putting the secret into a log file
+      that later gets emailed to support. After that, the tests that prove the validator really
+      does collect more than one problem.
     </p>
+  </div>
+</section>
+
+<section>
+  <h2>The plan</h2>
+  <p class="note">
+    Seven phases, each ending at a gate — a specific, demonstrable thing that must be true before
+    the next one starts. A gate is not passed on a spot check.
+  </p>
+
+  <div class="phase-block current">
+    <div class="phase-head">
+      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">7 / 14</span>
+    </div>
+    <div class="bar"><i style="width:50%"></i></div>
+    <p class="gate"><b>Gate:</b> CI, on a <code>windows-latest</code> runner, executes the built
+      <code>.exe</code> against a real config file and asserts on its exit code and output. A green
+      cross-compile does not count.</p>
+    <ul class="parts">
+      <li class="done"><span class="dot"></span>Module, layout and skeleton binary</li>
+      <li class="done"><span class="dot"></span>Config types: <code>Source</code>, <code>Store</code></li>
+      <li class="done"><span class="dot"></span><code>Duration</code>, <code>Upload</code>, <code>Feed</code></li>
+      <li class="done"><span class="dot"></span><code>Status</code>, <code>Log</code>, and the top-level <code>Config</code></li>
+      <li class="done"><span class="dot"></span><code>Defaults()</code> — absence here defines what is required</li>
+      <li class="done"><span class="dot"></span><code>Load()</code> — file, environment, path resolution, unknown-key rejection</li>
+      <li class="done"><span class="dot"></span><code>Validate()</code> — every problem reported at once</li>
+      <li class="current"><span class="dot"></span><code>Redacted()</code> — print the config back with the secret hidden</li>
+      <li><span class="dot"></span>Config tests, including one file with three faults</li>
+      <li><span class="dot"></span>Subcommands and flags: <code>run</code>, <code>validate</code></li>
+      <li><span class="dot"></span>Clean shutdown on signal</li>
+      <li><span class="dot"></span>Example config file</li>
+      <li><span class="dot"></span>Makefile — build, cross-compile, and exactly what CI runs</li>
+      <li><span class="dot"></span>CI: checks job, plus a Windows job that <em>executes</em> the binary</li>
+    </ul>
+    <p class="teaches">Teaches: configuration that reports every problem at once; that cross-compiling is not testing.</p>
+  </div>
+
+  <div class="phase-block">
+    <div class="phase-head">
+      <span class="n">01</span><h3>Protocol codec</h3><span class="pct">0 / 8</span>
+    </div>
+    <div class="bar"><i style="width:0%"></i></div>
+    <p class="gate"><b>Gate:</b> table tests over the specification's own worked examples; fields
+      shuffled within a record parse identically; a fuzz test that never panics.</p>
+    <ul class="parts">
+      <li><span class="dot"></span>Read the V2 specification; extract its worked examples verbatim</li>
+      <li><span class="dot"></span>Framing — finding message boundaries in a byte stream</li>
+      <li><span class="dot"></span>Record parsing <em>by key name</em>, never by position</li>
+      <li><span class="dot"></span>An error taxonomy: what is malformed, what is unsupported, what is fatal</li>
+      <li><span class="dot"></span>Encoding the agent → T&amp;S direction, including acknowledgements</li>
+      <li><span class="dot"></span>Table tests pinned to the vendor document</li>
+      <li><span class="dot"></span>Field-shuffle test — key order is not guaranteed</li>
+      <li><span class="dot"></span>Fuzz test, with any crash saved as a regression seed</li>
+    </ul>
+    <p class="teaches">Teaches: parsing something you cannot see; designing an error taxonomy.</p>
+  </div>
+
+  <div class="phase-block">
+    <div class="phase-head">
+      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">0 / 7</span>
+    </div>
+    <div class="bar"><i style="width:0%"></i></div>
+    <p class="gate"><b>Gate:</b> survives abrupt close, half-open socket, garbage, truncation and
+      two clients at once — under the race detector.</p>
+    <ul class="parts">
+      <li><span class="dot"></span>Listener: bind, accept, one goroutine per connection</li>
+      <li><span class="dot"></span>Connection handler with bounded reads — a client must not be able to exhaust memory</li>
+      <li><span class="dot"></span>Idle watchdog keyed to <em>silence</em>, not to message length</li>
+      <li><span class="dot"></span>The acknowledgement path — and why it is not optional</li>
+      <li><span class="dot"></span>A fake T&amp;S exporter that dials in and misbehaves on demand</li>
+      <li><span class="dot"></span>Fault drills: abrupt close, half-open, garbage, truncation, two clients</li>
+      <li><span class="dot"></span>Clean under <code>-race</code></li>
+    </ul>
+    <p class="teaches">Teaches: TCP servers; watchdogs; building a fake that cannot flatter you.</p>
+  </div>
+
+  <div class="phase-block">
+    <div class="phase-head">
+      <span class="n">03</span><h3>Durable store</h3><span class="pct">0 / 7</span>
+    </div>
+    <div class="bar"><i style="width:0%"></i></div>
+    <p class="gate"><b>Gate:</b> <code>kill -9</code> mid-write; on restart nothing committed is
+      lost and nothing is duplicated.</p>
+    <ul class="parts">
+      <li><span class="dot"></span>SQLite schema, WAL mode, fsync on commit</li>
+      <li><span class="dot"></span>Event identity derived from content, not generated per parse</li>
+      <li><span class="dot"></span>Append — the write that must complete before any acknowledgement</li>
+      <li><span class="dot"></span>Claim a batch, mark delivered, requeue what was not</li>
+      <li><span class="dot"></span>Retention: prune delivered, never prune undelivered</li>
+      <li><span class="dot"></span>The crash test — kill it mid-write, repeatedly</li>
+      <li><span class="dot"></span>A deliberately broken build, to prove the crash test can fail</li>
+    </ul>
+    <p class="teaches">Teaches: crash safety; write-ahead logging; content-derived identity.</p>
+  </div>
+
+  <div class="phase-block">
+    <div class="phase-head">
+      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">0 / 7</span>
+    </div>
+    <div class="bar"><i style="width:0%"></i></div>
+    <p class="gate"><b>Gate:</b> the whole loop watched in a browser, surviving each fault in turn.</p>
+    <ul class="parts">
+      <li><span class="dot"></span>The payload shape, in one struct that is cheap to change</li>
+      <li><span class="dot"></span>Batching, flushing immediately when the queue was empty</li>
+      <li><span class="dot"></span>Retry with bounded exponential backoff <em>and jitter</em></li>
+      <li><span class="dot"></span>Poison payloads: quarantine the item, never the batch</li>
+      <li><span class="dot"></span><code>devserver</code> — an ingestion double and a live board</li>
+      <li><span class="dot"></span><code>fakefeed</code> — a scripted race, faults on a flag</li>
+      <li><span class="dot"></span>Break it while it runs, and watch the board recover</li>
+    </ul>
+    <p class="teaches">Teaches: retries, backoff, at-least-once delivery, poison payloads.</p>
+  </div>
+
+  <div class="phase-block blocked">
+    <div class="phase-head">
+      <span class="n">05</span><h3>Second source — decoders direct</h3><span class="pct">skipped</span>
+    </div>
+    <div class="bar"><i style="width:0%"></i></div>
+    <p class="gate"><b>Blocked on hardware nobody on the project has.</b> Skipped deliberately.</p>
+  </div>
+
+  <div class="phase-block">
+    <div class="phase-head">
+      <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">0 / 5</span>
+    </div>
+    <div class="bar"><i style="width:0%"></i></div>
+    <p class="gate"><b>Gate:</b> four hours unattended with random faults on both sides; the final
+      event sets match exactly — sets, not counts.</p>
+    <ul class="parts">
+      <li><span class="dot"></span>The status page: one word, readable by whoever is standing there</li>
+      <li><span class="dot"></span>The optional health ping, so the website can say the same thing</li>
+      <li><span class="dot"></span>A soak runner that injects random faults on both sides</li>
+      <li><span class="dot"></span>Four hours, unattended, unwatched</li>
+      <li><span class="dot"></span>Reconciliation by set difference, never by row count</li>
+    </ul>
+    <p class="teaches">Teaches: that long-running systems fail differently from short-running ones.</p>
+  </div>
+
+  <div class="phase-block">
+    <div class="phase-head">
+      <span class="n">07</span><h3>Service wrapper</h3><span class="pct">0 / 4</span>
+    </div>
+    <div class="bar"><i style="width:0%"></i></div>
+    <p class="gate"><b>Gate:</b> install, start, verify it <em>works</em>, stop, remove — on the
+      real operating system.</p>
+    <ul class="parts">
+      <li><span class="dot"></span>Service verbs: <code>install</code>, <code>start</code>, <code>stop</code>, <code>uninstall</code>, <code>status</code></li>
+      <li><span class="dot"></span>Report start-up failure to the Windows Event Log — the only place Windows will show it</li>
+      <li><span class="dot"></span>Log to a rotating file when there is no console</li>
+      <li><span class="dot"></span>CI: install, start, ask the status page whether it really bound, stop, remove</li>
+    </ul>
+    <p class="teaches">Teaches: deployment as part of the software, not after it.</p>
   </div>
 </section>
 
 <section>
   <h2>Decisions</h2>
   <p class="note">
-    What is settled, and the failure each choice is defending against. Reopen any of these if the
-    reasoning turns out to be wrong — but reopen it deliberately, here, rather than by drifting.
+    What is settled, and the failure each choice defends against. Reopen any of these if the
+    reasoning turns out to be wrong — but reopen it here, deliberately, rather than by drifting.
   </p>
 
   <div class="decisions">
@@ -54,11 +214,11 @@
     <div class="d">
       <h3>Runs as a Windows service, not a desktop application</h3>
       <p>
-        A passing cannot be asked for again — the runner has already gone past. Anything that
-        depends on a human staying logged in is a way to lose data on a Sunday morning. A service
-        starts with the machine, survives logout, and restarts on crash. Settles a hard constraint
-        too: since Vista, services run in Session 0 and cannot draw a window on anyone's desktop,
-        so "service" and "opens a window" were never both available.
+        A passing cannot be asked for again — the runner has already gone past. Anything depending
+        on a human staying logged in is a way to lose data on a Sunday morning. A service starts
+        with the machine, survives logout, and restarts on crash. It also settles a hard
+        constraint: since Vista, services run in Session 0 and cannot draw a window on anyone's
+        desktop, so "service" and "opens a window" were never both available.
       </p>
       <span class="stamp">25 Aug 2026</span>
     </div>
@@ -66,56 +226,43 @@
     <div class="d">
       <h3>One binary, several subcommands</h3>
       <p>
-        <code>run</code> executes in the foreground — that is what development, CI, and a human at
-        a terminal use. The service verbs (<code>install</code>, <code>start</code>,
-        <code>stop</code>, <code>uninstall</code>) arrive in Phase 7 and drive the same code path.
-        The lifecycle owner changes; the program does not. One executable, no installer, nothing to
-        deploy alongside it.
+        <code>run</code> executes in the foreground — what development, CI and a human at a
+        terminal use. The service verbs arrive in Phase 7 and drive the same code path. The
+        lifecycle owner changes; the program does not. One executable, no installer.
       </p>
       <span class="stamp">25 Aug 2026</span>
     </div>
 
     <div class="d">
-      <h3>Status is served over HTTP on localhost, not drawn in a window</h3>
+      <h3>Status is served over HTTP on loopback, not drawn in a window</h3>
       <p>
-        The operator at the venue needs to see whether it is working; that requirement is real. A
-        page the agent serves, opened in the browser already on that machine, satisfies it
-        identically whether the agent is a service or a foreground process — and can be checked
-        from a test with an HTTP client. A native GUI toolkit would also mean cgo, which turns
-        cross-compiling from macOS into an afternoon instead of one command.
+        A page the agent serves, opened in the browser already on that machine, satisfies the
+        "is it working?" requirement identically whether the agent is a service or a foreground
+        process — and can be asserted on from a test. Loopback by default because the page shows
+        live race data, and <code>0.0.0.0</code> would publish it to the venue's wifi silently.
+        A native GUI would also mean cgo, which turns cross-compiling from one command into an
+        afternoon.
       </p>
       <span class="stamp">25 Aug 2026</span>
     </div>
 
     <div class="d">
-      <h3>Config format: TOML</h3>
+      <h3>Config format: TOML, located by an explicit flag</h3>
       <p>
-        Comments matter for a file a human edits at 6am in a car park. YAML has significant
-        whitespace and too many opinions about what <code>no</code> means; JSON has no comments;
-        environment variables alone will not carry a variable-length list of listeners. Windows
-        paths and backslashes need care in TOML — a known gotcha to check before writing the first
-        path.
+        Comments matter for a file edited at 6am. YAML has significant whitespace and too many
+        opinions about what <code>no</code> means; JSON has no comments. No search path and no
+        magic default locations — when the file is missing, the error names the exact absolute
+        path that was tried.
       </p>
       <span class="stamp">25 Aug 2026</span>
     </div>
 
     <div class="d">
-      <h3>The upload API key comes from the environment, not the config file</h3>
+      <h3>The upload API key comes from the environment</h3>
       <p>
-        The config file is the thing that gets copied between venues, pasted into a support email,
-        and one day committed to a repository. Exactly one secret stays out of it; everything else
-        goes in.
-      </p>
-      <span class="stamp">25 Aug 2026</span>
-    </div>
-
-    <div class="d">
-      <h3>The config file is located by an explicit flag — no search path</h3>
-      <p>
-        No hunting through three default locations. When the file is not found, the error names the
-        exact path that was tried. Magic search orders are how an hour disappears into debugging
-        the wrong config file. The service registration records an absolute path once, at install
-        time, and the machine uses it forever after.
+        <code>ALUMIA_UPLOAD_API_KEY</code> overrides the file. The config file is the artefact that
+        gets copied between venues, pasted into a support email, and eventually committed. Exactly
+        one secret stays out of it.
       </p>
       <span class="stamp">25 Aug 2026</span>
     </div>
@@ -123,59 +270,94 @@
     <div class="d">
       <h3>Config is read once at process start; changing it means restarting</h3>
       <p>
-        Almost no setting in this program can be changed safely in a running process — listen
-        ports, database path, and batch size all have live state hanging off them. Hot reload is
-        mostly a way to have half the program running on old settings. Restarting is boring and
-        correct. Between races there is nothing in flight, which is when config changes actually
-        happen.
+        Almost no setting here can be changed safely in a running process — listen ports, database
+        path and batch size all have live state hanging off them. Hot reload is mostly a way to
+        run half the program on old settings. Between races nothing is in flight, which is when
+        config changes actually happen.
       </p>
       <span class="stamp">25 Aug 2026</span>
     </div>
 
     <div class="d">
-      <h3>Listeners are a list in the config, even if today there is only one</h3>
+      <h3>Absence from <code>Defaults()</code> is what makes a field required</h3>
       <p>
-        A config schema is the hardest thing in a program to change, because by the time it needs
-        changing it is deployed on machines you do not control and edited by people who are not
-        you. A one-element list costs nothing now; a scalar that has to be widened later costs
-        every existing config file.
+        The loader starts from a fully defaulted <code>Config</code> and decodes the file on top,
+        so an absent key keeps its default and a present key overrides it — which is also how
+        "not set" stays distinguishable from "explicitly zero". The consequence is that the list
+        of defaults and the list of required fields are the same list read from opposite ends, and
+        cannot drift apart the way two hand-maintained lists would.
       </p>
-      <span class="stamp">25 Aug 2026</span>
+      <span class="stamp">26 Aug 2026</span>
     </div>
 
     <div class="d">
-      <h3>Checkpoint identity travels on the wire</h3>
+      <h3>Relative paths resolve against the config file's directory</h3>
       <p>
-        Confirmed against the MYLAPS T&amp;S TCP/IP V2 protocol document: the passing data carries
-        the location. A single T&amp;S exporter can be linked to several locations, so one listening
-        port can serve a whole event. This removes the need to infer checkpoint identity from which
-        port a connection arrived on — but it means the wire is now trusted for identity, which
-        raises its own question, below.
+        Not the working directory. The Windows service manager starts processes in
+        <code>C:\Windows\System32</code>, so a relative database path would be created there — or,
+        more likely, not created at all. The config path is made absolute <em>first</em>, because
+        the directory of a relative path is <code>"."</code>, which is still relative to the very
+        working directory being escaped.
       </p>
-      <span class="stamp">25 Aug 2026 — verified against the vendor manual</span>
+      <span class="stamp">26 Aug 2026</span>
     </div>
 
     <div class="d">
-      <h3>Module <code>github.com/lalobeq/alumia-agent-v2</code>, binary <code>alumia-relay-agent</code></h3>
+      <h3>Keys the struct does not recognise are a hard error</h3>
       <p>
-        The module path matches the git remote, which is what makes imports resolve for anything
-        other than this laptop. Binary name is independent of the module path and comes from the
-        directory holding <code>main</code>: <code>cmd/alumia-relay-agent/</code>. It becomes the
-        <code>.exe</code>, the service name, and the word an operator types at an elevated prompt,
-        so it is cheap to change now and a per-machine migration after Phase 7. Layout follows the
-        Go conventions: <code>cmd/</code> for executables, <code>internal/</code> for everything
-        they are built from — the latter enforced by the compiler, not taste.
+        A typo such as <code>retry_mim</code> would otherwise be ignored: the file loads cleanly,
+        the agent runs on the default, and its behaviour contradicts what the file plainly says,
+        with nothing reported anywhere. The decoder hands back the list of keys it did not use, and
+        that list failing the load is the cheapest defence in the program.
       </p>
-      <span class="stamp">25 Aug 2026</span>
+      <span class="stamp">26 Aug 2026</span>
+    </div>
+
+    <div class="d">
+      <h3>Listeners are a list, and location identity comes off the wire</h3>
+      <p>
+        Confirmed against the MYLAPS T&amp;S TCP/IP V2 protocol document: passing data carries the
+        location, and one exporter can be linked to several locations — so a single port can serve
+        a whole event. The list is kept anyway, because the vendor's own documentation leans
+        towards one exporter per location and the venue's T&amp;S may already be configured that
+        way. Turning up with a program that accepts one connection when three exporters are aimed
+        at it means editing code at a venue.
+      </p>
+      <span class="stamp">26 Aug 2026 — verified against the vendor manual</span>
+    </div>
+
+    <div class="d">
+      <h3>Validation is strict; runtime is lenient</h3>
+      <p>
+        Opposite postures, both correct, and the difference is who is standing there. At validation
+        time a human has the file open and can fix anything, so every problem is reported at once
+        and loudly. At runtime nobody is watching and a passing is worth more than a feature, so a
+        status page that fails to bind is logged and the agent carries on relaying. The same
+        subsystem gets opposite treatment depending on whether anyone can act on the failure.
+      </p>
+      <span class="stamp">29 Aug 2026</span>
+    </div>
+
+    <div class="d">
+      <h3>Plain <code>http</code> is rejected for anything but loopback</h3>
+      <p>
+        The API key travels as a bearer token in a request header — encrypted under
+        <code>https</code>, plaintext on the wire under <code>http</code>, readable by anyone on
+        the venue's network, with nothing anywhere reporting that it happened. The only legitimate
+        use for <code>http</code> here is a development server on this machine, so
+        <code>localhost</code> and loopback addresses are the only exceptions. Applies to
+        <code>upload.endpoint</code> and <code>status.endpoint</code> alike, because both carry the
+        same credential.
+      </p>
+      <span class="stamp">29 Aug 2026</span>
     </div>
 
     <div class="d">
       <h3>CI must execute the binary on Windows, not merely build it</h3>
       <p>
-        There is no Windows machine on hand during development; installation happens on the target
-        PC. A <code>windows-latest</code> runner that only compiles proves the compiler works.
-        The assertion has to be that the produced <code>.exe</code> ran, on Windows, and did the
-        right thing — that is the only thing standing between a path bug and a race morning.
+        There is no Windows machine on hand during development. A <code>windows-latest</code>
+        runner that only compiles proves the compiler works. The assertion has to be that the
+        produced <code>.exe</code> ran, on Windows, and did the right thing.
       </p>
       <span class="stamp">25 Aug 2026</span>
     </div>
@@ -185,80 +367,14 @@
 
 <section>
   <h2>Open questions</h2>
-  <p class="note">Not yet decided. Each one gets moved up to Decisions with its reasoning when it is settled.</p>
+  <p class="note">Not yet decided. Each moves up to Decisions, with its reasoning, when it is settled.</p>
   <ul class="q">
-    <li><b>What is in the config?</b> The field list is undecided. The machinery does not wait on it, but the schema does.</li>
-    <li><b>What do relative paths inside the config resolve against?</b> There is an obvious-looking answer and a correct one, and a service does not start in the directory you think it does.</li>
+    <li><b>Does the server know which event is currently live?</b> If it does, the relay stays a dumb pipe and needs no race identity at all. If it does not, a <code>race_id</code> has to go in the config — and with it the risk of relaying Sunday's passings into Saturday's results because nobody edited a file at 7am. Needed before Phase 4.</li>
     <li><b>What happens when a listener cannot bind?</b> Refuse to start, or start with the rest and log it. One of those is loud; the other looks healthy while quietly relaying three checkpoints out of four.</li>
     <li><b>What happens to a passing tagged with an unrecognised location?</b> Drop, store anyway, or reject the batch. One of these loses a runner's time.</li>
-    <li><b>What does config validation return?</b> The signature is the whole design — the obvious choice locks in one error per run.</li>
-    <li><b>How many exporters will the venue actually configure?</b> One serving all locations is supported and is the assumption; worth confirming with whoever sets up T&amp;S.</li>
+    <li><b>How many exporters will the venue actually configure?</b> One serving every location is supported and is the current assumption; worth confirming with whoever sets up T&amp;S.</li>
+    <li><b>What evidence will the pre-event test on the real Windows machine produce?</b> "I ran it and it seemed fine" is explicitly not evidence. The list is worth writing now, not on the day.</li>
   </ul>
-</section>
-
-<section>
-  <h2>Phase 0 — the steps</h2>
-  <p class="note">Each step should be something that runs before moving to the next. Steps 2 and 4 are the design work; the rest is typing.</p>
-  <ol class="steps">
-    <li class="done"><b>Module and skeleton.</b> Module at <code>github.com/lalobeq/alumia-agent-v2</code>; <code>main</code> in <code>cmd/alumia-relay-agent/</code>. Builds and runs. Still to do: keep binaries out of git, and prove a Windows cross-compile works while the program is empty.</li>
-    <li class="active"><b>The config type.</b> Define the struct before writing any loading. This is the design step.</li>
-    <li><b>Loading.</b> Read the file at the given path, decode, apply defaults. "Not found" and "found but broken" are different errors and the operator must be able to tell them apart.</li>
-    <li><b>Validation.</b> Every problem reported at once. Decide what the function returns before writing its body.</li>
-    <li><b>Subcommands.</b> <code>run</code> and <code>validate</code>. <code>validate</code> prints the loaded config back with the secret redacted and exits with a status that says pass or fail.</li>
-    <li><b>Clean exit.</b> <code>run</code> stops on Ctrl-C, and stops the same way when the service manager asks in Phase 7.</li>
-    <li><b>Tests.</b> Table tests over config files: valid, missing, malformed, and one with <em>three</em> problems asserting all three are reported.</li>
-    <li><b>Makefile.</b> Build, cross-compile for Windows, and one target that runs exactly what CI runs. If those diverge, CI is lying.</li>
-    <li><b>CI.</b> Two jobs. The Windows one builds and <em>executes</em> the binary against a config, and fails if the output is wrong.</li>
-  </ol>
-</section>
-
-<section>
-  <h2>Phases</h2>
-  <div class="scroll">
-  <table>
-    <thead>
-      <tr><th class="num">#</th><th>Phase</th><th>Gate</th><th>Status</th></tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td class="num">0</td><td class="phase">Skeleton, config, CI</td>
-        <td>Binary starts, loads config, exits cleanly, and CI <em>runs</em> it on Windows</td>
-        <td><span class="tag now-t">In progress</span></td>
-      </tr>
-      <tr>
-        <td class="num">1</td><td class="phase">Protocol codec</td>
-        <td>Table tests over the spec's worked examples; fields shuffled within a record parse identically; a fuzz test that never panics</td>
-        <td><span class="tag">Not started</span></td>
-      </tr>
-      <tr>
-        <td class="num">2</td><td class="phase">Listener + fake client</td>
-        <td>Survives abrupt close, half-open socket, garbage, truncation, two clients at once — under <code>-race</code></td>
-        <td><span class="tag">Not started</span></td>
-      </tr>
-      <tr>
-        <td class="num">3</td><td class="phase">Durable store</td>
-        <td><code>kill -9</code> mid-write; on restart nothing committed is lost and nothing duplicated</td>
-        <td><span class="tag">Not started</span></td>
-      </tr>
-      <tr>
-        <td class="num">4</td><td class="phase">Uploader + local harness</td>
-        <td>The whole loop watched in a browser, surviving each fault</td>
-        <td><span class="tag">Not started</span></td>
-      </tr>
-      <tr>
-        <td class="num">6</td><td class="phase">Resilience &amp; soak</td>
-        <td>Four hours unattended with random faults on both sides; final event sets match exactly</td>
-        <td><span class="tag">Not started</span></td>
-      </tr>
-      <tr>
-        <td class="num">7</td><td class="phase">Service wrapper</td>
-        <td>Install, start, verify it <em>works</em>, stop, remove — on the real OS</td>
-        <td><span class="tag">Not started</span></td>
-      </tr>
-    </tbody>
-  </table>
-  </div>
-  <p class="note" style="margin-top:1rem">Phase 5 — a second source for MYLAPS decoders — is blocked on hardware and skipped.</p>
 </section>
 
 <section>
@@ -270,23 +386,23 @@
       <tr>
         <td>25 Aug 2026</td>
         <td>
-          Scoped the program. Started from "an executable that opens a window with a status
-          display and a stop button"; hit Session 0 isolation, which makes a window and a Windows
-          service mutually exclusive. Chose the service, and moved the status requirement to a
-          served HTTP page. Settled format, secret handling, config location and reload policy.
-          Confirmed against the vendor protocol manual that location identity is on the wire, so a
-          single listening port can serve a whole event — the earlier one-port-per-checkpoint
-          assumption was wrong. Config field list deliberately left open.
+          Scoped the program. Started from "an executable that opens a window with a status display
+          and a stop button"; hit Session 0 isolation, which makes a window and a Windows service
+          mutually exclusive. Chose the service and moved the status requirement to a served HTTP
+          page. Settled format, secret handling, config location and reload policy. Confirmed
+          against the vendor protocol manual that location identity is on the wire, so a single
+          listening port can serve a whole event — the earlier one-port-per-checkpoint assumption
+          was wrong.
         </td>
       </tr>
       <tr>
         <td>25 Aug 2026</td>
         <td>
-          Step 1 done. Module initialised, <code>main</code> moved from the repo root into
-          <code>cmd/alumia-relay-agent/</code> after the editor's guessed package name gave away
-          that it was in the wrong place. Builds and runs. One fix outstanding: <code>go.mod</code>
-          pins <code>go 1.26.1</code> — a patch-level pin is a hard minimum, which excludes anyone
-          on an earlier patch for no reason.
+          Module initialised and <code>main</code> moved from the repo root into
+          <code>cmd/alumia-relay-agent/</code>, after the editor's guessed package name gave away
+          that it was in the wrong place. Fixed a patch-level pin in <code>go.mod</code>: the
+          <code>go</code> directive is a hard minimum, so <code>go 1.26.1</code> excluded anyone on
+          an earlier patch for no reason.
         </td>
       </tr>
       <tr>
@@ -295,11 +411,42 @@
           <b>Working mode changed.</b> Deriving every design from first principles was costing more
           time than the schedule has. The mentor now hands over the code one part at a time, with
           the reasoning and the relevant trap explained <em>before</em> each part rather than after
-          it; the author still types every line and still runs everything. Started on the config
-          types. Two deliberate departures from the reference, both on the grounds that an unused
-          field is just a way to be misconfigured: no per-listener <code>location_id</code>, since
-          the protocol carries location on the wire, and no reconnect backoff, since T&amp;S dials
-          in and reconnects on its own.
+          it; the author still types every line and still runs everything.
+        </td>
+      </tr>
+      <tr>
+        <td>26 Aug 2026</td>
+        <td>
+          Config types, <code>Defaults()</code> and <code>Load()</code> written and compiling.
+          Two deliberate departures from the reference, both on the grounds that an unused field is
+          just a way to be misconfigured: no per-listener <code>location_id</code>, since the
+          protocol carries location on the wire, and no reconnect backoff, since T&amp;S dials in
+          and reconnects on its own. Review caught a default <code>AgentID</code> of
+          <code>dev-mac-m3</code> baked into the binary — it would have made a required field
+          optional and tagged every venue's passings with the development laptop's identity.
+        </td>
+      </tr>
+      <tr>
+        <td>28 Aug 2026</td>
+        <td>
+          <b>Working mode changed again.</b> Transcribing handed-over code was teaching less than
+          intended. The assistant now writes the code and explains every function and method in it;
+          the author directs, interrogates and approves. Commands, builds and git are available to
+          the assistant but each one is approved individually — never batched, never in auto mode.
+          <code>docs/</code> and <code>CLAUDE.md</code> are kept current as part of the work rather
+          than at the end.
+        </td>
+      </tr>
+      <tr>
+        <td>29 Aug 2026</td>
+        <td>
+          <code>Validate</code> finished. Each section now carries its own unexported
+          <code>validate() []error</code> and <code>Config.Validate</code> joins them once, so
+          adding a field means editing one function beside the type it belongs to. Two decisions
+          worth naming: validation is deliberately strict where runtime is deliberately lenient —
+          complain about everything while a human can still fix it, degrade quietly when nobody is
+          watching — and plain <code>http</code> is rejected for anything but loopback, because the
+          API key rides in a header and would otherwise be plaintext on the venue's wifi.
         </td>
       </tr>
     </tbody>
@@ -308,7 +455,7 @@
 </section>
 
 <footer>
-  Kept by the mentor. Decisions are the author's; this page only records them.
+  Kept by the mentor. The decisions are the author's; this page only records them.
 </footer>
 
 </div>
