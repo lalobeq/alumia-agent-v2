@@ -414,9 +414,10 @@ listen = ":5000"</code></pre>
       mechanism. Forgetting to call it costs a readable startup line, not the key.</p>
     <p class="role">Every field is written out by hand rather than reflected over, which keeps the
       output curated and stable. The cost is real: a field added to <code>Config</code> and not
-      added here is missing from the dump with nothing to report it.
-      <span class="tag planned">planned</span> a test pinning every field name against the
-      output.</p>
+      added here is missing from the dump with nothing to report it. That drift is pinned by
+      <code>TestRedactedNamesEveryConfigField</code>, which reflects over <code>Config</code>'s
+      TOML tags and asserts every one appears in the output &mdash; the test reflects so this
+      function does not have to.</p>
     <h4>The api_key line, in its three states</h4>
     <pre><code>api_key           [redacted] (from the config file)
 api_key           [redacted] (from ALUMIA_UPLOAD_API_KEY, overriding the file)
@@ -574,11 +575,50 @@ api_key           [not set]</code></pre>
 </section>
 
 <section>
+  <h2>Tests</h2>
+  <p class="note">
+    <code>internal/config/config_test.go</code> &mdash; 22 test functions, 71 cases,
+    96.6% of statements, green under <code>-race</code>.
+  </p>
+  <ul class="plain">
+    <li><b>Assertions name the key, never the wording.</b> A test checks that a problem mentions
+        <code>store.retention_days</code>, not the sentence around it. Pinning exact prose turns
+        every improvement to a message into a test failure, and messages then stop being
+        improved.</li>
+    <li><b>Counting goes through <code>Unwrap() []error</code></b>, the interface the result of
+        <code>errors.Join</code> satisfies. Counting the lines of <code>Error()</code> would pass
+        today and start lying the first time a message contained a newline.</li>
+    <li><b>Every test was made to fail before it was trusted.</b> A fourth fault added to the
+        three-fault file, one removed, a key misspelled &mdash; and <code>resolve</code>
+        temporarily pointed at the working directory, which turned the path test red on all three
+        of its assertions including the one that names the diagnosis.</li>
+    <li><b>The headline case is the one the plan named:</b> a file with three faults in three
+        different validators produces three errors from a single call. Spread across sections on
+        purpose &mdash; three faults inside one section would only show that section
+        accumulating.</li>
+  </ul>
+
+  <h4>What the tests do not cover</h4>
+  <ul class="plain">
+    <li><code>Status.validate</code> sits at 80%. An invalid <code>status.listen</code> and a
+        plain-<code>http</code> <code>status.endpoint</code> are exercised only through
+        <code>checkListenAddr</code> and <code>checkHTTPURL</code> directly, never through a
+        config file, and <code>status.listen = ""</code> &mdash; which disables the page &mdash;
+        is not exercised at all.</li>
+    <li><code>Duration.Std</code> is at 0%, which is not a testing gap: nothing calls it yet.
+        <span class="tag planned">planned</span> its first caller arrives with the listener in
+        Phase&nbsp;2.</li>
+    <li><code>Load</code> at 96% and <code>Redacted</code> at 97% are the
+        <code>filepath.Abs</code> error branch and the <code>[[source]] (none)</code> line
+        respectively.</li>
+    <li>The <code>%#v</code> gap in <code>Secret</code> is deliberately left unasserted. A test
+        expecting the key to appear would make fixing the gap look like a regression.</li>
+  </ul>
+</section>
+
+<section>
   <h2>Still to write in this package</h2>
   <ul class="plain">
-    <li><b>Tests</b> — including one config file with three simultaneous faults, asserting that all
-        three are reported by a single call. A validator that collects errors is only as good as
-        the test that proves it collects more than one.</li>
     <li><b>An example config file</b> — a Phase 0 part. It is also the only honest test of whether
         the error messages are any good, because it is the first time anyone writes this format
         from scratch.</li>

@@ -27,28 +27,26 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>8 of 52 parts · Phase 0 of 7</span></div>
-    <div class="bar lg"><i style="width:15%"></i></div>
+    <div class="row"><b>Overall</b><span>9 of 52 parts · Phase 0 of 7</span></div>
+    <div class="bar lg"><i style="width:17%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 0 · part 9 — config tests</h3>
+    <h3>Phase 0 · part 10 — subcommands and flags</h3>
     <p>
-      Configuration is complete and now prints itself back safely. <code>Secret</code> keeps the
-      API key out of every formatting path, and <code>Redacted</code> renders the loaded config in
-      the shape of the TOML file — defaults filled in, relative paths resolved, and the key
-      annotated with which of its two sources it came from. <code>gofmt</code>,
-      <code>vet</code> and <code>build</code> are clean.
+      The config package is tested: 22 test functions, 71 cases, 96.6% of statements, green under
+      <code>-race</code>. The headline is the one this plan named — a file with three faults in
+      three different validators produces three errors from a single call — and every test was
+      made to fail before it was trusted.
     </p>
     <p>
-      Next are the tests, and they will be the first ones in the repository: a config file with
-      three simultaneous faults, asserting that a single call reports all three. Nothing in this
-      package has been executed by anything but a throwaway that was deleted afterwards — a
-      validator that collects errors is worth exactly as much as the test proving it collects
-      more than one.
+      Next are the subcommands, <code>run</code> and <code>validate</code>, and the flag that
+      locates the config file. <code>validate</code> is the part that finally makes the validator
+      useful to a person rather than to a test: a human runs it against the file they just
+      edited, at a venue, before anything is relying on it.
     </p>
   </div>
 </section>
@@ -62,9 +60,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">8 / 14</span>
+      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">9 / 14</span>
     </div>
-    <div class="bar"><i style="width:57%"></i></div>
+    <div class="bar"><i style="width:64%"></i></div>
     <p class="gate"><b>Gate:</b> CI, on a <code>windows-latest</code> runner, executes the built
       <code>.exe</code> against a real config file and asserts on its exit code and output. A green
       cross-compile does not count.</p>
@@ -77,8 +75,8 @@
       <li class="done"><span class="dot"></span><code>Load()</code> — file, environment, path resolution, unknown-key rejection</li>
       <li class="done"><span class="dot"></span><code>Validate()</code> — every problem reported at once</li>
       <li class="done"><span class="dot"></span><code>Redacted()</code> — print the config back with the secret hidden</li>
-      <li class="current"><span class="dot"></span>Config tests, including one file with three faults</li>
-      <li><span class="dot"></span>Subcommands and flags: <code>run</code>, <code>validate</code></li>
+      <li class="done"><span class="dot"></span>Config tests, including one file with three faults</li>
+      <li class="current"><span class="dot"></span>Subcommands and flags: <code>run</code>, <code>validate</code></li>
       <li><span class="dot"></span>Clean shutdown on signal</li>
       <li><span class="dot"></span>Example config file</li>
       <li><span class="dot"></span>Makefile — build, cross-compile, and exactly what CI runs</li>
@@ -494,6 +492,23 @@
           <code>Load</code> now also records whether the key came from the file, the environment,
           or the environment overriding the file: those look identical once the environment has
           won, and they need opposite fixes.
+        </td>
+      </tr>
+      <tr>
+        <td>4 Sep 2026</td>
+        <td>
+          The first tests in the repository: 22 functions, 71 cases, 96.6% of statements.
+          Assertions name the key an operator has to fix and never the wording around it, so
+          improving a message is not a test failure. Counting goes through the joined error's
+          <code>Unwrap() []error</code> rather than counting lines, which would have passed today
+          and lied the first time a message contained a newline. Every test was falsified before
+          being trusted &mdash; a fourth fault added to the three-fault file, one removed, a key
+          misspelled, and <code>resolve</code> temporarily pointed at the working directory, which
+          turned the path test red on all three assertions including the one naming the diagnosis.
+          Coverage confirmed the rule-by-rule audit rather than replacing it:
+          <code>Status.validate</code> at 80% because an invalid <code>status.listen</code> and a
+          plain-<code>http</code> <code>status.endpoint</code> are still untested through a file,
+          and <code>Duration.Std</code> at 0% because nothing calls it yet.
         </td>
       </tr>
     </tbody>
