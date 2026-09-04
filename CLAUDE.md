@@ -62,7 +62,7 @@ wiki keeps the resulting behaviour.
 cmd/alumia-relay-agent/main.go   entry point — currently a stub
 internal/config/config.go        types, Defaults, Load, Validate
 docs/plan/ docs/wiki/            the two documents above
-docs/mylaps-docs/                vendor PDFs — git-ignored, public remote
+docs/mylaps-docs/                vendor PDFs — git-ignored, vendor material
 ```
 
 Vendor PDFs do not extract as text — `pdftotext` silently omits most of the document. Render

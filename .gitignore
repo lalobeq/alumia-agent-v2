@@ -1,3 +1,5 @@
-docs/mylaps-docs/
+docs/mylaps-docs/*
+!docs/mylaps-docs/README.md
 bin/
 *.exe
+.DS_Store

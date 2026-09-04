@@ -22,7 +22,7 @@
     <span><b>Developed on</b> macOS</span>
     <span><b>Module</b> github.com/lalobeq/alumia-agent-v2</span>
     <span><b>Binary</b> alumia-relay-agent</span>
-    <span><b>Updated</b> 29 Aug 2026</span>
+    <span><b>Updated</b> 4 Sep 2026</span>
   </div>
 
   <div class="overall">
@@ -360,6 +360,23 @@
         produced <code>.exe</code> ran, on Windows, and did the right thing.
       </p>
       <span class="stamp">25 Aug 2026</span>
+    </div>
+
+    <div class="d">
+      <h3>Vendor PDFs are not committed</h3>
+      <p>
+        The four vendor documents are MYLAPS' material, not ours to redistribute. That the
+        repository is private today is not a reason to commit them: visibility is one setting away
+        from changing, and <code>git rm</code> does not remove anything from history — a binary
+        committed once is in every clone, and in every future public snapshot of the repository,
+        permanently. The ignore rule names the directory's <em>contents</em> rather than
+        <code>*.pdf</code>, so a fifth document dropped in later is excluded without anyone
+        having to remember. The single exception is <code>README.md</code>, which is ours and
+        records what the directory should hold — and it is reachable only because the rule ends
+        in <code>/*</code>: git does not descend into an excluded directory, so a negation
+        written under <code>docs/mylaps-docs/</code> would never be consulted.
+      </p>
+      <span class="stamp">4 Sep 2026</span>
     </div>
 
   </div>
