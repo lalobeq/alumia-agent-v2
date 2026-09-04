@@ -51,8 +51,8 @@
 ├── go.mod
 ├── go.sum
 ├── .gitignore
-├── mentor-prompt.md           <i>how this project is being built</i>
-└── aicode.md                  <i>scratch buffer</i></code></pre>
+├── CLAUDE.md                  <i>agent instructions — read every session</i>
+└── mentor-prompt.md           <i>how this project is being built</i></code></pre>
   <p class="note">
     Standard Go layout. <code>cmd/</code> holds executables, one directory per binary;
     <code>internal/</code> holds packages the Go toolchain will refuse to let anything outside
@@ -179,15 +179,17 @@
         <td>Build output. Contains <code>alumia-relay-agent</code> locally.</td>
       </tr>
       <tr>
+        <td class="k">CLAUDE.md</td><td class="nowrap">yes</td>
+        <td>Instructions the coding agent loads at the start of every session: the one rule, the
+            documentation duties, the layout, and the commands with their approval requirement.
+            It points at <code>mentor-prompt.md</code> rather than restating it — two copies of
+            the working agreement would drift apart.</td>
+      </tr>
+      <tr>
         <td class="k">mentor-prompt.md</td><td class="nowrap">yes</td>
         <td>The working agreement for how this project is built: the author writes every line,
             the curriculum of phases and gates, and the list of traps to be named before each
             piece is written rather than discovered afterwards.</td>
-      </tr>
-      <tr>
-        <td class="k">aicode.md</td><td class="nowrap">untracked</td>
-        <td>A scratch buffer — currently a copy of <code>Validate</code> and
-            <code>checkListenAddr</code> pasted out for review. Not part of the program.</td>
       </tr>
     </tbody>
   </table>
