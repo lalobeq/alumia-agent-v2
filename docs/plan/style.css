@@ -54,6 +54,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+a { color: var(--accent); text-decoration: none; border-bottom: 1px solid transparent; }
+a:hover { border-bottom-color: var(--accent); }
+
 .wrap { max-width: 62rem; margin: 0 auto; padding: 3.5rem 1.5rem 6rem; }
 
 header.masthead { border-bottom: 1px solid var(--rule); padding-bottom: 1.75rem; margin-bottom: 2.5rem; }
@@ -61,6 +64,7 @@ header.masthead h1 { font-size: 1.9rem; letter-spacing: -0.02em; margin: 0 0 .4r
 header.masthead p.lede { color: var(--ink-2); margin: 0 0 1rem; max-width: 46rem; }
 .meta { display: flex; flex-wrap: wrap; gap: .5rem 1.75rem; font-size: .82rem; color: var(--ink-3); }
 .meta b { color: var(--ink-2); font-weight: 600; }
+.meta a.out { margin-left: auto; font-weight: 600; }
 
 section { margin: 0 0 3rem; }
 h2 {

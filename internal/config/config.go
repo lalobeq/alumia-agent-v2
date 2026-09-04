@@ -39,9 +39,39 @@ func (d *Duration) UnmarshalText(text []byte) error {
 func (d Duration) Std() time.Duration { return time.Duration(d) }
 func (d Duration) String() string     { return time.Duration(d).String() }
 
+// Secret is a string that refuses to print itself. String covers fmt, and
+// MarshalText covers the encoders that never consult String — encoding/json and
+// both slog handlers — so the key stays out of a log line, a JSON body, or a
+// %+v of the whole Config, without anyone having to remember to strip it first.
+//
+// Reveal is the only route to the real bytes, which makes grep -rn 'Reveal()'
+// the complete list of places this process can leak the key. That list should
+// stay one entry long.
+//
+// The redaction is one-way: encoding a Secret and decoding it back yields the
+// placeholder, not the key. Nothing writes config back out today, and this type
+// is a reason not to start.
+type Secret string
+
+func (s Secret) String() string {
+	// Absent is not the same fact as hidden. A missing key that prints as
+	// [redacted] reads as correctly configured, which is how it stays missing
+	// until the first upload is rejected.
+	if s == "" {
+		return "[not set]"
+	}
+	return "[redacted]"
+}
+
+func (s Secret) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
+
+// Reveal returns the key itself, for the one caller that has to put it on the
+// wire.
+func (s Secret) Reveal() string { return string(s) }
+
 type Upload struct {
 	Endpoint       string   `toml:"endpoint"`
-	APIKey         string   `toml:"api_key"`
+	APIKey         Secret   `toml:"api_key"`
 	BatchMaxEvents int      `toml:"batch_max_events"`
 	BatchMaxWait   Duration `toml:"batch_max_wait"`
 	Timeout        Duration `toml:"timeout"`
@@ -76,7 +106,26 @@ type Config struct {
 	Feed    Feed     `toml:"feed"`
 	Status  Status   `toml:"status"`
 	Log     Log      `toml:"log"`
+
+	// Where this configuration came from, for Redacted to report. Unexported
+	// so the TOML decoder cannot see them: a file naming these keys is an
+	// unknown key and fails the load, which is what should happen.
+	path         string
+	apiKeySource keySource
 }
+
+// keySource records which of the two places the API key was taken from. The
+// override case is kept distinct from plain environment because it is the one
+// that misleads: a file carrying a stale key looks identical in every other
+// respect to a file carrying none.
+type keySource int
+
+const (
+	keyUnset keySource = iota
+	keyFromFile
+	keyFromEnv
+	keyFromEnvOverFile
+)
 
 func Defaults() Config {
 	return Config{
@@ -129,12 +178,25 @@ func Load(path string) (Config, error) {
 		}
 		return cfg, fmt.Errorf("unknown config keys in %s: %s", abs, strings.Join(keys, ", "))
 	}
+	// Read the file's key before the environment overwrites it, so the dump can
+	// tell "the environment supplied it" from "the environment replaced the one
+	// in the file" — the second means the file's key is dead weight, and its
+	// absence means an intended override never reached this process.
+	fromFile := cfg.Upload.APIKey != ""
 	if key := os.Getenv(EnvAPIKey); key != "" {
-		cfg.Upload.APIKey = key
+		cfg.Upload.APIKey = Secret(key)
+		cfg.apiKeySource = keyFromEnv
+		if fromFile {
+			cfg.apiKeySource = keyFromEnvOverFile
+		}
+	} else if fromFile {
+		cfg.apiKeySource = keyFromFile
 	}
+
 	dir := filepath.Dir(abs)
 	cfg.Store.Path = resolve(dir, cfg.Store.Path)
 	cfg.Log.File = resolve(dir, cfg.Log.File)
+	cfg.path = abs
 
 	return cfg, nil
 }
@@ -144,6 +206,93 @@ func resolve(base, path string) string {
 		return path
 	}
 	return filepath.Join(base, path)
+}
+
+// Redacted renders the configuration as it was actually loaded — defaults
+// filled in, relative paths already resolved, the API key replaced by a
+// placeholder. It is what the agent writes to the log at startup, so that
+// "what did it read?" is answered by the log rather than by opening a file on
+// a machine nobody can reach.
+//
+// The layout deliberately mirrors the TOML file, section headers included, so
+// the dump and the file can be read side by side.
+//
+// Every field is written out by hand rather than reflected over. The cost is
+// real: a field added to Config and not added here is simply missing from the
+// dump, with nothing to report it. Part 9 pins that with a test.
+func (c Config) Redacted() string {
+	var b strings.Builder
+	line := func(name string, v any) { fmt.Fprintf(&b, "  %-17s %v\n", name, v) }
+
+	if c.path != "" {
+		fmt.Fprintf(&b, "config file %s\n", c.path)
+	}
+	fmt.Fprintf(&b, "agent_id    %s\n", orNone(c.AgentID))
+
+	if len(c.Sources) == 0 {
+		b.WriteString("[[source]]  (none)\n")
+	}
+	for _, src := range c.Sources {
+		b.WriteString("[[source]]\n")
+		line("name", orNone(src.Name))
+		line("listen", orNone(src.Listen))
+	}
+
+	b.WriteString("[store]\n")
+	line("path", orNone(c.Store.Path))
+	line("retention_days", c.Store.RetentionDays)
+
+	b.WriteString("[upload]\n")
+	line("endpoint", orNone(c.Upload.Endpoint))
+	line("api_key", c.Upload.APIKey.String()+c.apiKeyOrigin())
+	line("batch_max_events", c.Upload.BatchMaxEvents)
+	line("batch_max_wait", c.Upload.BatchMaxWait)
+	line("timeout", c.Upload.Timeout)
+	line("retry_min", c.Upload.RetryMin)
+	line("retry_max", c.Upload.RetryMax)
+
+	b.WriteString("[feed]\n")
+	line("idle_timeout", c.Feed.IdleTimeout)
+
+	b.WriteString("[status]\n")
+	line("listen", orNone(c.Status.Listen))
+	line("open", c.Status.Open)
+	line("endpoint", orNone(c.Status.Endpoint))
+	line("interval", c.Status.Interval)
+
+	b.WriteString("[log]\n")
+	line("level", orNone(c.Log.Level))
+	line("format", orNone(c.Log.Format))
+	line("file", orNone(c.Log.File))
+	line("max_size_mb", c.Log.MaxSizeMB)
+	line("keep", c.Log.Keep)
+
+	return b.String()
+}
+
+// apiKeyOrigin annotates the redacted key with where it came from. Empty when
+// there is no key: Secret already prints [not set], and "[not set] (from
+// nowhere)" says the same thing twice.
+func (c Config) apiKeyOrigin() string {
+	switch c.apiKeySource {
+	case keyFromFile:
+		return " (from the config file)"
+	case keyFromEnv:
+		return " (from " + EnvAPIKey + ")"
+	case keyFromEnvOverFile:
+		return " (from " + EnvAPIKey + ", overriding the file)"
+	}
+	return ""
+}
+
+// orNone makes an empty value visible. A blank space in a dump reads as a
+// field nobody thought about; "(none)" reads as a field that is deliberately
+// unset, which for status.endpoint and log.file is a legitimate choice.
+func orNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return s
 }
 
 func (c Config) Validate() error {

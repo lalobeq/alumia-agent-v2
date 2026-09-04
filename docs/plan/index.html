@@ -23,29 +23,32 @@
     <span><b>Module</b> github.com/lalobeq/alumia-agent-v2</span>
     <span><b>Binary</b> alumia-relay-agent</span>
     <span><b>Updated</b> 4 Sep 2026</span>
+    <a href="../wiki/index.html" class="out">Wiki &mdash; what the program is now &rarr;</a>
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>7 of 52 parts · Phase 0 of 7</span></div>
-    <div class="bar lg"><i style="width:13%"></i></div>
+    <div class="row"><b>Overall</b><span>8 of 52 parts · Phase 0 of 7</span></div>
+    <div class="bar lg"><i style="width:15%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 0 · part 8 — <code>Redacted()</code></h3>
+    <h3>Phase 0 · part 9 — config tests</h3>
     <p>
-      Configuration is complete: types, defaults, loading and validation. Every section validates
-      itself and <code>Validate</code> joins the results, so a config with eleven faults reports
-      eleven faults in one run. <code>gofmt</code>, <code>vet</code> and <code>build</code> are
-      clean.
+      Configuration is complete and now prints itself back safely. <code>Secret</code> keeps the
+      API key out of every formatting path, and <code>Redacted</code> renders the loaded config in
+      the shape of the TOML file — defaults filled in, relative paths resolved, and the key
+      annotated with which of its two sources it came from. <code>gofmt</code>,
+      <code>vet</code> and <code>build</code> are clean.
     </p>
     <p>
-      Next is <code>Redacted</code> — printing the loaded configuration back with the API key
-      hidden, so startup can log what it actually read without putting the secret into a log file
-      that later gets emailed to support. After that, the tests that prove the validator really
-      does collect more than one problem.
+      Next are the tests, and they will be the first ones in the repository: a config file with
+      three simultaneous faults, asserting that a single call reports all three. Nothing in this
+      package has been executed by anything but a throwaway that was deleted afterwards — a
+      validator that collects errors is worth exactly as much as the test proving it collects
+      more than one.
     </p>
   </div>
 </section>
@@ -59,9 +62,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">7 / 14</span>
+      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">8 / 14</span>
     </div>
-    <div class="bar"><i style="width:50%"></i></div>
+    <div class="bar"><i style="width:57%"></i></div>
     <p class="gate"><b>Gate:</b> CI, on a <code>windows-latest</code> runner, executes the built
       <code>.exe</code> against a real config file and asserts on its exit code and output. A green
       cross-compile does not count.</p>
@@ -73,8 +76,8 @@
       <li class="done"><span class="dot"></span><code>Defaults()</code> — absence here defines what is required</li>
       <li class="done"><span class="dot"></span><code>Load()</code> — file, environment, path resolution, unknown-key rejection</li>
       <li class="done"><span class="dot"></span><code>Validate()</code> — every problem reported at once</li>
-      <li class="current"><span class="dot"></span><code>Redacted()</code> — print the config back with the secret hidden</li>
-      <li><span class="dot"></span>Config tests, including one file with three faults</li>
+      <li class="done"><span class="dot"></span><code>Redacted()</code> — print the config back with the secret hidden</li>
+      <li class="current"><span class="dot"></span>Config tests, including one file with three faults</li>
       <li><span class="dot"></span>Subcommands and flags: <code>run</code>, <code>validate</code></li>
       <li><span class="dot"></span>Clean shutdown on signal</li>
       <li><span class="dot"></span>Example config file</li>
@@ -464,6 +467,33 @@
           complain about everything while a human can still fix it, degrade quietly when nobody is
           watching — and plain <code>http</code> is rejected for anything but loopback, because the
           API key rides in a header and would otherwise be plaintext on the venue's wifi.
+        </td>
+      </tr>
+      <tr>
+        <td>4 Sep 2026</td>
+        <td>
+          Three commits landed and were pushed: the validator, which had been sitting uncommitted;
+          a code map that listed a deleted scratch file and omitted <code>CLAUDE.md</code>; and a
+          correction to the vendor-PDF reasoning — two documents called the remote public when the
+          repository is private, and one used that as the reason the PDFs are ignored. The reasons
+          that hold whatever the visibility were written down instead, and recorded as a decision.
+        </td>
+      </tr>
+      <tr>
+        <td>4 Sep 2026</td>
+        <td>
+          <code>Redacted()</code> turned on a design fork. As planned it was opt-in: safe only
+          where someone remembered to call it, and the person who forgets is exactly the one who
+          leaks the key. <code>Upload.APIKey</code> became a <code>Secret</code> instead — a type
+          that redacts through <code>String</code> and <code>MarshalText</code>, with
+          <code>Reveal</code> as the single greppable route to the real value, so forgetting is
+          safe and reaching the key is deliberate. Checked rather than assumed: a throwaway probe
+          confirmed the decoder handles the named type and that <code>fmt</code>,
+          <code>encoding/json</code> and both <code>slog</code> handlers redact — and that
+          <code>%#v</code> does not, which is recorded on the wiki as a known gap.
+          <code>Load</code> now also records whether the key came from the file, the environment,
+          or the environment overriding the file: those look identical once the environment has
+          won, and they need opposite fixes.
         </td>
       </tr>
     </tbody>

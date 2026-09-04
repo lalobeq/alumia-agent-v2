@@ -116,6 +116,16 @@
             <td>The human-readable status surface.</td></tr>
         <tr><td class="k">Log</td><td class="k">log</td><td class="k">Log</td><td>see below</td>
             <td>Log level, format, destination and rotation.</td></tr>
+        <tr><td class="k">path</td><td class="k">&mdash;</td><td class="k">string</td>
+            <td class="nowrap">set by <code>Load</code></td>
+            <td>Absolute path of the file this configuration was read from, for
+                <code>Redacted</code> to report. Unexported so the decoder cannot see it: a file
+                containing <code>path</code> at the root is an unknown key and fails the load,
+                rather than quietly overwriting the agent's record of what it read.</td></tr>
+        <tr><td class="k">apiKeySource</td><td class="k">&mdash;</td><td class="k">keySource</td>
+            <td class="nowrap">set by <code>Load</code></td>
+            <td>Which of the two places the API key came from. Unexported for the same
+                reason.</td></tr>
       </tbody>
     </table>
     </div>
@@ -169,6 +179,55 @@ listen = ":5000"</code></pre>
   </div>
 
   <div class="api">
+    <span class="sig">type <b>Secret</b> string</span>
+    <p class="role">A string that refuses to print itself. <code>Upload.APIKey</code> is a
+      <code>Secret</code>, so the key redacts wherever it is formatted, with no caller having to
+      remember to strip it. That inverts which mistake is dangerous: forgetting is safe, and
+      reaching the real value is a deliberate act.</p>
+    <h4>Methods</h4>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Signature</th><th>Gives</th><th>Why it exists</th></tr></thead>
+      <tbody>
+        <tr><td class="k">func (s Secret) String() string</td>
+            <td class="k">[redacted] / [not set]</td>
+            <td>Covers <code>fmt</code>: <code>%v</code>, <code>%s</code>, <code>%q</code>, and
+                <code>%+v</code> of any struct holding one. Empty prints <code>[not set]</code>
+                rather than <code>[redacted]</code>, because a missing key that reads as hidden
+                looks correctly configured.</td></tr>
+        <tr><td class="k">func (s Secret) MarshalText() ([]byte, error)</td>
+            <td class="k">the same placeholder</td>
+            <td>Covers what <code>String</code> does not. <code>encoding/json</code> and both
+                <code>slog</code> handlers never consult <code>Stringer</code>; they check
+                <code>encoding.TextMarshaler</code>. One method alone would have left half the
+                paths open.</td></tr>
+        <tr><td class="k">func (s Secret) Reveal() string</td>
+            <td class="k">the key itself</td>
+            <td>The only route to the real bytes, named to be conspicuous:
+                <code>grep -rn 'Reveal()'</code> is the complete list of places this process can
+                leak the key. <span class="tag planned">planned</span> its one entry, in the
+                Phase&nbsp;4 uploader.</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="role"><b>What it does not cover.</b> <code>%#v</code> prints the real value &mdash;
+      observed, not assumed &mdash; and <code>string(s)</code> converts straight past
+      <code>Reveal</code>. This is a guardrail, not a wall. The redaction is also one-way: encode
+      a <code>Config</code> and decode it back and the key is the literal
+      <code>[redacted]</code>. Nothing writes config back out today, and this type is an argument
+      for keeping it that way.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">type <b>keySource</b> int  <i>&nbsp;// unexported</i></span>
+    <p class="role">Which of the two places the API key came from &mdash;
+      <code>keyUnset</code>, <code>keyFromFile</code>, <code>keyFromEnv</code>,
+      <code>keyFromEnvOverFile</code>. The override case is kept distinct from plain environment
+      because it is the one that misleads: once the environment has won, a file carrying a stale
+      key looks identical to a file carrying none, and those two need opposite fixes.</p>
+  </div>
+
+  <div class="api">
     <span class="sig">type <b>Upload</b> struct</span>
     <p class="role">Everything about getting passings off the machine.</p>
     <h4>Fields</h4>
@@ -179,7 +238,9 @@ listen = ":5000"</code></pre>
         <tr><td class="k">Endpoint</td><td class="k">endpoint</td><td class="nowrap"><b>none</b></td>
             <td>The HTTPS URL batches are POSTed to.</td></tr>
         <tr><td class="k">APIKey</td><td class="k">api_key</td><td class="nowrap"><b>none</b></td>
-            <td>Overridden by <code>ALUMIA_UPLOAD_API_KEY</code> when that is set.</td></tr>
+            <td>Type <code>Secret</code>, so it redacts wherever it is printed. Overridden by
+                <code>ALUMIA_UPLOAD_API_KEY</code> when that is set, and <code>Load</code> records
+                which of the two won.</td></tr>
         <tr><td class="k">BatchMaxEvents</td><td class="k">batch_max_events</td><td class="nowrap">200</td>
             <td>Upper bound on events per request.</td></tr>
         <tr><td class="k">BatchMaxWait</td><td class="k">batch_max_wait</td><td class="nowrap">1s</td>
@@ -295,8 +356,12 @@ listen = ":5000"</code></pre>
       <li><b>Unknown keys are fatal.</b> <code>md.Undecoded()</code> returns every key the struct
           did not claim; if the list is non-empty the load fails and lists them all, comma
           separated.</li>
-      <li><b>Environment override.</b> A non-empty <code>ALUMIA_UPLOAD_API_KEY</code> replaces
-          <code>cfg.Upload.APIKey</code>. Environment beats file; the file beats defaults.</li>
+      <li><b>Environment override, and where it came from.</b> A non-empty
+          <code>ALUMIA_UPLOAD_API_KEY</code> replaces <code>cfg.Upload.APIKey</code>. Environment
+          beats file; the file beats defaults. Whether the file supplied a key is read
+          <em>before</em> the overwrite &mdash; afterwards there is nothing left to compare
+          against &mdash; so <code>Redacted</code> can tell "the environment supplied it" from
+          "the environment replaced the one already in the file".</li>
       <li><b>Path resolution.</b> <code>cfg.Store.Path</code> and <code>cfg.Log.File</code> are
           passed through <code>resolve</code> with <code>filepath.Dir(abs)</code> as the base.</li>
     </ul>
@@ -335,6 +400,42 @@ listen = ":5000"</code></pre>
       otherwise joins it onto <code>base</code>. The empty case matters: an empty
       <code>log.file</code> means "no log file", and joining it onto a directory would turn that
       into a request to open the directory itself.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (c Config) <b>Redacted</b>() string</span>
+    <p class="role">Renders the configuration as it was actually loaded &mdash; defaults filled
+      in, relative paths already resolved, the API key replaced by a placeholder &mdash; for the
+      agent to write to the log at startup. The layout mirrors the TOML file, section headers
+      included, so the dump and the file can be read side by side: what appears in the dump but
+      not the file is a default, and a path that differs is resolution against the config file's
+      directory.</p>
+    <p class="role">With <code>Secret</code> in place this is a convenience, not the safety
+      mechanism. Forgetting to call it costs a readable startup line, not the key.</p>
+    <p class="role">Every field is written out by hand rather than reflected over, which keeps the
+      output curated and stable. The cost is real: a field added to <code>Config</code> and not
+      added here is missing from the dump with nothing to report it.
+      <span class="tag planned">planned</span> a test pinning every field name against the
+      output.</p>
+    <h4>The api_key line, in its three states</h4>
+    <pre><code>api_key           [redacted] (from the config file)
+api_key           [redacted] (from ALUMIA_UPLOAD_API_KEY, overriding the file)
+api_key           [not set]</code></pre>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (c Config) <b>apiKeyOrigin</b>() string  <i>&nbsp;// unexported</i></span>
+    <p class="role">The parenthetical in the lines above. Empty when there is no key:
+      <code>Secret</code> already prints <code>[not set]</code>, and
+      &ldquo;[not set] (from nowhere)&rdquo; says the same thing twice.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>orNone</b>(s string) string  <i>&nbsp;// unexported</i></span>
+    <p class="role">Renders an empty value as <code>(none)</code>. A blank in a dump reads as a
+      field nobody thought about; <code>(none)</code> reads as one deliberately switched off,
+      which for <code>status.endpoint</code> and <code>log.file</code> is a legitimate
+      choice.</p>
   </div>
 
   <div class="api">
@@ -475,9 +576,6 @@ listen = ":5000"</code></pre>
 <section>
   <h2>Still to write in this package</h2>
   <ul class="plain">
-    <li><b><code>Redacted()</code></b> — print the config back with the API key hidden, so startup
-        can log what it actually loaded without putting the secret in the log file that gets
-        emailed to support.</li>
     <li><b>Tests</b> — including one config file with three simultaneous faults, asserting that all
         three are reported by a single call. A validator that collects errors is only as good as
         the test that proves it collects more than one.</li>
