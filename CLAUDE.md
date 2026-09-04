@@ -60,7 +60,8 @@ wiki keeps the resulting behaviour.
 
 ```
 cmd/alumia-relay-agent/main.go   entry point — currently a stub
-internal/config/config.go        types, Defaults, Load, Validate
+internal/config/config.go        types, Defaults, Load, Validate, Secret, Redacted
+internal/config/config_test.go   tests for everything above
 docs/plan/ docs/wiki/            the two documents above
 docs/mylaps-docs/                vendor PDFs — git-ignored, vendor material
 ```
