@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          # Read from go.mod, so the toolchain version has one definition too.
+          go-version-file: go.mod
+
+      # Deliberately not a list of steps. The Makefile is the single definition
+      # of what the checks are; a second list here is a list that drifts, and
+      # then a green pipeline stops meaning a green machine.
+      - name: make check
+        run: make check
+
+      # make check already cross-compiled this. The Windows job executes this
+      # exact file rather than building its own, because this is the artifact
+      # that actually ships — nobody builds this project on a Windows machine,
+      # so a natively built .exe would be a binary no venue will ever run.
+      - name: upload the windows binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: alumia-relay-agent-windows-amd64
+          path: bin/alumia-relay-agent.exe
+          if-no-files-found: error
+
+  windows:
+    needs: checks
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        # git-bash, so the assertions read identically on both runners.
+        # PowerShell would need $LASTEXITCODE, and can turn a native command's
+        # stderr into a step failure — which this binary writes to on purpose.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: alumia-relay-agent-windows-amd64
+          path: bin
+
+      # `run` blocks until a signal, so it is deliberately never invoked here:
+      # it would hang the job until the runner gives up. Starting and stopping
+      # the agent for real is Phase 7's gate, where there is a service control
+      # handler to do it with.
+
+      - name: the example, as shipped, is rejected and says why
+        env:
+          ALUMIA_UPLOAD_API_KEY: ""
+        run: |
+          set -u
+          # An expected failure has to be asserted, not merely run: a step
+          # whose command exits 1 fails the job on its own, which would report
+          # the gate as broken at the moment it is working.
+          if ./bin/alumia-relay-agent.exe validate -config alumia.example.toml > out.txt 2> err.txt; then
+            echo "expected a non-zero exit for the example as shipped"
+            cat out.txt err.txt
+            exit 1
+          fi
+          cat err.txt
+          grep -q "3 problems" err.txt || { echo "expected a count of three"; exit 1; }
+          for want in agent_id upload.endpoint upload.api_key; do
+            grep -q "$want" err.txt || { echo "stderr never mentions $want"; exit 1; }
+          done
+
+      - name: fill in the two settings only a venue can supply
+        run: |
+          set -eu
+          sed -e 's|^# agent_id = |agent_id = |' \
+              -e 's|^# endpoint = "https://example.com/api/v1/passings"|endpoint = "https://example.com/api/v1/passings"|' \
+              alumia.example.toml > ci.toml
+          grep -q '^agent_id = ' ci.toml || {
+            echo "the substitution did not take; the example's format has changed"; exit 1; }
+          grep -q '^endpoint = "https' ci.toml || {
+            echo "the substitution did not take; the example's format has changed"; exit 1; }
+
+      - name: a completed config is accepted, and paths resolve the Windows way
+        env:
+          ALUMIA_UPLOAD_API_KEY: sk-ci-MUST-NOT-APPEAR
+        run: |
+          set -eu
+          ./bin/alumia-relay-agent.exe validate -config ci.toml > out.txt 2> err.txt
+          cat out.txt
+
+          grep -q "is valid." out.txt || { echo "expected a valid verdict"; exit 1; }
+          [ ! -s err.txt ] || { echo "stderr should be empty"; cat err.txt; exit 1; }
+
+          # store.path is relative in the example, so on this machine it must
+          # have resolved against the config file's directory and come out as
+          # an absolute Windows path. The failure this defends against is the
+          # service manager's working directory, C:\Windows\System32.
+          grep -qE '^  path +[A-Za-z]:' out.txt || {
+            echo "store.path did not resolve to an absolute Windows path"; exit 1; }
+
+      - name: the API key reaches neither stream
+        env:
+          ALUMIA_UPLOAD_API_KEY: sk-ci-MUST-NOT-APPEAR
+        run: |
+          set -eu
+          ./bin/alumia-relay-agent.exe validate -config ci.toml > out.txt 2> err.txt
+
+          # Checked before the absence, because output that was never produced
+          # leaks no key either and would prove nothing.
+          grep -q '\[redacted\]' out.txt || {
+            echo "no redacted marker in the output, so this proves nothing"; exit 1; }
+
+          if grep -q "$ALUMIA_UPLOAD_API_KEY" out.txt err.txt; then
+            echo "the API key left the process"
+            exit 1
+          fi

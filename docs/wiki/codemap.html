@@ -50,6 +50,7 @@
 │   ├── <b>wiki/</b>               <i>this document</i>
 │   └── <b>mylaps-docs/</b>        <i>vendor PDFs — not committed</i>
 ├── <b>bin/</b>                    <i>build output — not committed</i>
+├── <b>.github/workflows/</b>     <i>ci.yml — the two CI jobs</i>
 ├── Makefile                <i>the checks, and what CI runs</i>
 ├── alumia.example.toml     <i>example config, deliberately incomplete</i>
 ├── go.mod
@@ -183,6 +184,15 @@
       <tr>
         <td class="k">bin/</td><td class="nowrap">no</td>
         <td>Build output. Contains <code>alumia-relay-agent</code> locally.</td>
+      </tr>
+      <tr>
+        <td class="k">.github/workflows/ci.yml</td><td class="nowrap">yes</td>
+        <td>Two jobs. <code>checks</code> runs <code>make check</code> on Linux and uploads the
+            cross-compiled <code>.exe</code>; <code>windows</code> downloads that exact artifact
+            and executes it on a <code>windows-latest</code> runner — the binary that ships, not
+            one built there for the occasion. It asserts on exit codes, on the error messages, on
+            <code>store.path</code> resolving to an absolute Windows path, and on the API key
+            appearing nowhere in either stream.</td>
       </tr>
       <tr>
         <td class="k">Makefile</td><td class="nowrap">yes</td>

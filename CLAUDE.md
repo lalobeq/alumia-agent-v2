@@ -67,6 +67,7 @@ wiki keeps the resulting behaviour.
 cmd/alumia-relay-agent/main.go   run and validate subcommands, flags, exit codes
 internal/config/config.go        types, Defaults, Load, Validate, Secret, Redacted
 internal/config/*_test.go        tests for everything above, and for the example
+.github/workflows/ci.yml         two jobs: make check, and the .exe executed on Windows
 Makefile                         the checks, and exactly what CI runs
 alumia.example.toml              example config — deliberately incomplete
 docs/plan/ docs/wiki/            the two documents above

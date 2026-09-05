@@ -27,15 +27,15 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>13 of 52 parts · Phase 0 of 7</span></div>
-    <div class="bar lg"><i style="width:25%"></i></div>
+    <div class="row"><b>Overall</b><span>14 of 52 parts · Phase 0 of 7</span></div>
+    <div class="bar lg"><i style="width:27%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 0 · part 14 — CI, and the gate</h3>
+    <h3>Phase 0 · the gate, awaiting its first run</h3>
     <p>
       The binary does something. <code>run</code> and <code>validate</code> both take
       <code>-config</code>, print the loaded configuration with the key redacted, and validate it;
@@ -58,17 +58,19 @@
       a three-item checklist — which is also the first thing a new operator sees the validator do.
     </p>
     <p>
-      <code>make check</code> is now the definition of the checks: fmt, vet, tidy, test under the
-      race detector, and a windows/amd64 cross-compile. Every rule in it was made to fail before
-      it was trusted — including the <code>gofmt</code> one, which is wrapped because
-      <code>gofmt -l</code> exits 0 whatever it prints, a mistake already made once in this
-      project.
+      All fourteen parts are written. The CI job has two halves: <code>checks</code> runs
+      <code>make check</code> on Linux and uploads the cross-compiled <code>.exe</code>, and
+      <code>windows</code> downloads that exact artifact and executes it on a
+      <code>windows-latest</code> runner — the binary that ships, rather than one built there for
+      the occasion. It asserts that the example as shipped is rejected with all three of its
+      faults named, that a completed one is accepted, that <code>store.path</code> resolves to an
+      absolute Windows path, and that the API key appears in neither stream.
     </p>
     <p>
-      Next is the last part of Phase 0 and the gate itself: a checks job that calls
-      <code>make check</code>, and a <code>windows-latest</code> job that <em>executes</em> the
-      built <code>.exe</code> against a real config file and asserts on its exit code and output.
-      Everything demonstrated so far has run on a Mac.
+      <b>The gate is not passed.</b> Writing the job is not what passes it — it passes when that
+      workflow has actually run green on a Windows runner, and it has never run at all.
+      Everything demonstrated in this phase happened on a Mac, which is the precise reason the
+      gate is worded the way it is.
     </p>
   </div>
 </section>
@@ -82,9 +84,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">13 / 14</span>
+      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">14 / 14</span>
     </div>
-    <div class="bar"><i style="width:93%"></i></div>
+    <div class="bar"><i style="width:100%"></i></div>
     <p class="gate"><b>Gate:</b> CI, on a <code>windows-latest</code> runner, executes the built
       <code>.exe</code> against a real config file and asserts on its exit code and output. A green
       cross-compile does not count.</p>
@@ -102,7 +104,7 @@
       <li class="done"><span class="dot"></span>Clean shutdown on signal</li>
       <li class="done"><span class="dot"></span>Example config file</li>
       <li class="done"><span class="dot"></span>Makefile — build, cross-compile, and exactly what CI runs</li>
-      <li class="current"><span class="dot"></span>CI: checks job, plus a Windows job that <em>executes</em> the binary</li>
+      <li class="done"><span class="dot"></span>CI: checks job, plus a Windows job that <em>executes</em> the binary</li>
     </ul>
     <p class="teaches">Teaches: configuration that reports every problem at once; that cross-compiling is not testing.</p>
   </div>
@@ -595,6 +597,25 @@
           commits. And <code>cross</code> earned its place immediately: a call that Windows does
           not have builds perfectly on this machine and fails for the target, which is a real
           class of breakage that nothing else here would catch.
+        </td>
+      </tr>
+      <tr>
+        <td>5 Sep 2026</td>
+        <td>
+          The CI job, and the end of Phase 0's written work. Two jobs: <code>checks</code> calls
+          <code>make check</code> and uploads the cross-compiled binary; <code>windows</code>
+          downloads that artifact and executes it. Running the artifact rather than building one
+          on the runner was deliberate — nobody builds this project on a Windows machine, so a
+          natively built <code>.exe</code> would be a binary no venue will ever run. The
+          assertions go past the exit code: the example as shipped must be rejected with all three
+          faults named, a completed one accepted with an empty stderr, <code>store.path</code>
+          must come out as an absolute Windows path, and a distinctive fake API key must appear in
+          neither stream. The steps use <code>shell: bash</code> because PowerShell needs
+          <code>$LASTEXITCODE</code> and can turn a native command's stderr into a step failure,
+          which this binary writes to on purpose. <code>run</code> is never invoked: it blocks
+          until a signal and would hang the job. The assertions were dry-run locally and then
+          falsified — a redaction regression and a pre-filled example both caught. None of which
+          passes the gate: the workflow has not run.
         </td>
       </tr>
     </tbody>
