@@ -3,3 +3,4 @@ docs/mylaps-docs/*
 bin/
 *.exe
 .DS_Store
+keymaps.md
