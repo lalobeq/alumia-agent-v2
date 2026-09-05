@@ -59,7 +59,7 @@ wiki keeps the resulting behaviour.
 ## Layout
 
 ```
-cmd/alumia-relay-agent/main.go   entry point — currently a stub
+cmd/alumia-relay-agent/main.go   run and validate subcommands, flags, exit codes
 internal/config/config.go        types, Defaults, Load, Validate, Secret, Redacted
 internal/config/config_test.go   tests for everything above
 docs/plan/ docs/wiki/            the two documents above

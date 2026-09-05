@@ -1,7 +1,157 @@
+// Command alumia-relay-agent relays MYLAPS Timing & Scoring passings from a
+// race venue to a web server over HTTPS.
 package main
 
-import "fmt"
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/lalobeq/alumia-agent-v2/internal/config"
+)
 
 func main() {
-	fmt.Println("Hello, World!")
+	// os.Exit does not run deferred functions. main therefore does nothing but
+	// turn a return value into an exit code, so that everything which will
+	// later need a defer — closing the store, flushing a log file — can have
+	// one. Taking the streams as arguments rather than reaching for os.Stdout
+	// keeps all of this testable without starting a subprocess.
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+const usage = `alumia-relay-agent — relays MYLAPS timing passings to a web server.
+
+usage:
+  alumia-relay-agent run      -config <file>   run the relay in the foreground
+  alumia-relay-agent validate -config <file>   check a config file and show what it means
+
+-config is required and takes an explicit path. There is no search path and no
+default location, so a file that is not there reports the exact path tried.
+Flags go after the subcommand, not before it.
+`
+
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 1
+	}
+
+	switch verb := args[0]; verb {
+	case "run":
+		return cmdRun(args[1:], stdout, stderr)
+	case "validate":
+		return cmdValidate(args[1:], stdout, stderr)
+	case "help", "-h", "-help", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	default:
+		// "unknown subcommand \"-config\"" sends someone hunting for a typo in
+		// a word they never typed. The help flags are handled above, so
+		// anything starting with a dash here is a flag in the wrong place.
+		if strings.HasPrefix(verb, "-") {
+			fmt.Fprintf(stderr, "%q is a flag, not a subcommand. Flags go after the subcommand:\n"+
+				"  alumia-relay-agent validate %s ...\n\n", verb, verb)
+		} else {
+			fmt.Fprintf(stderr, "unknown subcommand %q\n\n", verb)
+		}
+		fmt.Fprint(stderr, usage)
+		return 1
+	}
+}
+
+// loadConfig parses the flags shared by both subcommands and reads the file.
+// It does not validate: keeping loading and validation separate is what lets
+// validate exist as a subcommand at all.
+func loadConfig(name string, args []string) (config.Config, string, error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	// Silenced because this program reports its own errors. Left alone, flag
+	// prints its message and its usage, and then so does everything below.
+	fs.SetOutput(io.Discard)
+	path := fs.String("config", "", "path to the TOML configuration file")
+
+	if err := fs.Parse(args); err != nil {
+		return config.Config{}, "", err
+	}
+	if *path == "" {
+		return config.Config{}, "", errors.New(
+			"-config is required: this program has no default configuration location, by design")
+	}
+
+	cfg, err := config.Load(*path)
+	return cfg, *path, err
+}
+
+func cmdValidate(args []string, stdout, stderr io.Writer) int {
+	cfg, path, err := loadConfig("validate", args)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		fmt.Fprint(stdout, usage)
+		return 0
+	case err != nil:
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+
+	// The dump goes to stdout whether or not the file turns out to be valid.
+	// What the agent read is usually what explains the fault, and neither a
+	// filled-in default nor a resolved path is visible in the file itself.
+	fmt.Fprint(stdout, cfg.Redacted())
+
+	if err := cfg.Validate(); err != nil {
+		reportProblems(stderr, path, err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "\n%s is valid.\n", path)
+	return 0
+}
+
+// cmdRun repeats cmdValidate's opening rather than sharing it. The two are
+// about to diverge — run acquires signal handling, a listener, a store and an
+// uploader, and validate acquires none of them — and eight duplicated lines
+// are cheaper to read than a helper shaped around a similarity that is
+// temporary.
+func cmdRun(args []string, stdout, stderr io.Writer) int {
+	cfg, path, err := loadConfig("run", args)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		fmt.Fprint(stdout, usage)
+		return 0
+	case err != nil:
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+
+	fmt.Fprint(stdout, cfg.Redacted())
+
+	// Startup is validation time, not runtime: someone is standing there and
+	// can fix the file. The leniency the plan calls for applies later, once
+	// passings are arriving and nobody is watching.
+	if err := cfg.Validate(); err != nil {
+		reportProblems(stderr, path, err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "\n%s is valid. The relay itself is not built yet, so there is nothing to run.\n", path)
+	return 0
+}
+
+// reportProblems writes the count and then the problems themselves. The count
+// is the point of the whole validator: it says at a glance whether one thing
+// is wrong or eleven, before anyone starts reading.
+func reportProblems(stderr io.Writer, path string, err error) {
+	n := 1
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		n = len(joined.Unwrap())
+	}
+
+	word := "problems"
+	if n == 1 {
+		word = "problem"
+	}
+
+	fmt.Fprintf(stderr, "\n%s: %d %s\n%v\n", path, n, word, err)
 }

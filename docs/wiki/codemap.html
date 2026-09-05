@@ -39,10 +39,12 @@
   <pre><code><b>alumia-agent-v2/</b>
 ├── <b>cmd/</b>
 │   └── <b>alumia-relay-agent/</b>
-│       └── main.go            <i>entry point — stub</i>
+│       ├── main.go            <i>run and validate subcommands</i>
+│       └── main_test.go       <i>every exit path, in process</i>
 ├── <b>internal/</b>
 │   └── <b>config/</b>
-│       └── config.go          <i>types, defaults, Load, Validate</i>
+│       ├── config.go          <i>types, defaults, Load, Validate, Secret, Redacted</i>
+│       └── config_test.go     <i>71 cases, 96.6% of statements</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -69,10 +71,10 @@
       <tr>
         <td class="k"><a href="pkg-main.html">cmd/alumia-relay-agent/main.go</a></td>
         <td class="k">main</td>
-        <td class="nowrap"><span class="tag stub">Stub</span></td>
-        <td>Process entry point. Eventually: parse the subcommand and flags, load and validate
-            config, wire the stages together, run until a signal, shut down cleanly, choose the
-            exit code. Currently six lines that print <code>Hello, World!</code>.</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>Process entry point. Today: dispatch <code>run</code> and <code>validate</code>, parse
+            <code>-config</code>, load, print the redacted configuration, validate it, choose an
+            exit code. Still to come: wiring the stages together and running until a signal.</td>
       </tr>
       <tr>
         <td class="k"><a href="pkg-config.html">internal/config/config.go</a></td>

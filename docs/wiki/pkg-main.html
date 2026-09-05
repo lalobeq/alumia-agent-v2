@@ -33,7 +33,7 @@
     the right order, and choose an exit code. No relay logic lives here.
   </p>
   <div class="meta">
-    <span><b>Status</b> stub</span>
+    <span><b>Status</b> run and validate; no relay behind them</span>
     <span><b>Package</b> main</span>
     <span><b>Binary</b> alumia-relay-agent</span>
     <span><b>Target</b> windows/amd64</span>
@@ -42,26 +42,96 @@
 
 <section>
   <h2>What it does today</h2>
-  <pre><code>package main
+  <p>
+    Two subcommands. Both load the file named by <code>-config</code>, print it back with the API
+    key redacted, and validate it. There is no relay behind them yet, and <code>run</code> says so
+    rather than pretending.
+  </p>
 
-import "fmt"
+  <div class="api">
+    <span class="sig">func <b>main</b>()</span>
+    <p class="role">Three lines, and the shape is the whole point:
+      <code>os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))</code>. <code>os.Exit</code> does not
+      run deferred functions, so everything that will one day need a <code>defer</code> &mdash;
+      closing the store in Phase&nbsp;3, flushing a log file in Phase&nbsp;7 &mdash; has to live
+      below this line rather than in <code>main</code>.</p>
+  </div>
 
-func main() {
-	fmt.Println("Hello, World!")
-}</code></pre>
+  <div class="api">
+    <span class="sig">func <b>run</b>(args []string, stdout, stderr io.Writer) int</span>
+    <p class="role">Dispatches on the first argument and returns the exit code. Taking the streams
+      as arguments instead of reaching for <code>os.Stdout</code> is what lets every exit path be
+      asserted on in-process, with no subprocess and no built binary.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>loadConfig</b>(name string, args []string) (config.Config, string, error)  <i>&nbsp;// unexported</i></span>
+    <p class="role">One <code>flag.FlagSet</code> per verb, the <code>-config</code> flag, and the
+      file read &mdash; no validation, because keeping those separate is what lets
+      <code>validate</code> exist as a subcommand. The flag set's output is sent to
+      <code>io.Discard</code>: left alone, <code>flag</code> prints its own message and its own
+      usage, and then this program prints them again beside it.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>cmdRun</b>(args []string, stdout, stderr io.Writer) int</span>
+    <span class="sig">func <b>cmdValidate</b>(args []string, stdout, stderr io.Writer) int</span>
+    <p class="role">The two verbs, repeating each other's opening on purpose. They are about to
+      diverge &mdash; <code>run</code> acquires signal handling, a listener, a store and an
+      uploader, <code>validate</code> acquires none of them &mdash; and eight duplicated lines are
+      cheaper than a helper shaped around a similarity that expires in part&nbsp;11.</p>
+    <p class="role"><code>run</code> refuses to start on an invalid configuration. That is not a
+      contradiction of "validation is strict, runtime is lenient": startup <em>is</em> validation
+      time, because someone is standing there who can fix the file.</p>
+  </div>
+
+  <h3>Streams and exit codes</h3>
+  <p>
+    stdout carries the redacted dump; stderr carries problems, and usage when usage is an error.
+    So <code>validate -config x &gt; seen.txt</code> captures what the agent would actually use
+    while the faults still appear on the terminal.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Situation</th><th>Exit</th><th>stdout</th><th>stderr</th></tr></thead>
+    <tbody>
+      <tr><td>valid config</td><td class="nowrap">0</td><td>the dump, then <code>&hellip; is valid.</code></td><td>empty</td></tr>
+      <tr><td>config with faults</td><td class="nowrap">1</td><td>the dump</td><td>the count, then one problem per line</td></tr>
+      <tr><td>file missing or unreadable</td><td class="nowrap">1</td><td>empty</td><td>the error, naming the absolute path tried</td></tr>
+      <tr><td>no <code>-config</code></td><td class="nowrap">1</td><td>empty</td><td>which flag is missing, and that there is no default</td></tr>
+      <tr><td>no arguments, or an unknown verb</td><td class="nowrap">1</td><td>empty</td><td>usage</td></tr>
+      <tr><td>a flag before the verb</td><td class="nowrap">1</td><td>empty</td><td>where flags go, rather than "unknown subcommand"</td></tr>
+      <tr><td><code>help</code></td><td class="nowrap">0</td><td>usage</td><td>empty</td></tr>
+    </tbody>
+  </table>
+  </div>
   <p class="note">
-    Six lines, and only one thing has been decided by writing them: the binary lives at
-    <code>cmd/alumia-relay-agent/</code> rather than the repository root. That move was prompted by
-    the editor guessing the package name — a directory named after the module is a directory that
-    is about to hold a library, not a command.
+    The dump is printed even when validation fails. What was read is usually what explains the
+    fault, and neither a filled-in default nor a resolved path is visible in the file the person
+    is staring at.
+  </p>
+  <p class="note">
+    One non-zero code for everything wrong, deliberately. The message already distinguishes an
+    unreadable file from an invalid one, and an exit code becomes a contract that scripts and CI
+    depend on the moment it is published. The distinction can be added when something needs to
+    branch on it.
+  </p>
+
+  <h3>Tests</h3>
+  <p>
+    <code>main_test.go</code> &mdash; 17 cases, none of which build a binary or start a
+    subprocess. Every exit path, both streams, and one test asserting that the API key reaches
+    neither stream, for both verbs, whether it came from the file or the environment. That last
+    one checks the exit code and the presence of <code>[redacted]</code> first: a run that printed
+    nothing at all would leak no key either, and would prove nothing.
   </p>
 </section>
 
 <section>
   <h2>Where it is going</h2>
   <p class="note">
-    <span class="tag planned">Planned</span> — nothing below exists. It is written down so the
-    shape can be argued with before it is typed.
+    <span class="tag planned">Planned</span> — the subcommand shape above exists; the rest of
+    this section does not. It is written down so it can be argued with before it is typed.
   </p>
 
   <h3>One binary, several subcommands</h3>
@@ -125,13 +195,12 @@ func main() {
     </p>
   </div>
 
-  <h3>Exit codes</h3>
+  <h3>Exit codes on the real target</h3>
   <p>
-    CI asserts on them, so they are part of the interface rather than an afterthought:
-    <code>0</code> for a clean run or a valid config, non-zero for a configuration or startup
-    failure. The Phase 0 gate is a Windows runner executing the built <code>.exe</code> against a
-    real config file and asserting on its exit code and output — which only means something if the
-    codes are deliberate.
+    The codes themselves are settled and listed above. What is not yet done is the Phase 0 gate:
+    a Windows runner executing the built <code>.exe</code> against a real config file and
+    asserting on its exit code and output. Everything demonstrated so far ran on a Mac, which is
+    evidence about the compiler and this program's logic, not about Windows.
   </p>
 </section>
 

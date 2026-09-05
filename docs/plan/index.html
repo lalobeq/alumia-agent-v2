@@ -27,26 +27,27 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>9 of 52 parts · Phase 0 of 7</span></div>
-    <div class="bar lg"><i style="width:17%"></i></div>
+    <div class="row"><b>Overall</b><span>10 of 52 parts · Phase 0 of 7</span></div>
+    <div class="bar lg"><i style="width:19%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 0 · part 10 — subcommands and flags</h3>
+    <h3>Phase 0 · part 11 — clean shutdown on signal</h3>
     <p>
-      The config package is tested: 22 test functions, 71 cases, 96.6% of statements, green under
-      <code>-race</code>. The headline is the one this plan named — a file with three faults in
-      three different validators produces three errors from a single call — and every test was
-      made to fail before it was trusted.
+      The binary does something. <code>run</code> and <code>validate</code> both take
+      <code>-config</code>, print the loaded configuration with the key redacted, and validate it;
+      <code>validate</code> counts the problems and exits 1, and <code>run</code> refuses to start
+      on a file that does not validate. 17 cases cover every exit path in-process, including one
+      asserting that the API key reaches neither stream, for both verbs, from either source.
     </p>
     <p>
-      Next are the subcommands, <code>run</code> and <code>validate</code>, and the flag that
-      locates the config file. <code>validate</code> is the part that finally makes the validator
-      useful to a person rather than to a test: a human runs it against the file they just
-      edited, at a venue, before anything is relying on it.
+      Next is clean shutdown on signal, and the trap is named on the
+      <a href="../wiki/pkg-main.html">main page</a>: <code>SIGTERM</code> is not portable, and a
+      shutdown demonstrated on a Mac is evidence about a Mac. After that the example config, the
+      Makefile, and the CI job that finally executes the <code>.exe</code> on Windows.
     </p>
   </div>
 </section>
@@ -60,9 +61,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">9 / 14</span>
+      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">10 / 14</span>
     </div>
-    <div class="bar"><i style="width:64%"></i></div>
+    <div class="bar"><i style="width:71%"></i></div>
     <p class="gate"><b>Gate:</b> CI, on a <code>windows-latest</code> runner, executes the built
       <code>.exe</code> against a real config file and asserts on its exit code and output. A green
       cross-compile does not count.</p>
@@ -76,8 +77,8 @@
       <li class="done"><span class="dot"></span><code>Validate()</code> — every problem reported at once</li>
       <li class="done"><span class="dot"></span><code>Redacted()</code> — print the config back with the secret hidden</li>
       <li class="done"><span class="dot"></span>Config tests, including one file with three faults</li>
-      <li class="current"><span class="dot"></span>Subcommands and flags: <code>run</code>, <code>validate</code></li>
-      <li><span class="dot"></span>Clean shutdown on signal</li>
+      <li class="done"><span class="dot"></span>Subcommands and flags: <code>run</code>, <code>validate</code></li>
+      <li class="current"><span class="dot"></span>Clean shutdown on signal</li>
       <li><span class="dot"></span>Example config file</li>
       <li><span class="dot"></span>Makefile — build, cross-compile, and exactly what CI runs</li>
       <li><span class="dot"></span>CI: checks job, plus a Windows job that <em>executes</em> the binary</li>
@@ -509,6 +510,24 @@
           <code>Status.validate</code> at 80% because an invalid <code>status.listen</code> and a
           plain-<code>http</code> <code>status.endpoint</code> are still untested through a file,
           and <code>Duration.Std</code> at 0% because nothing calls it yet.
+        </td>
+      </tr>
+      <tr>
+        <td>4 Sep 2026</td>
+        <td>
+          <code>main.go</code> stopped printing <code>Hello, World!</code>. Two subcommands, one
+          <code>flag.FlagSet</code> each, and <code>main</code> reduced to
+          <code>os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))</code> &mdash; because
+          <code>os.Exit</code> skips deferred functions, and the store that will need one arrives
+          in Phase&nbsp;3. Passing the streams in makes every exit path assertable in-process,
+          with no subprocess and no built binary. stdout carries the redacted dump and stderr the
+          problems; the dump is printed even when validation fails, because a filled-in default or
+          a resolved path is usually what explains the fault and neither is visible in the file
+          itself. One non-zero exit code for everything wrong: the message already distinguishes
+          the cases, and an exit code becomes a contract the moment CI depends on it. Exercising
+          the built binary turned up one papercut &mdash; a flag before the verb reported
+          <code>unknown subcommand "-config"</code>, sending someone hunting for a typo in a word
+          they never typed &mdash; now answered with where flags go.
         </td>
       </tr>
     </tbody>
