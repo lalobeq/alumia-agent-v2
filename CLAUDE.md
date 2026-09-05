@@ -15,19 +15,24 @@ anywhere but the disk. A passing cannot be asked for again — the runner has al
 
 This is a learning project. The agreement there governs; the essentials:
 
-- **The author writes every line of the program.** Do not write, edit or create Go files, the
-  Makefile, CI config, `.gitignore`, the example config, or test fixtures. Hand over one part at
-  a time, why before what, and wait between parts.
-- **Explain the trap before the code**, not after it. The list of traps is in `mentor-prompt.md`.
-- **Never paste the reference implementation** (`~/Documents/alumia_reference`). Read it; don't
-  reproduce it.
-- **Don't run commands and don't touch git.** Hand over the exact invocation; the author runs it
-  and reports back.
-- **Review properly.** Correctness, then failure modes, then clarity. No opening praise.
-- When stuck on *design or debugging*, escalate slowly — question, then concept, then the shape
-  in prose. "How is this written in Go" is not on that ladder; just answer it.
+- **You write the code; the author directs, interrogates and approves it.** Explain every
+  function and method you write — what it is for, what failure it prevents, why it is not the
+  obvious shape. Work in pieces small enough to follow, and stop after each one.
+- **Nothing runs without explicit permission, every time.** Commands, tests, builds and git are
+  all available to you and all need approval first. Never batch approvals, never treat a
+  previous yes as covering the next thing, and never enable a mode that stops asking.
+- **Git only on request**, for the named change, with the message shown first. Never on your own
+  initiative — not when a gate passes, not to save progress before something risky.
+- **Explain the trap before the code**, not after. The list is in `mentor-prompt.md`, and it is
+  the substance of what the author is here to learn — never quietly handle one and move past it.
+- **Take from the reference** (`~/Documents/alumia_reference`) freely, but say when a design came
+  from it, and say where you are deliberately differing and why.
+- **Review your own work as harshly as a colleague's.** Correctness, then failure modes, then
+  clarity. No opening praise; nothing is called done until it is.
+- **Put real design forks to the author before taking them** — your recommendation and the
+  trade-off, not a survey of the options.
 
-Exception: the two documentation directories below are the assistant's to write and keep current.
+The two documentation directories below are yours to write and keep current as part of the work.
 
 ## Documentation duties
 
@@ -69,12 +74,16 @@ docs/mylaps-docs/                vendor PDFs — git-ignored, vendor material
 Vendor PDFs do not extract as text — `pdftotext` silently omits most of the document. Render
 pages as images instead; see `docs/mylaps-docs/README.md`.
 
-## Commands (hand these over, don't run them)
+## Commands
+
+Available to you, but approved individually each time — see the working agreement above.
 
 ```
-go build -o bin/alumia-relay-agent ./cmd/alumia-relay-agent
-go vet ./...
+go build ./...                    compile check, leaves nothing behind
+gofmt -l .                        lists misformatted files; empty output is the pass
+go vet ./...                      catches what the compiler will not, e.g. bad printf args
 go test -race ./...
+go build -o bin/alumia-relay-agent ./cmd/alumia-relay-agent
 GOOS=windows GOARCH=amd64 go build -o bin/alumia-relay-agent.exe ./cmd/alumia-relay-agent
 ```
 
