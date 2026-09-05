@@ -50,6 +50,7 @@
 │   ├── <b>wiki/</b>               <i>this document</i>
 │   └── <b>mylaps-docs/</b>        <i>vendor PDFs — not committed</i>
 ├── <b>bin/</b>                    <i>build output — not committed</i>
+├── alumia.example.toml     <i>example config, deliberately incomplete</i>
 ├── go.mod
 ├── go.sum
 ├── .gitignore
@@ -181,6 +182,14 @@
       <tr>
         <td class="k">bin/</td><td class="nowrap">no</td>
         <td>Build output. Contains <code>alumia-relay-agent</code> locally.</td>
+      </tr>
+      <tr>
+        <td class="k">alumia.example.toml</td><td class="nowrap">yes</td>
+        <td>The file an operator copies. Every setting with a default is commented out, showing
+            that default: a value written down is a value that stops following the default if the
+            default ever changes. <code>agent_id</code> and <code>upload.endpoint</code> are
+            commented out too, so a copied-but-unedited file cannot start &mdash; running
+            <code>validate</code> on it returns a three-item checklist instead.</td>
       </tr>
       <tr>
         <td class="k">CLAUDE.md</td><td class="nowrap">yes</td>

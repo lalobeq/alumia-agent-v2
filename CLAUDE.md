@@ -66,7 +66,8 @@ wiki keeps the resulting behaviour.
 ```
 cmd/alumia-relay-agent/main.go   run and validate subcommands, flags, exit codes
 internal/config/config.go        types, Defaults, Load, Validate, Secret, Redacted
-internal/config/config_test.go   tests for everything above
+internal/config/*_test.go        tests for everything above, and for the example
+alumia.example.toml              example config — deliberately incomplete
 docs/plan/ docs/wiki/            the two documents above
 docs/mylaps-docs/                vendor PDFs — git-ignored, vendor material
 ```

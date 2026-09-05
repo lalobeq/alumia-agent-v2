@@ -1,0 +1,145 @@
+# alumia-relay-agent — example configuration
+#
+# Copy this file, fill in the settings that are commented out below, and check
+# your work:
+#
+#     alumia-relay-agent validate -config alumia.toml
+#
+# As shipped this file is deliberately incomplete. It will not validate until
+# you supply the values nobody else can supply for you — and validate lists all
+# of them at once, so it is a checklist rather than one error per attempt.
+#
+# Everything that has a default is shown commented out, with its default beside
+# it. Leave those lines commented unless you actually need to change one: a
+# setting written down here is a setting that stops tracking the default if the
+# default ever changes.
+
+
+# --------------------------------------------------------------- you must ---
+
+# Identifies this relay in the server's logs. There is no default on purpose:
+# every venue has to name itself, or every venue looks alike from the far end.
+# Pick something you would recognise in a log at 7am.
+# agent_id = "oslo-marathon-01"
+
+
+# ----------------------------------------------------------------- sources ---
+#
+# Where MYLAPS Timing & Scoring connects in. One [[source]] per exporter. A
+# single exporter can carry several locations, because the location travels
+# with each passing rather than being implied by the port it arrived on.
+#
+# The listen address must match what the T&S exporter is configured to send to.
+
+[[source]]
+name = "start-finish"
+listen = ":5000"    # every interface on this machine, port 5000
+
+# [[source]]
+# name = "split-5k"
+# listen = ":5001"
+
+
+# ------------------------------------------------------------------- store ---
+#
+# The outbox on disk. Nothing is acknowledged to T&S before it is written here,
+# and nothing is ever sent from anywhere else.
+
+[store]
+
+# Relative paths resolve against the directory holding *this file*, not the
+# working directory. The Windows service manager starts processes in
+# C:\Windows\System32, so a relative path resolved the other way would put your
+# database there — or, more likely, fail to create it at all.
+# path = "alumia-relay-agent.db"
+
+# How many days to keep events that have already been delivered. Events that
+# have not been delivered are never pruned, whatever this says.
+# retention_days = 14
+
+
+# ------------------------------------------------------------------ upload ---
+
+[upload]
+
+# Where batches are POSTed. Must be https unless it is a development server on
+# this machine: the API key travels in a request header, and under plain http
+# that header is readable by anyone on the venue's network, with nothing
+# anywhere reporting that it happened.
+# endpoint = "https://example.com/api/v1/passings"
+
+# The API key is deliberately NOT set here. It is read from the environment:
+#
+#     ALUMIA_UPLOAD_API_KEY
+#
+# This file is the one that gets copied between venues, pasted into support
+# emails and eventually committed. Exactly one secret stays out of it. If the
+# variable is set it also overrides any api_key written in this file, and
+# validate prints which of the two it ended up using.
+
+# Upper bound on events in a single request.
+# batch_max_events = 200
+
+# How long a partial batch waits before going anyway. Together with
+# batch_max_events, this is what stops a quiet race sitting on one passing.
+# batch_max_wait = "1s"
+
+# Per-request timeout.
+# timeout = "15s"
+
+# Backoff after a failed request: the first interval, and the ceiling. Jitter
+# is added on top, so a struggling server does not get every agent at once.
+# retry_min = "1s"
+# retry_max = "60s"
+
+
+# -------------------------------------------------------------------- feed ---
+
+[feed]
+
+# How long an accepted connection may stay silent before it is closed. This is
+# measured against silence, not against message size: a socket whose far end
+# has gone away looks perfectly healthy from this end, forever.
+# idle_timeout = "10s"
+
+
+# ------------------------------------------------------------------ status ---
+#
+# The local page that answers "is it working?" for whoever is standing there.
+
+[status]
+
+# Loopback by default, deliberately. The page shows live race data, and
+# 0.0.0.0 would publish it to the venue's wifi with nothing saying so. Set this
+# to empty to turn the page off entirely.
+# listen = "127.0.0.1:8090"
+
+# `open` is accepted by the parser and does nothing today. What it will mean is
+# decided when the status page is built, so there is nothing honest to write
+# here yet.
+
+# An optional health ping to the server, so the website can say the same thing
+# the local page says. Empty disables it, and interval only matters when it is
+# set.
+# endpoint = "https://example.com/api/v1/agent-health"
+# interval = "30s"
+
+
+# --------------------------------------------------------------------- log ---
+
+[log]
+
+# One of: debug, info, warn, error.
+# level = "info"
+
+# One of: text, json.
+# format = "text"
+
+# Empty means the console. A path resolves against this file's directory, the
+# same as store.path — and a file is what you want once this runs as a service,
+# which has no console to write to.
+# file = "alumia-relay-agent.log"
+
+# Rotation. The log is bounded at roughly max_size_mb * (keep + 1).
+# max_size_mb = 10
+# keep = 5

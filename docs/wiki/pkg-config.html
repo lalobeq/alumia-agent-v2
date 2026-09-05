@@ -577,8 +577,8 @@ api_key           [not set]</code></pre>
 <section>
   <h2>Tests</h2>
   <p class="note">
-    <code>internal/config/config_test.go</code> &mdash; 22 test functions, 71 cases,
-    96.6% of statements, green under <code>-race</code>.
+    <code>internal/config/config_test.go</code> and <code>example_test.go</code> &mdash; 24 test
+    functions, 73 cases, 96.6% of statements, green under <code>-race</code>.
   </p>
   <ul class="plain">
     <li><b>Assertions name the key, never the wording.</b> A test checks that a problem mentions
@@ -592,6 +592,13 @@ api_key           [not set]</code></pre>
         three-fault file, one removed, a key misspelled &mdash; and <code>resolve</code>
         temporarily pointed at the working directory, which turned the path test red on all three
         of its assertions including the one that names the diagnosis.</li>
+    <li><b>The example config is pinned to the struct tags.</b>
+        <code>example_test.go</code> uncomments every setting in
+        <code>alumia.example.toml</code> and loads the result, so a key renamed in this package
+        cannot leave the example naming the old one &mdash; a mismatch nobody would notice until
+        someone at a venue uncommented that line and got "unknown config keys" back. A second
+        test asserts the example fails on exactly three things as shipped, so the first-run
+        checklist stays a checklist.</li>
     <li><b>The headline case is the one the plan named:</b> a file with three faults in three
         different validators produces three errors from a single call. Spread across sections on
         purpose &mdash; three faults inside one section would only show that section
@@ -619,9 +626,6 @@ api_key           [not set]</code></pre>
 <section>
   <h2>Still to write in this package</h2>
   <ul class="plain">
-    <li><b>An example config file</b> — a Phase 0 part. It is also the only honest test of whether
-        the error messages are any good, because it is the first time anyone writes this format
-        from scratch.</li>
   </ul>
 </section>
 

@@ -27,15 +27,15 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>11 of 52 parts · Phase 0 of 7</span></div>
-    <div class="bar lg"><i style="width:21%"></i></div>
+    <div class="row"><b>Overall</b><span>12 of 52 parts · Phase 0 of 7</span></div>
+    <div class="bar lg"><i style="width:23%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 0 · part 12 — example config file</h3>
+    <h3>Phase 0 · part 13 — the Makefile</h3>
     <p>
       The binary does something. <code>run</code> and <code>validate</code> both take
       <code>-config</code>, print the loaded configuration with the key redacted, and validate it;
@@ -51,10 +51,16 @@
       that half is Phase 7's service control handler.
     </p>
     <p>
-      Next is the example config file. It is also the first honest test of whether the error
-      messages are any good, because it is the first time this format gets written from scratch
-      by someone reading the documentation rather than the code. After that the Makefile, and the
-      CI job that finally executes the <code>.exe</code> on Windows.
+      There is an example config now, and it is deliberately incomplete. Every setting with a
+      default is commented out beside that default, so copying the file does not freeze the
+      defaults in place; <code>agent_id</code> and <code>upload.endpoint</code> are commented out
+      too, so a copied-but-unedited file cannot start. Running <code>validate</code> on it returns
+      a three-item checklist — which is also the first thing a new operator sees the validator do.
+    </p>
+    <p>
+      Next is the Makefile, which matters more than it sounds: it is where exactly what CI runs
+      gets defined. Two lists of checks that can drift apart is how a green build comes to mean
+      something different from a green machine.
     </p>
   </div>
 </section>
@@ -68,9 +74,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">11 / 14</span>
+      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">12 / 14</span>
     </div>
-    <div class="bar"><i style="width:79%"></i></div>
+    <div class="bar"><i style="width:86%"></i></div>
     <p class="gate"><b>Gate:</b> CI, on a <code>windows-latest</code> runner, executes the built
       <code>.exe</code> against a real config file and asserts on its exit code and output. A green
       cross-compile does not count.</p>
@@ -86,8 +92,8 @@
       <li class="done"><span class="dot"></span>Config tests, including one file with three faults</li>
       <li class="done"><span class="dot"></span>Subcommands and flags: <code>run</code>, <code>validate</code></li>
       <li class="done"><span class="dot"></span>Clean shutdown on signal</li>
-      <li class="current"><span class="dot"></span>Example config file</li>
-      <li><span class="dot"></span>Makefile — build, cross-compile, and exactly what CI runs</li>
+      <li class="done"><span class="dot"></span>Example config file</li>
+      <li class="current"><span class="dot"></span>Makefile — build, cross-compile, and exactly what CI runs</li>
       <li><span class="dot"></span>CI: checks job, plus a Windows job that <em>executes</em> the binary</li>
     </ul>
     <p class="teaches">Teaches: configuration that reports every problem at once; that cross-compiling is not testing.</p>
@@ -550,6 +556,21 @@
           deleting the wait, then demonstrated against a real process with a real SIGINT and a real
           SIGTERM. All of it on macOS: <code>syscall.SIGTERM</code> compiles on Windows and never
           arrives there, so this part is deliberately half-finished until Phase 7.
+        </td>
+      </tr>
+      <tr>
+        <td>5 Sep 2026</td>
+        <td>
+          The example config file, and three decisions inside it. Every setting with a default is
+          commented out with that default beside it, because a value written into a copied file
+          stops tracking the default the day the default changes. The API key is not in it at all,
+          not even as a placeholder — this is exactly the file that gets pasted into support
+          emails. And <code>agent_id</code> and <code>upload.endpoint</code> are commented out as
+          well, so an unedited copy cannot start: <code>validate</code> returns a three-item
+          checklist instead, which doubles as the first thing a new operator sees the validator do.
+          Two tests pin it, both falsified: one asserts it fails on exactly those three settings,
+          the other uncomments all 21 commented settings and loads the result, so a key renamed in
+          the config package cannot quietly leave the example naming the old one.
         </td>
       </tr>
     </tbody>
