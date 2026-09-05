@@ -27,7 +27,7 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>14 of 52 parts · Phase 0 of 7</span></div>
+    <div class="row"><b>Overall</b><span>14 of 52 parts · Phase 1 of 7</span></div>
     <div class="bar lg"><i style="width:27%"></i></div>
   </div>
 </header>
@@ -35,43 +35,23 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 0 · the gate, awaiting its first run</h3>
+    <h3>Phase 1 · part 15 — read the V2 specification</h3>
     <p>
-      The binary does something. <code>run</code> and <code>validate</code> both take
-      <code>-config</code>, print the loaded configuration with the key redacted, and validate it;
-      <code>validate</code> counts the problems and exits 1, and <code>run</code> refuses to start
-      on a file that does not validate. 17 cases cover every exit path in-process, including one
-      asserting that the API key reaches neither stream, for both verbs, from either source.
+      <b>Phase 0 is done and its gate is passed.</b> The workflow ran on 5 Sep and the
+      <code>windows-latest</code> job executed the cross-compiled <code>.exe</code>: the example
+      as shipped was rejected with all three faults named, a completed one accepted with an empty
+      stderr, the API key appeared in neither stream, and <code>store.path</code> — relative in
+      the file — came out as <code>D:\a\alumia-agent-v2\alumia-agent-v2\alumia-relay-agent.db</code>. That is the first evidence this project has
+      about Windows rather than about a Mac, and it is the 26 Aug path-resolution decision
+      demonstrated on the operating system that has the problem.
     </p>
     <p>
-      <code>run</code> now waits. It blocks until a signal, prints <code>stopping.</code> and
-      exits 0 — a stop that was asked for is not a failure. Demonstrated against a real process
-      with a real <code>SIGINT</code> and <code>SIGTERM</code>, on macOS, which is evidence about
-      macOS; <code>syscall.SIGTERM</code> compiles on Windows and is never delivered there, and
-      that half is Phase 7's service control handler.
+      Phase 1 is the protocol codec, and it begins with reading rather than writing: pulling the
+      specification's own worked examples out verbatim, because those become the table tests. The
+      vendor PDF does not extract as text — the write-up is in
+      <code>docs/mylaps-docs/README.md</code> — so the pages are rendered as images and read.
     </p>
-    <p>
-      There is an example config now, and it is deliberately incomplete. Every setting with a
-      default is commented out beside that default, so copying the file does not freeze the
-      defaults in place; <code>agent_id</code> and <code>upload.endpoint</code> are commented out
-      too, so a copied-but-unedited file cannot start. Running <code>validate</code> on it returns
-      a three-item checklist — which is also the first thing a new operator sees the validator do.
-    </p>
-    <p>
-      All fourteen parts are written. The CI job has two halves: <code>checks</code> runs
-      <code>make check</code> on Linux and uploads the cross-compiled <code>.exe</code>, and
-      <code>windows</code> downloads that exact artifact and executes it on a
-      <code>windows-latest</code> runner — the binary that ships, rather than one built there for
-      the occasion. It asserts that the example as shipped is rejected with all three of its
-      faults named, that a completed one is accepted, that <code>store.path</code> resolves to an
-      absolute Windows path, and that the API key appears in neither stream.
-    </p>
-    <p>
-      <b>The gate is not passed.</b> Writing the job is not what passes it — it passes when that
-      workflow has actually run green on a Windows runner, and it has never run at all.
-      Everything demonstrated in this phase happened on a Mac, which is the precise reason the
-      gate is worded the way it is.
-    </p>
+
   </div>
 </section>
 
@@ -82,14 +62,14 @@
     the next one starts. A gate is not passed on a spot check.
   </p>
 
-  <div class="phase-block current">
+  <div class="phase-block">
     <div class="phase-head">
       <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">14 / 14</span>
     </div>
     <div class="bar"><i style="width:100%"></i></div>
     <p class="gate"><b>Gate:</b> CI, on a <code>windows-latest</code> runner, executes the built
       <code>.exe</code> against a real config file and asserts on its exit code and output. A green
-      cross-compile does not count.</p>
+      cross-compile does not count. <span class="tag done">passed 5 Sep 2026</span></p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>Module, layout and skeleton binary</li>
       <li class="done"><span class="dot"></span>Config types: <code>Source</code>, <code>Store</code></li>
@@ -109,7 +89,7 @@
     <p class="teaches">Teaches: configuration that reports every problem at once; that cross-compiling is not testing.</p>
   </div>
 
-  <div class="phase-block">
+  <div class="phase-block current">
     <div class="phase-head">
       <span class="n">01</span><h3>Protocol codec</h3><span class="pct">0 / 8</span>
     </div>
@@ -616,6 +596,22 @@
           until a signal and would hang the job. The assertions were dry-run locally and then
           falsified — a redaction regression and a pre-filled example both caught. None of which
           passes the gate: the workflow has not run.
+        </td>
+      </tr>
+      <tr>
+        <td>5 Sep 2026</td>
+        <td>
+          <b>Phase 0's gate passed on its first run.</b> Both jobs green; the
+          <code>windows-latest</code> job downloaded the cross-compiled binary and executed it.
+          The example as shipped was rejected with all three faults named, a completed one
+          accepted with an empty stderr, and a distinctive fake API key appeared in neither
+          stream. The line that matters most is
+          <code>path&nbsp;&nbsp;D:\a\alumia-agent-v2\alumia-agent-v2\alumia-relay-agent.db</code> — a relative path from <code>Defaults()</code>,
+          resolved against the config file's directory, on the operating system whose service
+          manager starts processes in <code>C:\Windows\System32</code>. Everything before this
+          was evidence about a Mac. One annotation, not a failure: the actions used here target
+          Node 20 and the runner is forcing them onto Node 24, so their major versions will need
+          raising before that stops working.
         </td>
       </tr>
     </tbody>
