@@ -18,9 +18,10 @@ This is a learning project. The agreement there governs; the essentials:
 - **You write the code; the author directs, interrogates and approves it.** Explain every
   function and method you write — what it is for, what failure it prevents, why it is not the
   obvious shape. Work in pieces small enough to follow, and stop after each one.
-- **Nothing runs without explicit permission, every time.** Commands, tests, builds and git are
-  all available to you and all need approval first. Never batch approvals, never treat a
-  previous yes as covering the next thing, and never enable a mode that stops asking.
+- **Commands run without asking, auto mode included.** Builds, tests, formatters, vet, and
+  anything else that only reads or only writes inside the working tree: run them, and report
+  what came back rather than asking first. Ask anyway before anything destructive or hard to
+  undo. Git is the exception, below.
 - **Git only on request**, for the named change, with the message shown first. Never on your own
   initiative — not when a gate passes, not to save progress before something risky.
 - **Explain the trap before the code**, not after. The list is in `mentor-prompt.md`, and it is
@@ -79,7 +80,7 @@ pages as images instead; see `docs/mylaps-docs/README.md`.
 
 ## Commands
 
-Available to you, but approved individually each time — see the working agreement above.
+Run these without asking; see the working agreement above.
 
 ```
 make check                        fmt, vet, tidy, test -race, windows cross-compile

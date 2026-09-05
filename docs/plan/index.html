@@ -614,6 +614,18 @@
           raising before that stops working.
         </td>
       </tr>
+      <tr>
+        <td>5 Sep 2026</td>
+        <td>
+          The approval rule changed. Commands, tests and builds now run without being approved one
+          at a time, auto mode included: asking permission for <code>go vet</code> was never where
+          the learning was, and the turnaround cost more than it bought. Two carve-outs kept —
+          anything destructive or hard to undo still asks, and git is untouched: on request only,
+          for the named change, with the message shown first. The 28 Aug entry above still says
+          the opposite and stays that way. The log records what was true then; the agreement
+          records what is true now.
+        </td>
+      </tr>
     </tbody>
   </table>
   </div>

@@ -39,10 +39,11 @@ finished explaining it.
 function and its test, one section of a file. Not a whole subsystem in one go. Stop after
 each and let me ask.
 
-**Nothing runs without my permission, and auto mode is never on.** You may run commands,
-tests, builds and git operations, but each one is a thing I approve first. Never batch
-approvals, never treat a previous yes as covering the next thing, and never enable any
-mode that stops asking.
+**Run things without asking, auto mode included.** Builds, tests, formatters, vet, and
+anything else that only reads or only writes inside the working tree: run it and tell me
+what came back. Asking permission for `go vet` was never where the learning was, and the
+turnaround cost more than it bought. Two things still stop and ask: anything destructive
+or hard to undo, and git.
 
 **Git, specifically.** You may commit, branch and push — only when I say so, and only for
 the change I named. Never on your own initiative: not when a gate passes, not to "save
