@@ -33,7 +33,7 @@
     the right order, and choose an exit code. No relay logic lives here.
   </p>
   <div class="meta">
-    <span><b>Status</b> run and validate; no relay behind them</span>
+    <span><b>Status</b> run waits for a stop signal; nothing relays yet</span>
     <span><b>Package</b> main</span>
     <span><b>Binary</b> alumia-relay-agent</span>
     <span><b>Target</b> windows/amd64</span>
@@ -50,15 +50,22 @@
 
   <div class="api">
     <span class="sig">func <b>main</b>()</span>
-    <p class="role">Three lines, and the shape is the whole point:
-      <code>os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))</code>. <code>os.Exit</code> does not
-      run deferred functions, so everything that will one day need a <code>defer</code> &mdash;
-      closing the store in Phase&nbsp;3, flushing a log file in Phase&nbsp;7 &mdash; has to live
-      below this line rather than in <code>main</code>.</p>
+    <p class="role">Builds the signal context and hands everything else to <code>run</code>:
+      <code>os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))</code>. <code>os.Exit</code> does
+      not run deferred functions, so everything that will one day need a <code>defer</code>
+      &mdash; closing the store in Phase&nbsp;3, flushing a log file in Phase&nbsp;7 &mdash; has to
+      live below this line rather than in <code>main</code>.</p>
+    <p class="role"><code>signal.NotifyContext(context.Background(), os.Interrupt,
+      syscall.SIGTERM)</code>, and then a goroutine that calls <code>stop</code> as soon as the
+      first signal lands. Not <code>defer stop()</code>: that is the same trap again, since
+      <code>os.Exit</code> would skip it. Releasing the handlers early also matters on its own
+      &mdash; <code>NotifyContext</code> keeps swallowing signals after the first, so a shutdown
+      that got stuck could not be interrupted at all. Once released, a second Ctrl+C gets Go's
+      default behaviour and kills the process.</p>
   </div>
 
   <div class="api">
-    <span class="sig">func <b>run</b>(args []string, stdout, stderr io.Writer) int</span>
+    <span class="sig">func <b>run</b>(ctx context.Context, args []string, stdout, stderr io.Writer) int</span>
     <p class="role">Dispatches on the first argument and returns the exit code. Taking the streams
       as arguments instead of reaching for <code>os.Stdout</code> is what lets every exit path be
       asserted on in-process, with no subprocess and no built binary.</p>
@@ -74,7 +81,7 @@
   </div>
 
   <div class="api">
-    <span class="sig">func <b>cmdRun</b>(args []string, stdout, stderr io.Writer) int</span>
+    <span class="sig">func <b>cmdRun</b>(ctx context.Context, args []string, stdout, stderr io.Writer) int</span>
     <span class="sig">func <b>cmdValidate</b>(args []string, stdout, stderr io.Writer) int</span>
     <p class="role">The two verbs, repeating each other's opening on purpose. They are about to
       diverge &mdash; <code>run</code> acquires signal handling, a listener, a store and an
@@ -83,6 +90,11 @@
     <p class="role"><code>run</code> refuses to start on an invalid configuration. That is not a
       contradiction of "validation is strict, runtime is lenient": startup <em>is</em> validation
       time, because someone is standing there who can fix the file.</p>
+    <p class="role">Once the configuration is good, <code>cmdRun</code> blocks on
+      <code>&lt;-ctx.Done()</code> and exits 0 when it returns &mdash; a stop that was asked for is
+      not a failure. There is nothing to shut down yet, which is exactly why this was the cheap
+      moment to put the wait in place: later parts start their work inside a wait that already
+      exists rather than rearranging one that does not.</p>
   </div>
 
   <h3>Streams and exit codes</h3>
@@ -95,7 +107,8 @@
   <table>
     <thead><tr><th>Situation</th><th>Exit</th><th>stdout</th><th>stderr</th></tr></thead>
     <tbody>
-      <tr><td>valid config</td><td class="nowrap">0</td><td>the dump, then <code>&hellip; is valid.</code></td><td>empty</td></tr>
+      <tr><td>valid config, <code>validate</code></td><td class="nowrap">0</td><td>the dump, then <code>&hellip; is valid.</code></td><td>empty</td></tr>
+      <tr><td>valid config, <code>run</code></td><td class="nowrap">0 <i>on signal</i></td><td>the dump, then a waiting line, then <code>stopping.</code></td><td>empty</td></tr>
       <tr><td>config with faults</td><td class="nowrap">1</td><td>the dump</td><td>the count, then one problem per line</td></tr>
       <tr><td>file missing or unreadable</td><td class="nowrap">1</td><td>empty</td><td>the error, naming the absolute path tried</td></tr>
       <tr><td>no <code>-config</code></td><td class="nowrap">1</td><td>empty</td><td>which flag is missing, and that there is no default</td></tr>
@@ -187,11 +200,22 @@
   <div class="callout trap">
     <span class="label">Trap · signals are not portable</span>
     <p>
-      <code>SIGTERM</code> does not exist on Windows in the form Unix habits expect, and a crash
-      test built on a signal the target OS does not have proves nothing about the target OS.
-      Shutdown has to be driven by something that exists on both — <code>os/signal</code> with
-      <code>os.Interrupt</code>, plus the service control handler in Phase 7 — and it has to be
-      demonstrated on Windows, not inferred from a passing test on a Mac.
+      <code>syscall.SIGTERM</code> compiles on Windows and is never delivered there, so the
+      portability problem reports itself as nothing at all. Both are registered;
+      <code>os.Interrupt</code> is the one Windows actually sends. The Windows half of stopping is
+      the service control handler in Phase&nbsp;7.
+    </p>
+    <p>
+      What has been demonstrated: a real process, sent a real <code>SIGINT</code> and a real
+      <code>SIGTERM</code>, waiting and then exiting 0 &mdash; on macOS. That is evidence about
+      macOS. The cross-compile is the only Windows evidence so far, and it only says the program
+      builds.
+    </p>
+    <p>
+      <span class="tag planned">planned</span> the second-signal path cannot be exercised yet.
+      Shutdown is instantaneous while there is nothing to drain, so there is no window in which a
+      second Ctrl+C could arrive. It is structure without a test until Phase&nbsp;3 gives shutdown
+      something to do.
     </p>
   </div>
 

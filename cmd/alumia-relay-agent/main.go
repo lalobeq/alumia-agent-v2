@@ -3,23 +3,47 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/lalobeq/alumia-agent-v2/internal/config"
 )
 
 func main() {
+	// Ctrl+C on every platform, and SIGTERM where the operating system sends
+	// it. Windows does not: syscall.SIGTERM compiles there and simply never
+	// arrives, which is the kind of portability problem that reports itself as
+	// nothing at all. The Windows half of stopping is the service control
+	// handler in Phase 7, not this line.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+
+	// Deliberately not `defer stop()`: main calls os.Exit, which skips
+	// deferred functions, so that line would look right and never run.
+	//
+	// Releasing the handlers on the first signal also fixes something worse.
+	// NotifyContext keeps swallowing signals after the first, so a shutdown
+	// that gets stuck could not be interrupted at all — a second Ctrl+C would
+	// do nothing and the only way out would be the task manager. Once the
+	// handlers are released, the second signal gets Go's default behaviour and
+	// kills the process.
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+
 	// os.Exit does not run deferred functions. main therefore does nothing but
 	// turn a return value into an exit code, so that everything which will
 	// later need a defer — closing the store, flushing a log file — can have
 	// one. Taking the streams as arguments rather than reaching for os.Stdout
 	// keeps all of this testable without starting a subprocess.
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
 const usage = `alumia-relay-agent — relays MYLAPS timing passings to a web server.
@@ -33,7 +57,7 @@ default location, so a file that is not there reports the exact path tried.
 Flags go after the subcommand, not before it.
 `
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 1
@@ -41,7 +65,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	switch verb := args[0]; verb {
 	case "run":
-		return cmdRun(args[1:], stdout, stderr)
+		return cmdRun(ctx, args[1:], stdout, stderr)
 	case "validate":
 		return cmdValidate(args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":
@@ -114,7 +138,7 @@ func cmdValidate(args []string, stdout, stderr io.Writer) int {
 // uploader, and validate acquires none of them — and eight duplicated lines
 // are cheaper to read than a helper shaped around a similarity that is
 // temporary.
-func cmdRun(args []string, stdout, stderr io.Writer) int {
+func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	cfg, path, err := loadConfig("run", args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
@@ -135,7 +159,17 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "\n%s is valid. The relay itself is not built yet, so there is nothing to run.\n", path)
+	fmt.Fprintf(stdout, "\n%s is valid. Nothing is relaying yet — waiting for a stop signal.\n", path)
+
+	<-ctx.Done()
+
+	// Everything that will need shutting down gets shut down here, in the
+	// reverse of the order it was started: stop accepting, drain what is in
+	// flight, flush the uploader, close the store. There is none of it yet,
+	// which is exactly why this is the cheap moment to put the wait in place.
+	fmt.Fprintln(stdout, "stopping.")
+
+	// A stop that was asked for is not a failure.
 	return 0
 }
 

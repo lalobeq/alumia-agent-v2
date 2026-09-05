@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // exec runs the program in-process. Nothing here starts a subprocess or builds
@@ -13,8 +15,23 @@ import (
 // and its exit code can be asserted on directly.
 func exec(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
+	return execWith(t, context.Background(), args...)
+}
+
+// execStopped runs with a context that is already cancelled, which is what a
+// delivered signal looks like from inside the program: run's wait returns at
+// once instead of hanging the test on a program that is behaving correctly.
+func execStopped(t *testing.T, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return execWith(t, ctx, args...)
+}
+
+func execWith(t *testing.T, ctx context.Context, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
 	var out, errs bytes.Buffer
-	code = run(args, &out, &errs)
+	code = run(ctx, args, &out, &errs)
 	return code, out.String(), errs.String()
 }
 
@@ -210,17 +227,46 @@ func TestRunRefusesToStartOnAnInvalidConfig(t *testing.T) {
 	}
 }
 
-func TestRunOnAGoodFileSaysThereIsNothingToRunYet(t *testing.T) {
+func TestRunWaitsForASignalAndThenStops(t *testing.T) {
 	t.Setenv("ALUMIA_UPLOAD_API_KEY", "")
 	path := writeConfig(t, goodConfig)
 
-	code, stdout, stderr := exec(t, "run", "-config", path)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	if code != 0 {
-		t.Errorf("exit = %d, want 0 (stderr: %s)", code, stderr)
+	var out, errs bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- run(ctx, []string{"run", "-config", path}, &out, &errs) }()
+
+	// It must not return on its own. Waiting a moment is a weak assertion, but
+	// the failure it catches — run exiting the instant it is started — is not
+	// a subtle one.
+	select {
+	case code := <-done:
+		t.Fatalf("run returned %d without being asked to stop", code)
+	case <-time.After(100 * time.Millisecond):
 	}
-	if !strings.Contains(stdout, "nothing to run") {
-		t.Errorf("stdout should say the relay is not built yet, got:\n%s", stdout)
+
+	cancel() // what a delivered signal looks like from inside the program
+
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("exit = %d, want 0: a stop that was asked for is not a failure", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not return after the context was cancelled")
+	}
+
+	// The buffers are read only after the receive above. The goroutine wrote
+	// them, and that channel receive is what makes those writes visible here.
+	for _, want := range []string{"waiting for a stop signal", "stopping"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("stdout should contain %q, got:\n%s", want, out.String())
+		}
+	}
+	if errs.String() != "" {
+		t.Errorf("stderr should be empty, got %q", errs.String())
 	}
 }
 
@@ -235,13 +281,13 @@ func TestTheAPIKeyReachesNeitherStream(t *testing.T) {
 	for _, verb := range []string{"run", "validate"} {
 		t.Run(verb+", key from the file", func(t *testing.T) {
 			t.Setenv("ALUMIA_UPLOAD_API_KEY", "")
-			code, stdout, stderr := exec(t, verb, "-config", writeConfig(t, body))
+			code, stdout, stderr := execStopped(t, verb, "-config", writeConfig(t, body))
 			assertKeyAbsent(t, code, stdout, stderr, fromFile)
 		})
 
 		t.Run(verb+", key from the environment", func(t *testing.T) {
 			t.Setenv("ALUMIA_UPLOAD_API_KEY", fromEnv)
-			code, stdout, stderr := exec(t, verb, "-config", writeConfig(t, body))
+			code, stdout, stderr := execStopped(t, verb, "-config", writeConfig(t, body))
 			assertKeyAbsent(t, code, stdout, stderr, fromEnv)
 		})
 	}
