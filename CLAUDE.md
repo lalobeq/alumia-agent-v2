@@ -67,6 +67,7 @@ wiki keeps the resulting behaviour.
 cmd/alumia-relay-agent/main.go   run and validate subcommands, flags, exit codes
 internal/config/config.go        types, Defaults, Load, Validate, Secret, Redacted
 internal/config/*_test.go        tests for everything above, and for the example
+Makefile                         the checks, and exactly what CI runs
 alumia.example.toml              example config — deliberately incomplete
 docs/plan/ docs/wiki/            the two documents above
 docs/mylaps-docs/                vendor PDFs — git-ignored, vendor material
@@ -80,12 +81,15 @@ pages as images instead; see `docs/mylaps-docs/README.md`.
 Available to you, but approved individually each time — see the working agreement above.
 
 ```
-go build ./...                    compile check, leaves nothing behind
-gofmt -l .                        lists misformatted files; empty output is the pass
-go vet ./...                      catches what the compiler will not, e.g. bad printf args
-go test -race ./...
-go build -o bin/alumia-relay-agent ./cmd/alumia-relay-agent
-GOOS=windows GOARCH=amd64 go build -o bin/alumia-relay-agent.exe ./cmd/alumia-relay-agent
+make check                        fmt, vet, tidy, test -race, windows cross-compile
+make fmt vet tidy test cross      one check at a time
+make build                        bin/alumia-relay-agent, for this machine
+make cross                        bin/alumia-relay-agent.exe — proves it builds, nothing more
+make cover                        coverage, per package
+make help                         the list
 ```
 
-There is no Makefile yet — it is a Phase 0 part, and it will define exactly what CI runs.
+The Makefile is the single definition of what the checks are; CI invokes these targets rather
+than repeating them, so the two cannot drift apart. Note that `gofmt -l .` is wrapped rather
+than run directly: it exits 0 even when it lists files, so its output is the result and its
+exit status carries nothing.

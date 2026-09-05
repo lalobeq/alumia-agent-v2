@@ -27,15 +27,15 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>12 of 52 parts · Phase 0 of 7</span></div>
-    <div class="bar lg"><i style="width:23%"></i></div>
+    <div class="row"><b>Overall</b><span>13 of 52 parts · Phase 0 of 7</span></div>
+    <div class="bar lg"><i style="width:25%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 0 · part 13 — the Makefile</h3>
+    <h3>Phase 0 · part 14 — CI, and the gate</h3>
     <p>
       The binary does something. <code>run</code> and <code>validate</code> both take
       <code>-config</code>, print the loaded configuration with the key redacted, and validate it;
@@ -58,9 +58,17 @@
       a three-item checklist — which is also the first thing a new operator sees the validator do.
     </p>
     <p>
-      Next is the Makefile, which matters more than it sounds: it is where exactly what CI runs
-      gets defined. Two lists of checks that can drift apart is how a green build comes to mean
-      something different from a green machine.
+      <code>make check</code> is now the definition of the checks: fmt, vet, tidy, test under the
+      race detector, and a windows/amd64 cross-compile. Every rule in it was made to fail before
+      it was trusted — including the <code>gofmt</code> one, which is wrapped because
+      <code>gofmt -l</code> exits 0 whatever it prints, a mistake already made once in this
+      project.
+    </p>
+    <p>
+      Next is the last part of Phase 0 and the gate itself: a checks job that calls
+      <code>make check</code>, and a <code>windows-latest</code> job that <em>executes</em> the
+      built <code>.exe</code> against a real config file and asserts on its exit code and output.
+      Everything demonstrated so far has run on a Mac.
     </p>
   </div>
 </section>
@@ -74,9 +82,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">12 / 14</span>
+      <span class="n">00</span><h3>Skeleton, config, CI</h3><span class="pct">13 / 14</span>
     </div>
-    <div class="bar"><i style="width:86%"></i></div>
+    <div class="bar"><i style="width:93%"></i></div>
     <p class="gate"><b>Gate:</b> CI, on a <code>windows-latest</code> runner, executes the built
       <code>.exe</code> against a real config file and asserts on its exit code and output. A green
       cross-compile does not count.</p>
@@ -93,8 +101,8 @@
       <li class="done"><span class="dot"></span>Subcommands and flags: <code>run</code>, <code>validate</code></li>
       <li class="done"><span class="dot"></span>Clean shutdown on signal</li>
       <li class="done"><span class="dot"></span>Example config file</li>
-      <li class="current"><span class="dot"></span>Makefile — build, cross-compile, and exactly what CI runs</li>
-      <li><span class="dot"></span>CI: checks job, plus a Windows job that <em>executes</em> the binary</li>
+      <li class="done"><span class="dot"></span>Makefile — build, cross-compile, and exactly what CI runs</li>
+      <li class="current"><span class="dot"></span>CI: checks job, plus a Windows job that <em>executes</em> the binary</li>
     </ul>
     <p class="teaches">Teaches: configuration that reports every problem at once; that cross-compiling is not testing.</p>
   </div>
@@ -571,6 +579,22 @@
           Two tests pin it, both falsified: one asserts it fails on exactly those three settings,
           the other uncomments all 21 commented settings and loads the result, so a key renamed in
           the config package cannot quietly leave the example naming the old one.
+        </td>
+      </tr>
+      <tr>
+        <td>5 Sep 2026</td>
+        <td>
+          The Makefile, and with it a single definition of what "the checks pass" means:
+          <code>make check</code> is fmt, vet, tidy, test under the race detector, and a
+          windows/amd64 cross-compile. CI will invoke these targets rather than repeat them, so
+          the two cannot drift. Every rule was made to fail before being trusted. The
+          <code>fmt</code> one matters most: <code>gofmt -l</code> prints the offending files and
+          exits 0 regardless, so a rule that merely runs it passes unconditionally — a mistake
+          already made once here, which reported a misformatted file as clean. <code>tidy</code>
+          catches <code>go.mod</code> drifting from the imports, which went unnoticed for three
+          commits. And <code>cross</code> earned its place immediately: a call that Windows does
+          not have builds perfectly on this machine and fails for the target, which is a real
+          class of breakage that nothing else here would catch.
         </td>
       </tr>
     </tbody>

@@ -50,6 +50,7 @@
 │   ├── <b>wiki/</b>               <i>this document</i>
 │   └── <b>mylaps-docs/</b>        <i>vendor PDFs — not committed</i>
 ├── <b>bin/</b>                    <i>build output — not committed</i>
+├── Makefile                <i>the checks, and what CI runs</i>
 ├── alumia.example.toml     <i>example config, deliberately incomplete</i>
 ├── go.mod
 ├── go.sum
@@ -184,6 +185,13 @@
         <td>Build output. Contains <code>alumia-relay-agent</code> locally.</td>
       </tr>
       <tr>
+        <td class="k">Makefile</td><td class="nowrap">yes</td>
+        <td>The single definition of what the checks are. <code>make check</code> runs
+            <code>fmt</code>, <code>vet</code>, <code>tidy</code>, <code>test</code> and
+            <code>cross</code>; the CI job invokes these targets rather than repeating their
+            contents.</td>
+      </tr>
+      <tr>
         <td class="k">alumia.example.toml</td><td class="nowrap">yes</td>
         <td>The file an operator copies. Every setting with a default is commented out, showing
             that default: a value written down is a value that stops following the default if the
@@ -227,24 +235,36 @@
 <section>
   <h2>Build and run</h2>
   <p class="note">
-    There is no Makefile yet — it is a Phase 0 part, and it will define exactly what CI runs.
-    Until then:
+    The Makefile is the single definition of what the checks are, and the CI job invokes these
+    targets rather than repeating their contents. Two lists that can drift apart is how a green
+    build comes to mean something different from a green machine.
   </p>
-  <pre><code><i># build and run locally</i>
-go build -o bin/alumia-relay-agent ./cmd/alumia-relay-agent
-./bin/alumia-relay-agent
+  <pre><code><i># everything CI runs: fmt, vet, tidy, test -race, windows cross-compile</i>
+make check
 
-<i># the checks that will become the CI job</i>
-go vet ./...
-go test -race ./...
+<i># or one at a time</i>
+make fmt · make vet · make tidy · make test · make cross
 
-<i># cross-compile for the target — proves the compiler works, and nothing else</i>
-GOOS=windows GOARCH=amd64 go build -o bin/alumia-relay-agent.exe ./cmd/alumia-relay-agent</code></pre>
+<i># build for this machine, and use it</i>
+make build
+./bin/alumia-relay-agent validate -config alumia.toml</code></pre>
+  <div class="callout trap">
+    <span class="label">Trap · gofmt -l exits 0 either way</span>
+    <p>
+      <code>gofmt -l .</code> prints the files needing formatting and returns success whatever it
+      printed, so a rule that merely runs it passes unconditionally. The output is the result;
+      the exit status carries none. The <code>fmt</code> target inspects the output and fails on
+      it. This is not hypothetical &mdash; the mistake was made once here, and reported a
+      misformatted file as clean.
+    </p>
+  </div>
   <div class="callout trap">
     <span class="label">Trap · cross-compiling is not testing</span>
     <p>
-      The last command produces an <code>.exe</code> on a Mac and proves only that the code
-      compiles. The Phase 0 gate is deliberately stricter: a <code>windows-latest</code> runner
+      <code>make cross</code> produces an <code>.exe</code> on a Mac and proves only that the
+      code compiles &mdash; though that is worth having: a change using a call Windows does not
+      have builds perfectly here and fails there, which is exactly what the target caught when it
+      was tested. The Phase 0 gate is deliberately stricter: a <code>windows-latest</code> runner
       must <em>execute</em> the binary against a real config file and assert on its exit code and
       output.
     </p>
