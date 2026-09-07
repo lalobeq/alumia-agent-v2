@@ -36,9 +36,9 @@
     tested without a network.
   </p>
   <div class="meta">
-    <span><b>Status</b> reads and writes; error taxonomy and fuzzing outstanding</span>
+    <span><b>Status</b> reads, writes and classifies; table tests and fuzzing outstanding</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/protocol</span>
-    <span><b>Files</b> framing.go, parse.go, encode.go</span>
+    <span><b>Files</b> framing.go, parse.go, encode.go, severity.go</span>
     <span><b>Coverage</b> 100% of statements</span>
   </div>
 </header>
@@ -327,6 +327,73 @@
 </section>
 
 <section>
+  <h2>What a failure costs</h2>
+  <p>
+    <code>severity.go</code>. The taxonomy divides errors by <em>scope of damage</em>, not by kind
+    of wrongness — because how much has to be thrown away is the only thing a caller can act on.
+    Two errors with nothing else in common share a severity when they cost the same, and a caller
+    branching on anything finer is branching on something it cannot do anything different about.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Severity</th><th>Costs</th><th>The response</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Unsupported</td><td>nothing</td>
+          <td>Read it fine, do not implement it. Carry on. The specification requires this —
+              it says a server should ignore what it does not recognise.</td></tr>
+      <tr><td class="k">Malformed</td><td>one message</td>
+          <td>Unreadable, but the stream around it still frames. Log it, and
+              <b>do not acknowledge it</b>.</td></tr>
+      <tr><td class="k">Fatal</td><td>the connection</td>
+          <td>The stream cannot be trusted. Close it and let Timing &amp; Scoring reconnect.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="api">
+    <span class="sig">type <b>Severity</b> int</span>
+    <span class="sig">const ( <b>Fatal</b> Severity = iota; <b>Malformed</b>; <b>Unsupported</b> )</span>
+    <span class="sig">var <b>ErrUnsupported</b> = errors.New("protocol: unsupported")</span>
+    <span class="sig">func <b>SeverityOf</b>(err error) Severity</span>
+    <p class="role"><code>Fatal</code> is the zero value deliberately, so an incomplete switch or
+      an uninitialised variable fails towards the safe answer rather than away from it. Anything
+      <code>SeverityOf</code> does not recognise is fatal too, errors from outside this package
+      included.</p>
+    <p class="role"><code>ErrUnsupported</code> is exported so a caller can wrap it when it meets
+      a function it has no handler for, and have that classify as routine rather than as a fault.
+      <code>Message.Records</code> uses it for the same reason: an <code>AckPing</code> is valid
+      V2 and simply not a thing records come out of.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Why "fatal" is the safe default here</span>
+    <p>
+      Dropping a connection costs nothing under this protocol. Timing &amp; Scoring reconnects on
+      its own and resends everything it has not had acknowledged, so a connection closed in doubt
+      reopens a moment later with the same data behind it.
+    </p>
+    <p>
+      That inverts the usual instinct. Carrying on after an error you do not understand has no
+      equivalent backstop, and on a stream with no resynchronisation marker it means guessing at
+      the next boundary — which hands the parser a message nobody sent.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · acknowledging what you could not read</span>
+    <p>
+      The response to <b>malformed</b> is not merely to log it. It is to <em>stay silent</em>.
+      Timing &amp; Scoring resends anything unacknowledged every 20 seconds, so declining to answer
+      is precisely what asks for the message again.
+    </p>
+    <p>
+      Acknowledging a message that could not be read is the one response that loses a passing
+      permanently — it tells the sender the data is safe on disk when it never arrived.
+    </p>
+  </div>
+</section>
+
+<section>
   <h2>The vendor corpus</h2>
   <p>
     <code>testdata/spec-v2.txt</code> and <code>testdata/spec-v1.txt</code> hold the worked examples
@@ -361,9 +428,13 @@
     <code>encode_test.go</code> checks every reply against the vendor's own printed string, walks
     the corpus building the acknowledgement each <code>Passing</code> and <code>Marker</code>
     expects, and requires that everything encoded frames back out as exactly one message.
+    <code>severity_test.go</code> walks <em>every</em> way this package can fail and pins what each
+    one costs, which is what stops the fatal default being reached by accident instead of by
+    decision. It also requires all three severities to be reachable, since a category nothing
+    produces is one nobody has thought about.
   </p>
   <p class="note">
-    Every test was falsified before being trusted, and three results are worth recording.
+    Every test was falsified before being trusted, and four results are worth recording.
   </p>
   <p class="note">
     Breaking the framer so it only recognises a terminator at the <em>end</em> of the buffer fails
@@ -383,18 +454,18 @@
     deleting the boundary logic left the test green. It now uses a three-byte rune and fails
     loudly if the limit ever becomes a multiple of three.
   </p>
+  <p class="note">
+    And one break could not be falsified at all, which is worth knowing rather than hiding. Naming
+    <code>ErrTruncated</code> and <code>bufio.ErrTooLong</code> explicitly in
+    <code>SeverityOf</code> has no behavioural effect — both reach the same answer through the
+    default — so deleting that case leaves every test green. It stays as a record of a decision,
+    and its comment says outright that it does not cause one.
+  </p>
 </section>
 
 <section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
-    <li><b>An error taxonomy.</b> <span class="tag planned">part 4</span> Two sentinels today,
-        <code>ErrTruncated</code> and <code>ErrMalformed</code>, and one gap between them: a
-        message this agent does not <em>implement</em> is not one it cannot <em>read</em>. Those
-        need opposite handling — the first is routine, the second is a fault — and getting it
-        wrong in either direction is expensive. Treat an unknown function as malformed and a
-        vendor addition takes the connection down; treat a corrupt record as merely unsupported
-        and a passing disappears with nothing said.</li>
     <li><b>Typed values.</b> Every value is a string. Nothing converts <code>t=13:11:30.904</code>
         to a time, <code>l=13</code> to an integer, or <code>d=120606</code> to a date — and that
         last one carries a two-digit year, so whatever does it will have to decide what century
@@ -406,9 +477,10 @@
     <li><b>A fuzz test.</b> <span class="tag planned">part 8</span> The corpus is the vendor's own
         examples: well-formed input written by the people who defined the format. Nothing
         adversarial has been near this code.</li>
-    <li><b><code>bufio.ErrTooLong</code> is on the public surface.</b> <code>NewScanner</code>
-        returns a <code>*bufio.Scanner</code>, so bufio's error reaches callers unwrapped. Whether
-        the taxonomy owns it or admits it is a part&nbsp;4 decision.</li>
+    <li><b>Nothing enforces that a caller consults <code>SeverityOf</code>.</b> The taxonomy says
+        what a failure costs; it cannot make the connection handler act on it. The rule that a
+        malformed message must go <em>unacknowledged</em> lives in Phase&nbsp;2's handler, where
+        breaking it would lose a passing silently — so that is where it needs a test, not here.</li>
     <li><b>Only four outbound messages.</b> The protocol also defines <code>Ping</code>,
         <code>GetInfo</code> and <code>GetLocations</code> from this side. None is needed to relay
         a passing, so none is written; the watchdog in Phase&nbsp;2 may want <code>Ping</code>.</li>
@@ -420,7 +492,7 @@
 </section>
 
 <footer>
-  <code>docs/wiki/pkg-protocol.html</code> · source: <code>framing.go</code>, <code>parse.go</code>, <code>encode.go</code> in <code>internal/protocol/</code> ·
+  <code>docs/wiki/pkg-protocol.html</code> · source: <code>framing.go</code>, <code>parse.go</code>, <code>encode.go</code>, <code>severity.go</code> in <code>internal/protocol/</code> ·
   see also <a href="architecture.html">Architecture</a> and the
   <a href="../plan/index.html">build plan</a>.
 </footer>

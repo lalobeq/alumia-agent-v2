@@ -27,36 +27,32 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>19 of 52 parts · Phase 1 of 7</span></div>
-    <div class="bar lg"><i style="width:37%"></i></div>
+    <div class="row"><b>Overall</b><span>20 of 52 parts · Phase 1 of 7</span></div>
+    <div class="bar lg"><i style="width:38%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 1 · part 20 — the error taxonomy</h3>
+    <h3>Phase 1 · part 21 — table tests pinned to the vendor document</h3>
     <p>
-      <b>The codec reads and writes.</b> Framing cuts messages out of the stream on
-      <code>@$</code>; parsing splits the envelope and reads records by key name into a map, which
-      is a type that cannot be indexed by position and so cannot come to depend on an order the
-      vendor declines to guarantee; and the encoder writes the acknowledgements back. The vendor
-      prints each <code>Passing</code> beside the <code>AckPassing</code> it expects, and the tests
-      require exactly that string.
+      <b>The codec is complete and classified.</b> It frames, parses by key name, encodes the
+      acknowledgements, and now says what each of its failures costs: a message this agent does
+      not implement costs nothing, a message it cannot read costs that message, and a stream it
+      cannot trust costs the connection.
     </p>
     <p>
-      Part 7 landed early, with part 3 rather than after part 6: the shuffle test is 200 seeded
-      permutations of the vendor's own passing record plus the reversed order, and writing it
-      beside the parser was cheaper than writing it twice.
+      The taxonomy turned on one property of the protocol. Dropping a connection here is cheap,
+      because Timing &amp; Scoring reconnects on its own and resends everything it has not had
+      acknowledged — so a connection closed in doubt reopens a moment later with the same data
+      behind it. That is what makes an unrecognised error safe to treat as fatal by default, and
+      it inverts the usual instinct to keep going.
     </p>
     <p>
-      Three parts left, and the taxonomy is the one with a decision in it. There is one
-      <code>ErrMalformed</code> today covering everything unreadable, and one gap it hides: a
-      message this agent does not <em>implement</em> is not the same as one it cannot
-      <em>read</em>, and the two need opposite handling — the first is routine and the second is a
-      fault. Getting that wrong in either direction is expensive. Treat an unknown function as
-      malformed and a vendor addition takes the connection down; treat a corrupt record as merely
-      unsupported and a passing is dropped with nothing said.
+      Two parts left, and both are about input nobody chose. The table tests pin every field of
+      every worked example to the manual; the fuzz test is the first thing to reach this code that
+      was not written by the people who defined the format.
     </p>
   </div>
 </section>
@@ -97,16 +93,16 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">01</span><h3>Protocol codec</h3><span class="pct">5 / 8</span>
+      <span class="n">01</span><h3>Protocol codec</h3><span class="pct">6 / 8</span>
     </div>
-    <div class="bar"><i style="width:63%"></i></div>
+    <div class="bar"><i style="width:75%"></i></div>
     <p class="gate"><b>Gate:</b> table tests over the specification's own worked examples; fields
       shuffled within a record parse identically; a fuzz test that never panics.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>Read the V2 specification; extract its worked examples verbatim</li>
       <li class="done"><span class="dot"></span>Framing — finding message boundaries in a byte stream</li>
       <li class="done"><span class="dot"></span>Record parsing <em>by key name</em>, never by position</li>
-      <li><span class="dot"></span>An error taxonomy: what is malformed, what is unsupported, what is fatal</li>
+      <li class="done"><span class="dot"></span>An error taxonomy: what is malformed, what is unsupported, what is fatal</li>
       <li class="done"><span class="dot"></span>Encoding the agent → T&amp;S direction, including acknowledgements</li>
       <li><span class="dot"></span>Table tests pinned to the vendor document</li>
       <li class="done"><span class="dot"></span>Field-shuffle test — key order is not guaranteed</li>
@@ -418,6 +414,33 @@
         so it cannot contain one, and therefore cannot break the frame it is written into.
         Refusing to acknowledge would be the more dangerous choice, since the sender's only
         response to silence is to send it again.
+      </p>
+      <span class="stamp">7 Sep 2026</span>
+    </div>
+
+    <div class="d">
+      <h3>An error's severity is what it costs, and the default is fatal</h3>
+      <p>
+        Three categories, and they divide by scope of damage rather than by kind of wrongness:
+        <b>unsupported</b> costs nothing and reading continues, <b>malformed</b> costs one message
+        while the stream around it still frames, and <b>fatal</b> costs the connection because the
+        stream can no longer be trusted. Two errors with nothing else in common share a category
+        when they cost the same thing; a caller branching on anything finer is branching on
+        something it cannot act on differently.
+      </p>
+      <p>
+        Anything unrecognised is fatal, including errors from outside the package. That is only
+        safe because of a property of this protocol: dropping a connection costs nothing here.
+        Timing &amp; Scoring reconnects on its own and resends everything it has not had
+        acknowledged, so a connection closed in doubt reopens a moment later with the same data
+        behind it. Carrying on and hoping has no such backstop. The same reasoning makes
+        <code>Fatal</code> the zero value, so an incomplete switch or an uninitialised variable
+        fails towards the safe answer.
+      </p>
+      <p>
+        The response to <b>malformed</b> is specifically <em>not to acknowledge</em>. Silence is
+        what asks for the message again; acknowledging something that could not be read is the one
+        response that loses a passing permanently.
       </p>
       <span class="stamp">7 Sep 2026</span>
     </div>
@@ -741,6 +764,27 @@
           does not end the marker — it only ends the quiet. Field selection in the
           <code>AckPong</code> is deliberately not implemented: the default set already carries
           everything this agent relays, and an unused parameter is a way to be misconfigured.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          The error taxonomy, which turned out to be a question about damage rather than about
+          wrongness: the only thing a caller can act on is how much has to be thrown away.
+          <code>SeverityOf</code> answers that in three values, and everything it does not
+          recognise is fatal — safe only because reconnecting costs nothing under a protocol that
+          resends whatever it has not had acknowledged. Recorded as a decision above.
+          <br><br>
+          One reclassification came out of it. <code>Message.Records</code> called on an
+          <code>AckPing</code> was reporting malformed, which put a perfectly well-formed message
+          in the category that means the sender got it wrong. It is unsupported.
+          <br><br>
+          Six of seven falsifications were caught; the seventh could not be, and that is the
+          interesting one. Naming <code>ErrTruncated</code> and <code>bufio.ErrTooLong</code>
+          explicitly in the classifier has no behavioural effect — both reach the same answer
+          through the default — so deleting the case leaves every test green. It stays, with the
+          comment now saying outright that it is there to record a decision rather than to cause
+          one, because a reader who assumes it is load-bearing would be wrong.
         </td>
       </tr>
     </tbody>
