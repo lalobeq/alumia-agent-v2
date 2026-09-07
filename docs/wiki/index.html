@@ -17,6 +17,7 @@
     <a href="pkg-config.html">config</a>
     <a href="pkg-protocol.html">protocol</a>
     <a href="protocol-reference.html">V2 reference</a>
+    <a href="pkg-listener.html">listener</a>
     <a href="pkg-main.html">main</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
@@ -94,9 +95,11 @@
             over input nobody chose. Phase 1's eight parts are done.</td>
       </tr>
       <tr>
-        <td class="k">listener</td>
-        <td class="nowrap"><span class="tag planned">Planned</span></td>
-        <td>Phase 2. Accepts exporter connections, applies the idle watchdog, acknowledges.</td>
+        <td class="k">internal/listener</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>Phase 2. Binds every configured port or none, accepts, and hands each connection to a
+            handler. The handler, the bounded reads, the idle watchdog and the acknowledgement
+            path are still ahead.</td>
       </tr>
       <tr>
         <td class="k">store</td>
@@ -155,6 +158,12 @@
       <p>Every field identifier the agent has to recognise, which page of the vendor manual
          defines it, and how to open that manual yourself.</p>
       <span class="dest">protocol-reference.html</span>
+    </a>
+    <a class="card" href="pkg-listener.html">
+      <h3>Package: listener</h3>
+      <p>Sockets and goroutines: binding, accepting, and getting a cancellation to a goroutine
+         blocked on a socket that has gone quiet.</p>
+      <span class="dest">pkg-listener.html</span>
     </a>
     <a class="card" href="pkg-main.html">
       <h3>Command: main</h3>

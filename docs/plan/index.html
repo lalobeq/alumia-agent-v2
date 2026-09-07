@@ -27,34 +27,36 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>22 of 52 parts · Phase 2 of 7</span></div>
-    <div class="bar lg"><i style="width:42%"></i></div>
+    <div class="row"><b>Overall</b><span>23 of 52 parts · Phase 2 of 7</span></div>
+    <div class="bar lg"><i style="width:44%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 2 · part 23 — the listener</h3>
+    <h3>Phase 2 · part 24 — the connection handler</h3>
     <p>
-      <b>Phase 1 is done and its gate is passed.</b> The codec reads the MYLAPS V2 wire format,
-      writes the acknowledgements, and says what each of its failures costs. All twenty-four worked
-      examples in the manual are pinned field by field; two hundred seeded permutations of a record
-      parse identically; and four fuzz targets have run tens of millions of executions without a
-      panic.
+      <b>The sockets exist.</b> Every configured port is bound or none is, connections are accepted,
+      and each gets a goroutine and a context that can actually reach it. What the goroutine
+      <em>does</em> is still a parameter: the handler arrives next, and with it the first meeting
+      between this package and the codec.
     </p>
     <p>
-      The gate is passed on that evidence, with two limits recorded rather than glossed:
-      <code>make check</code> runs the seed corpus but never searches, and every execution so far
-      happened on a Mac. The seeds are the half that guards regressions — including the input the
-      fuzzer crashed on, which is committed and runs on every <code>go test</code> forever.
+      Four of the five traps here were about shutdown rather than about serving. <code>Accept</code>
+      cannot watch a context, so cancellation has to be turned into a socket close; a clean stop
+      therefore arrives as an error, and reporting it as one teaches people to ignore the error log;
+      closing the listener does nothing to a goroutine already blocked reading from a peer that has
+      gone quiet, which hangs shutdown rather than failing it; and a cancel during a retry backoff
+      must not sit the backoff out. The fifth is that a refused start has to release the ports it
+      already took.
     </p>
     <p>
-      Phase 2 puts the codec behind a socket, and the shape of the work changes with it. Everything
-      so far was a pure function of its input and could be tested without a network. From here
-      there are goroutines, deadlines, half-open connections and a peer that can vanish
-      mid-message — and the gate is a list of ways to be broken rather than a list of things to do.
-      It starts with bind and accept, one goroutine per connection.
+      Two falsifications went uncaught at first and both were real gaps rather than cosmetic ones:
+      nothing called <code>Close</code> while <code>Serve</code> was running — the one case where
+      the listener is shut but the context is still live — and nothing exercised the accept-error
+      retry at all. Both have tests now, the second through a fake listener that fails on demand,
+      because provoking a real accept error means exhausting the process's file descriptors.
     </p>
   </div>
 </section>
@@ -116,13 +118,13 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">0 / 7</span>
+      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">1 / 7</span>
     </div>
-    <div class="bar"><i style="width:0%"></i></div>
+    <div class="bar"><i style="width:14%"></i></div>
     <p class="gate"><b>Gate:</b> survives abrupt close, half-open socket, garbage, truncation and
       two clients at once — under the race detector.</p>
     <ul class="parts">
-      <li><span class="dot"></span>Listener: bind, accept, one goroutine per connection</li>
+      <li class="done"><span class="dot"></span>Listener: bind, accept, one goroutine per connection</li>
       <li><span class="dot"></span>Connection handler with bounded reads — a client must not be able to exhaust memory</li>
       <li><span class="dot"></span>Idle watchdog keyed to <em>silence</em>, not to message length</li>
       <li><span class="dot"></span>The acknowledgement path — and why it is not optional</li>
@@ -476,6 +478,25 @@
       <span class="stamp">7 Sep 2026</span>
     </div>
 
+    <div class="d">
+      <h3>A listener that cannot bind refuses the whole start</h3>
+      <p>
+        Sources are a list, so the agent opens several ports. If any one of them fails — taken,
+        misspelled, privileged — none is kept and the process does not start. Binding happens at
+        startup, which is the one moment a human is present and a port conflict is fixable in
+        seconds; the alternative reports <em>running</em> while one checkpoint&rsquo;s passings never
+        arrive and nothing anywhere says so, which is the exact failure this program exists to
+        prevent.
+      </p>
+      <p>
+        The counter-argument is real and was weighed: at 7am with a race starting, three
+        checkpoints out of four may beat none. It loses to the fact that a refusal is visible
+        immediately and a partial start is discovered on Monday. Sockets opened before the failure
+        are closed again, so refusing does not leave ports held either.
+      </p>
+      <span class="stamp">7 Sep 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -484,7 +505,6 @@
   <p class="note">Not yet decided. Each moves up to Decisions, with its reasoning, when it is settled.</p>
   <ul class="q">
     <li><b>Does the server know which event is currently live?</b> If it does, the relay stays a dumb pipe and needs no race identity at all. If it does not, a <code>race_id</code> has to go in the config — and with it the risk of relaying Sunday's passings into Saturday's results because nobody edited a file at 7am. Needed before Phase 4.</li>
-    <li><b>What happens when a listener cannot bind?</b> Refuse to start, or start with the rest and log it. One of those is loud; the other looks healthy while quietly relaying three checkpoints out of four.</li>
     <li><b>What happens to a passing tagged with an unrecognised location?</b> Drop, store anyway, or reject the batch. One of these loses a runner's time.</li>
     <li><b>How many exporters will the venue actually configure?</b> One serving every location is supported and is the current assumption; worth confirming with whoever sets up T&amp;S.</li>
     <li><b>What evidence will the pre-event test on the real Windows machine produce?</b> "I ran it and it seemed fine" is explicitly not evidence. The list is worth writing now, not on the day.</li>
@@ -868,6 +888,37 @@
           permutations and the reversed order; four fuzz targets clean over roughly 28 million
           executions. Recorded with its limits rather than without them: CI runs the seed corpus
           and never searches, and nothing has executed anywhere but a Mac. Phase 2 is current.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          Phase 2 opens with the sockets. Every configured port binds or none does — recorded as a
+          decision, and the answer to an open question this plan has carried since 25 Aug.
+          <br><br>
+          Four of the five traps were about stopping rather than about serving.
+          <code>Accept</code> cannot watch a context, so cancellation has to be turned into a
+          socket close. A clean shutdown therefore arrives as <code>net.ErrClosed</code>, and
+          reporting that as a failure would put an error in the log on every normal stop — which is
+          how an error log stops being read. Closing the listener does nothing to a handler already
+          blocked reading from a peer that has gone quiet, so each connection carries its own
+          cancellation; without it the wait at the end of <code>Serve</code> never returns and the
+          process hangs rather than stops. And a cancel arriving during a retry backoff must not
+          sit that backoff out, which is worth up to a second of a service manager's patience.
+          <br><br>
+          Accept errors are retried rather than treated as fatal, with the backoff
+          <code>net/http</code> uses for the same problem. Returning on the first one would leave
+          the agent alive, listening to nothing, for the rest of the race.
+          <br><br>
+          Two falsifications went uncaught, and both were real gaps rather than cosmetic. Nothing
+          called <code>Close</code> while <code>Serve</code> was running — the one case where the
+          listener is shut but the context is still live, which the broken version would have spun
+          against for ever. And nothing reached the accept-error path at all; it is now covered by
+          a fake listener that fails on demand, since provoking a real accept error means
+          exhausting the process's file descriptors. A third break stays unfalsifiable and is
+          recorded rather than papered over: failing to reset the backoff after a good accept has
+          no observable effect except retry timing, and asserting on timing is how a flaky test is
+          born.
         </td>
       </tr>
     </tbody>

@@ -17,6 +17,7 @@
     <a href="pkg-config.html">config</a>
     <a href="pkg-protocol.html">protocol</a>
     <a href="protocol-reference.html">V2 reference</a>
+    <a href="pkg-listener.html">listener</a>
     <a href="pkg-main.html">main</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
@@ -30,7 +31,7 @@
   <p class="kicker">Code map</p>
   <h1>Every file, and what it is for</h1>
   <p class="lede">
-    The repository as it stands, plus the directories the remaining phases will add. Three packages
+    The repository as it stands, plus the directories the remaining phases will add. Four packages
     exist, each with its tests. Everything else here is either documentation, vendor material, or a
     marker for work that has not started.
   </p>
@@ -47,6 +48,9 @@
 │   ├── <b>config/</b>
 │   │   ├── config.go          <i>types, defaults, Load, Validate, Secret, Redacted</i>
 │   │   └── config_test.go     <i>71 cases, 96.6% of statements</i>
+│   ├── <b>listener/</b>
+│   │   ├── listener.go        <i>bind, accept, one goroutine per connection</i>
+│   │   └── listener_test.go   <i>real sockets, and a listener that fails on demand</i>
 │   └── <b>protocol/</b>
 │       ├── framing.go         <i>message boundaries in a byte stream</i>
 │       ├── parse.go           <i>envelope, and records read by key name</i>
@@ -115,11 +119,20 @@
             pinned field by field, and four fuzz targets assert the invariants over input
             nobody chose. Phase&nbsp;1 complete.</td>
       </tr>
+      <tr>
+        <td class="k"><a href="pkg-listener.html">internal/listener/listener.go</a></td>
+        <td class="k">listener</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>Sockets and goroutines, and no knowledge of the wire format: binds every configured
+            port or none, accepts, and gives each connection to a handler with a context that can
+            reach it. The handler itself, the bounded reads, the idle watchdog and the
+            acknowledgement path are the rest of Phase&nbsp;2.</td>
+      </tr>
     </tbody>
   </table>
   </div>
   <p class="note">
-    Three packages, each with its tests beside it. The vendor's own worked examples live in
+    Four packages, each with its tests beside it. The vendor's own worked examples live in
     <code>internal/protocol/testdata/</code> rather than in the test file: they are copied verbatim
     and tagged with the page they came from, so a failing test leads back to a page of the manual
     rather than to a line someone typed.
@@ -136,11 +149,6 @@
   <table>
     <thead><tr><th>Likely path</th><th>Phase</th><th>Responsibility</th></tr></thead>
     <tbody>
-      <tr>
-        <td class="k">internal/listener</td><td class="nowrap">2</td>
-        <td>Bind, accept, a goroutine per connection, bounded reads, the idle watchdog, and the
-            acknowledgement path.</td>
-      </tr>
       <tr>
         <td class="k">internal/store</td><td class="nowrap">3</td>
         <td>The durable outbox: append, mark sent, quarantine, prune by retention, and the
@@ -314,6 +322,7 @@ make build
 <footer>
   <code>docs/wiki/codemap.html</code> ·
   Deep dives: <a href="pkg-config.html">config</a>, <a href="pkg-protocol.html">protocol</a>,
+  <a href="pkg-listener.html">listener</a>
   <a href="pkg-main.html">main</a> ·
   vendor format: <a href="protocol-reference.html">V2 reference</a>.
 </footer>

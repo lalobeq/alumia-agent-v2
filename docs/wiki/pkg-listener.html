@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>internal/listener — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-protocol.html">protocol</a>
+    <a href="protocol-reference.html">V2 reference</a>
+    <a href="pkg-listener.html" class="here">listener</a>
+    <a href="pkg-main.html">main</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Package</p>
+  <h1>internal/listener</h1>
+  <p class="lede">
+    Sockets and goroutines, and nothing else. It binds the configured ports, accepts connections
+    from Timing &amp; Scoring, and hands each one to a handler. It does not know the wire format —
+    that is <a href="pkg-protocol.html"><code>internal/protocol</code></a>, which in turn knows
+    nothing about sockets.
+  </p>
+  <div class="meta">
+    <span><b>Status</b> bind and accept; the conversation is part 2</span>
+    <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/listener</span>
+    <span><b>Files</b> listener.go</span>
+    <span><b>Coverage</b> 100% of statements</span>
+  </div>
+</header>
+
+<section>
+  <h2>The shape</h2>
+  <p>
+    Binding and serving are separate calls on purpose. Binding is the step that can fail, and it
+    has to fail while somebody is still watching — before the process reports that it is running.
+    Serving is the part that cannot fail.
+  </p>
+
+  <div class="api">
+    <span class="sig">type <b>Handler</b> func(ctx context.Context, conn net.Conn)</span>
+    <p class="role">One accepted connection and the context governing it. The connection is closed
+      after the handler returns either way, so a handler never has to. Part&nbsp;2 writes the real
+      one; today it is a parameter, which is what keeps this package free of the protocol.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>Bind</b>(sources []config.Source, h Handler, log *slog.Logger) (*Server, error)</span>
+    <p class="role">Opens every configured listener, or none. A partial bind is refused: startup is
+      when a human is present and a port conflict is fixable in seconds, whereas the alternative is
+      a process reporting "running" while one checkpoint's passings never arrive and nothing
+      anywhere says so.</p>
+    <p class="role">Sockets opened before a failure are closed again, so refusing to start does not
+      leave ports held. A <code>nil</code> logger becomes <code>slog.Default()</code>.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (s *Server) <b>Addrs</b>() []string</span>
+    <p class="role">What each listener actually bound, in configuration order. Not the configured
+      string: a port of <code>0</code> means the operating system chose one, and this is the only
+      way to learn which — which is what lets the tests here run on real sockets without picking
+      port numbers and hoping.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (s *Server) <b>Serve</b>(ctx context.Context)</span>
+    <p class="role">Accepts until the context is cancelled, then waits for every connection in
+      flight. One goroutine per connection.</p>
+    <p class="role">There is no error return, and that is a claim rather than an omission: after a
+      successful <code>Bind</code> nothing remains that can fail terminally. Accept errors are
+      transient and retried, and a cancellation that was asked for is not a failure.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (s *Server) <b>Close</b>()</span>
+    <p class="role">Releases the sockets without serving, for a caller that binds and then decides
+      not to run. Calling it <em>during</em> <code>Serve</code> also stops it, which is tested
+      because it is the one path where the listener is shut while the context is still live.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Traps</h2>
+
+  <div class="callout trap">
+    <span class="label">Trap · Accept does not take a context</span>
+    <p>
+      <code>Accept</code> blocks until a connection or an error and nothing can interrupt it. The
+      only thing that unblocks it is <code>Close</code> on the listener, from another goroutine —
+      so cancellation has to be <em>translated</em> into a close. That is what
+      <code>context.AfterFunc</code> does here.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · a clean shutdown arrives as an error</span>
+    <p>
+      Once the listener is closed, <code>Accept</code> returns <code>net.ErrClosed</code>. Report
+      that as a failure and every normal stop logs one — which is how an error log becomes
+      something people scroll past, including on the day it says something true.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · closing the listener does nothing to a blocked reader</span>
+    <p>
+      A handler already inside <code>conn.Read</code>, waiting on a peer that has gone quiet, is
+      not affected by the listener closing. Without cancellation reaching the connection itself the
+      wait at the end of <code>Serve</code> never returns, and the process hangs on shutdown
+      instead of stopping.
+    </p>
+    <p>
+      Each connection therefore gets its own <code>context.AfterFunc</code> closing it, torn down
+      when the handler finishes normally.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · returning on an accept error kills the listener for the day</span>
+    <p>
+      Running out of file descriptors is transient and passes. Treating it as fatal leaves the
+      agent alive, listening to nothing, for the rest of the race. Looping with no pause spins a
+      core instead.
+    </p>
+    <p>
+      Errors are retried with a backoff from 5ms to a second — the shape <code>net/http</code> uses
+      for the same problem — and the wait is cancellable, so a shutdown does not have to sit out a
+      delay that has grown to a second.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Tests</h2>
+  <p>
+    <code>listener_test.go</code>, on real sockets bound to port <code>0</code>. Every shutdown
+    assertion is really <em>did this finish at all</em>, so each one runs <code>Serve</code> in the
+    background against a timeout: a test that simply waited would hang rather than fail, and a
+    hanging test reports nothing.
+  </p>
+  <p>
+    The accept-retry path is reached with a fake <code>net.Listener</code> that fails on demand,
+    assembled directly in the test because the tests are in-package. Provoking a real accept error
+    means exhausting the process's file descriptors, which is a hostile thing to do to a suite
+    sharing a machine with everything else.
+  </p>
+  <p class="note">
+    Every test was falsified. Two breaks initially went uncaught and both were real gaps rather
+    than cosmetic: no test called <code>Close</code> during <code>Serve</code> — the one case where
+    the listener is shut but the context is still live, which the broken version would have spun on
+    for ever — and nothing exercised the accept-error path at all. Both have tests now.
+  </p>
+  <p class="note">
+    One break remains unfalsifiable: failing to reset the backoff after a good accept. The delay is
+    a local variable whose only observable effect is the <em>timing</em> of retries, so asserting on
+    it means asserting on the clock, which is how a flaky test is born. Recorded rather than
+    written.
+  </p>
+</section>
+
+<section>
+  <h2>What this package still lacks</h2>
+  <ul class="plain">
+    <li><b>A handler.</b> <span class="tag planned">part 2</span> Nothing yet speaks the protocol
+        over an accepted connection. The handler is a parameter and the tests supply stubs.</li>
+    <li><b>Bounded reads.</b> <span class="tag planned">part 2</span> A client must not be able to
+        exhaust memory. The framer's <code>MaxMessageSize</code> covers one message; nothing yet
+        bounds a connection.</li>
+    <li><b>The idle watchdog.</b> <span class="tag planned">part 3</span> Keyed to silence rather
+        than to message length. It is also the only thing that can distinguish a peer sending legal
+        messages forever from a busy race.</li>
+    <li><b>The acknowledgement path.</b> <span class="tag planned">part 4</span> And with it the
+        rule that a malformed message goes <em>unacknowledged</em> — which
+        <a href="pkg-protocol.html">the taxonomy</a> states but cannot enforce from where it
+        sits.</li>
+    <li><b>A fake exporter that misbehaves on demand.</b> <span class="tag planned">part 5</span>
+        Everything here dials with <code>net.Dial</code> and behaves.</li>
+    <li><b>The fault drills.</b> <span class="tag planned">part 6</span> Abrupt close, half-open
+        socket, garbage, truncation, two clients at once — which is the gate.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/pkg-listener.html</code> · source: <code>internal/listener/listener.go</code> ·
+  see also <a href="architecture.html">Architecture</a> and the
+  <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>
