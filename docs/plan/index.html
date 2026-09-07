@@ -27,34 +27,35 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>24 of 52 parts · Phase 2 of 7</span></div>
-    <div class="bar lg"><i style="width:46%"></i></div>
+    <div class="row"><b>Overall</b><span>25 of 52 parts · Phase 2 of 7</span></div>
+    <div class="bar lg"><i style="width:48%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 2 · part 25 — the idle watchdog</h3>
+    <h3>Phase 2 · part 26 — the acknowledgement path</h3>
     <p>
-      <b>The agent can now read.</b> Messages are framed off a live connection, parsed, and handed
-      on; a message that cannot be read costs that message, and a stream that cannot be framed
-      costs the connection. It still never writes a byte, which is deliberate: replies belong with
-      the acknowledgements in part&nbsp;4, where the rule about what may be acknowledged and when
-      can be stated in one place rather than two.
+      <b>The agent reads, and now stops listening to sockets that have stopped talking.</b> The
+      deadline is refreshed before every read, so what it bounds is the pause between arrivals
+      rather than how long a message takes — a hundred-record Passing dribbling in over a slow link
+      is the healthiest thing that can happen here, and a deadline set once per message would cut
+      it off.
     </p>
     <p>
-      Bounding memory turned out to need two different things. One message is capped by the codec,
-      and a connection holds one at a time, so a connection is bounded — but nothing bounded how
-      many connections there were, and a peer reconnecting in a loop exhausts memory a few hundred
-      kilobytes at a time. That cap belongs in the accept loop, so part&nbsp;1's code changed.
+      Reading the vendor manual changed the default rather than confirming it. It says the keepalive
+      <i>"can be enabled for the specific TCP/IP exporter by checking 'Send ping'"</i> — opt-in, per
+      exporter, with the interval never stated. So <code>feed.idle_timeout</code> went from ten
+      seconds to three minutes: what it reclaims is a connection slot from a peer already gone, not
+      a fast warning, and a timeout shorter than the lull between waves drops healthy connections
+      all day.
     </p>
     <p>
-      Which makes the watchdog urgent rather than optional. A cap without a read deadline is worse
-      than no cap: a peer that connects and says nothing holds a slot for ever, and sixty-four of
-      those lock out everybody else. Next is a timeout keyed to <em>silence</em> rather than to how
-      long a message is taking — because a large Passing arriving slowly is healthy, and a quiet
-      socket is not.
+      Next is the part the whole program is built around. Nothing is acknowledged before it is on
+      disk — but the disk does not exist until Phase&nbsp;3, so what arrives now is the shape:
+      replies, an <code>AckPong</code> that finally makes this a conversation, and a sink whose
+      success is the only thing that may produce an acknowledgement.
     </p>
   </div>
 </section>
@@ -116,15 +117,15 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">2 / 7</span>
+      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">3 / 7</span>
     </div>
-    <div class="bar"><i style="width:29%"></i></div>
+    <div class="bar"><i style="width:43%"></i></div>
     <p class="gate"><b>Gate:</b> survives abrupt close, half-open socket, garbage, truncation and
       two clients at once — under the race detector.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>Listener: bind, accept, one goroutine per connection</li>
       <li class="done"><span class="dot"></span>Connection handler with bounded reads — a client must not be able to exhaust memory</li>
-      <li><span class="dot"></span>Idle watchdog keyed to <em>silence</em>, not to message length</li>
+      <li class="done"><span class="dot"></span>Idle watchdog keyed to <em>silence</em>, not to message length</li>
       <li><span class="dot"></span>The acknowledgement path — and why it is not optional</li>
       <li><span class="dot"></span>A fake T&amp;S exporter that dials in and misbehaves on demand</li>
       <li><span class="dot"></span>Fault drills: abrupt close, half-open, garbage, truncation, two clients</li>
@@ -952,6 +953,37 @@
           shrugged off: the settle timeout went from two seconds to five, and the backoff
           assertion from 250ms to 400ms against a 640ms delay, which still distinguishes the two
           without requiring an idle machine.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          The idle watchdog, and a default corrected by reading rather than by reasoning. The
+          deadline is refreshed before every read, so it bounds the pause between arrivals; set
+          once per message it would bound how long the message takes, and cut off a hundred-record
+          Passing arriving over a slow link. That break is the one the part is named for and the
+          slow-message test caught it.
+          <br><br>
+          <b>The default was wrong.</b> It was ten seconds, on the assumption that Timing &amp;
+          Scoring's keepalive keeps a healthy link audible. The manual says the ping feature
+          <i>can be enabled</i> per exporter by checking 'Send ping' — opt-in, and the interval is
+          never stated. A ten-second timeout therefore drops a perfectly healthy connection through
+          every lull between waves. Raised to three minutes: what this reclaims is a connection
+          slot from a peer already gone, which is not urgent, because that exporter's passings are
+          not arriving either way. The config test that pinned the old default caught the change,
+          which is what such a test is for.
+          <br><br>
+          Two bugs surfaced while wiring it. The "a clean shutdown must not be logged as a failure"
+          trap came back by a different route — this time our own close of the connection reaching
+          the handler as <code>net.ErrClosed</code> and being reported at error level. It was fixed
+          in the accept loop in part 1 and not carried across; it has a test now.
+          <br><br>
+          And <code>net.Pipe</code> turned out not to be a faithful socket. It returns
+          <code>io.ErrClosedPipe</code> from <code>SetReadDeadline</code> as soon as either end
+          closes, where a real socket accepts the deadline and lets the next read return a clean
+          EOF. Since the watchdog sets a deadline before every read, that difference <em>is</em>
+          the behaviour under test: on a pipe, a normal close arrives as a failure. The handler
+          tests moved to loopback pairs.
         </td>
       </tr>
     </tbody>

@@ -37,10 +37,10 @@
     nothing about sockets.
   </p>
   <div class="meta">
-    <span><b>Status</b> binds, accepts and reads; replies are part 4</span>
+    <span><b>Status</b> binds, accepts, reads and times out; replies are part 4</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/listener</span>
-    <span><b>Files</b> listener.go, conn.go</span>
-    <span><b>Coverage</b> 98.7% of statements</span>
+    <span><b>Files</b> listener.go, conn.go, idle.go</span>
+    <span><b>Coverage</b> 98.9% of statements</span>
   </div>
 </header>
 
@@ -105,7 +105,7 @@
 
   <div class="api">
     <span class="sig">type <b>Deliver</b> func(ctx context.Context, m protocol.Message)</span>
-    <span class="sig">func <b>Handle</b>(deliver Deliver, log *slog.Logger) Handler</span>
+    <span class="sig">func <b>Handle</b>(deliver Deliver, idle time.Duration, log *slog.Logger) Handler</span>
     <p class="role">Frames messages off the connection with
       <a href="pkg-protocol.html"><code>protocol.NewScanner</code></a>, parses each envelope, and
       passes it on. <code>Deliver</code> reports no error, because nothing yet depends on whether
@@ -138,6 +138,43 @@
     </tbody>
   </table>
   </div>
+</section>
+
+<section>
+  <h2>The idle watchdog</h2>
+  <p>
+    <code>idle.go</code>. One wrapper around the connection, refreshing the read deadline before
+    every read.
+  </p>
+
+  <div class="api">
+    <span class="sig">type <b>idleConn</b> struct { net.Conn; idle time.Duration }  <i>&nbsp;// unexported</i></span>
+    <p class="role">Because the deadline is set before <em>each</em> read, what it bounds is the
+      pause between one arrival and the next. Setting it once per message would bound something
+      else entirely — how long the message takes — and would cut off a hundred-record Passing
+      arriving over a slow link, which is the healthiest thing that can happen here.</p>
+    <p class="role">Setting the deadline is itself a call that can fail, and it happens before the
+      read rather than during it. A connection closed between one message and the next surfaces
+      there, and the error is returned rather than read past: carrying on without a deadline is how
+      a watchdog silently stops being one.</p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · a half-open socket looks perfectly healthy</span>
+    <p>
+      Pull a cable, or let the timing PC sleep, and TCP says nothing at all. <code>Read</code>
+      blocks for ever on a connection whose far end no longer exists, and that connection holds one
+      of sixty-four slots until the process restarts. A timeout is the only thing that can see it.
+    </p>
+    <p>
+      Which is why <code>feed.idle_timeout</code> defaults to <b>minutes</b>. What it reclaims is a
+      slot from a peer already gone; it is not a fast warning, because that exporter&rsquo;s passings
+      are not arriving either way. The vendor keepalive that would make a short timeout safe is
+      opt-in and its interval undocumented — see
+      <a href="pkg-config.html"><code>Feed</code></a>.
+    </p>
+  </div>
+
 </section>
 
 <section>
@@ -226,6 +263,20 @@
     <em>log</em>: the reason a connection dropped exists nowhere else, so that line is the
     behaviour rather than a side effect of it — and a clean close must produce no output at all.
   </p>
+  <div class="callout trap">
+    <span class="label">Trap · net.Pipe is not a socket once deadlines are involved</span>
+    <p>
+      These tests started on <code>net.Pipe</code>, which was fine until the watchdog arrived. A
+      pipe returns <code>io.ErrClosedPipe</code> from <code>SetReadDeadline</code> as soon as
+      <em>either</em> end closes, where a real socket accepts the deadline and lets the following
+      read return a clean EOF.
+    </p>
+    <p>
+      Since the watchdog sets a deadline before every read, that difference is the whole behaviour
+      under test: on a pipe a normal close arrives as a failure. They run on loopback now.
+    </p>
+  </div>
+
   <p class="note">
     Every test was falsified. Two breaks initially went uncaught and both were real gaps rather
     than cosmetic: no test called <code>Close</code> during <code>Serve</code> — the one case where
@@ -252,9 +303,6 @@
     <li><b>Nothing writes.</b> <span class="tag planned">part 4</span> The handler reads and
         delivers; it never replies. Until it does, an <code>AckPong</code> is never sent, so a real
         Timing &amp; Scoring would stay in V1 and this agent would understand none of it.</li>
-    <li><b>The idle watchdog.</b> <span class="tag planned">part 3</span> Keyed to silence rather
-        than to message length. It is also the only thing that can distinguish a peer sending legal
-        messages forever from a busy race.</li>
     <li><b>The acknowledgement path.</b> <span class="tag planned">part 4</span> And with it the
         rule that a malformed message goes <em>unacknowledged</em> — which
         <a href="pkg-protocol.html">the taxonomy</a> states but cannot enforce from where it

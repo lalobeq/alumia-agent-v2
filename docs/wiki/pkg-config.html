@@ -264,11 +264,18 @@ listen = ":5000"</code></pre>
 
   <div class="api">
     <span class="sig">type <b>Feed</b> struct { IdleTimeout Duration }</span>
-    <p class="role"><code>idle_timeout</code>, default <code>10s</code>. How long an accepted
+    <p class="role"><code>idle_timeout</code>, default <code>3m</code>. How long an accepted
       connection may stay silent before it is closed. This is measured against <em>silence</em>,
       not against message length — a half-open socket looks perfectly healthy from the accept side
-      forever, and silence is the only thing that distinguishes it from a quiet race. T&amp;S has
-      a "Send ping" setting that keeps the connection audible between passings.</p>
+      forever, and silence is the only thing that distinguishes it from a quiet race.</p>
+    <p class="role">Minutes rather than seconds, and the reason is a correction. The default was
+      <code>10s</code> on the assumption that Timing &amp; Scoring's keepalive would keep a healthy
+      link audible. The vendor manual says otherwise: <i>"The ping feature <b>can be enabled</b>
+      for the specific TCP/IP exporter by checking 'Send ping'."</i> It is opt-in, per exporter,
+      and the interval is never stated — so a timeout in seconds drops a perfectly healthy
+      connection through every lull between waves. What this actually reclaims is a connection
+      slot from a peer that has already gone, which is not urgent: that exporter's passings are
+      not arriving either way.</p>
   </div>
 
   <div class="api">

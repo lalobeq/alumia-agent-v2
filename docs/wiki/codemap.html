@@ -51,8 +51,9 @@
 │   ├── <b>listener/</b>
 │   │   ├── listener.go        <i>bind, accept, the connection cap</i>
 │   │   ├── conn.go            <i>the read loop, and what each failure costs</i>
+│   │   ├── idle.go            <i>a read deadline refreshed on every read</i>
 │   │   ├── listener_test.go   <i>real sockets, and a listener that fails on demand</i>
-│   │   └── conn_test.go       <i>net.Pipe, and assertions on the log</i>
+│   │   └── conn_test.go       <i>loopback pairs, the watchdog, and the log</i>
 │   └── <b>protocol/</b>
 │       ├── framing.go         <i>message boundaries in a byte stream</i>
 │       ├── parse.go           <i>envelope, and records read by key name</i>
@@ -126,9 +127,10 @@
         <td class="k">listener</td>
         <td class="nowrap"><span class="tag wip">In progress</span></td>
         <td>Sockets and goroutines: binds every configured port or none, accepts under a
-            connection cap, and reads framed messages off each one — dropping a message that
-            cannot be parsed and the connection that cannot be framed. It never writes. The idle
-            watchdog and the acknowledgement path are the rest of Phase&nbsp;2.</td>
+            connection cap, and reads framed messages off each one under a deadline keyed to
+            silence — dropping a message that cannot be parsed and the connection that cannot be
+            framed or has gone quiet. It never writes. The acknowledgement path and the fault
+            drills are the rest of Phase&nbsp;2.</td>
       </tr>
     </tbody>
   </table>
