@@ -56,6 +56,7 @@
 │       ├── parse_test.go      <i>both layers, and the 200-permutation shuffle</i>
 │       ├── encode_test.go     <i>every reply against the vendor's own string</i>
 │       ├── severity_test.go   <i>every error path, and what each one costs</i>
+│       ├── spec_test.go       <i>all 24 worked examples, field by field</i>
 │       └── <b>testdata/</b>
 │           ├── spec-v2.txt    <i>the vendor's V2 examples, verbatim</i>
 │           └── spec-v1.txt    <i>V1 examples — what must not frame</i>
@@ -108,8 +109,8 @@
         <td>The MYLAPS V2 wire format in both directions, with no I/O in it: framing on the
             <code>@$</code> terminator under a size bound, the envelope and records read by key
             name, the acknowledgements written back, and a taxonomy that says whether a failure
-            costs nothing, one message, or the connection. The table tests and the fuzz test are
-            still ahead in Phase&nbsp;1.</td>
+            costs nothing, one message, or the connection. Every worked example in the manual is
+            pinned field by field; the fuzz test is the last part still ahead.</td>
       </tr>
     </tbody>
   </table>

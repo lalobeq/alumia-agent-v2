@@ -433,6 +433,27 @@
     decision. It also requires all three severities to be reachable, since a category nothing
     produces is one nobody has thought about.
   </p>
+  <p>
+    <code>spec_test.go</code> is the one pinned to the manual. All twenty-four worked examples,
+    every field of every record, each case carrying the printed page it came from so a failure
+    names a page rather than a line of Go.
+  </p>
+
+  <div class="callout trap">
+    <span class="label">Trap · a golden file the program wrote itself</span>
+    <p>
+      The quick way to pin twenty-four examples is to run the parser once, save the output, and
+      compare against it thereafter. That test compares the code against itself: it passes whatever
+      the parser does, so it can detect a <em>change</em> and never an <em>error</em>. The day it is
+      generated is the day any bug already present becomes the specification.
+    </p>
+    <p>
+      These expectations are typed out from the document instead — a second, independent reading,
+      which is the only kind that can disagree with the first. The table is then checked against
+      the corpus by position and by count, because the failure mode of a hand-written table is not
+      being wrong; it is quietly covering less than it appears to.
+    </p>
+  </div>
   <p class="note">
     Every test was falsified before being trusted, and four results are worth recording.
   </p>
@@ -471,9 +492,6 @@
         last one carries a two-digit year, so whatever does it will have to decide what century
         <code>d=99</code> is in. That interpretation has no home yet; it needs to know what the
         store wants, which is Phase&nbsp;3.</li>
-    <li><b>Table tests pinned field by field.</b> <span class="tag planned">part 6</span> The
-        corpus is exercised end to end and the acknowledgements are checked against the vendor's
-        own strings, but no test yet asserts every field of every worked example.</li>
     <li><b>A fuzz test.</b> <span class="tag planned">part 8</span> The corpus is the vendor's own
         examples: well-formed input written by the people who defined the format. Nothing
         adversarial has been near this code.</li>

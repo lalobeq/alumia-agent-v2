@@ -27,32 +27,26 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>20 of 52 parts · Phase 1 of 7</span></div>
-    <div class="bar lg"><i style="width:38%"></i></div>
+    <div class="row"><b>Overall</b><span>21 of 52 parts · Phase 1 of 7</span></div>
+    <div class="bar lg"><i style="width:40%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 1 · part 21 — table tests pinned to the vendor document</h3>
+    <h3>Phase 1 · part 22 — the fuzz test</h3>
     <p>
-      <b>The codec is complete and classified.</b> It frames, parses by key name, encodes the
-      acknowledgements, and now says what each of its failures costs: a message this agent does
-      not implement costs nothing, a message it cannot read costs that message, and a stream it
-      cannot trust costs the connection.
+      <b>Every worked example in the manual is now pinned field by field.</b> Twenty-four messages,
+      each transcribed by hand from the document rather than captured from a run, and each carrying
+      the printed page it came from so a failure names a page rather than a line of Go. The table
+      is checked against the corpus by position as well as by count, because a table that silently
+      covers less than it appears to is worse than no table.
     </p>
     <p>
-      The taxonomy turned on one property of the protocol. Dropping a connection here is cheap,
-      because Timing &amp; Scoring reconnects on its own and resends everything it has not had
-      acknowledged — so a connection closed in doubt reopens a moment later with the same data
-      behind it. That is what makes an unrecognised error safe to treat as fatal by default, and
-      it inverts the usual instinct to keep going.
-    </p>
-    <p>
-      Two parts left, and both are about input nobody chose. The table tests pin every field of
-      every worked example to the manual; the fuzz test is the first thing to reach this code that
-      was not written by the people who defined the format.
+      One part left, and it is the only one that will show this codec input nobody chose. Everything
+      it has seen so far was written by the people who defined the format — well-formed by
+      construction, and agreeable in exactly the way a fuzzer is not.
     </p>
   </div>
 </section>
@@ -93,9 +87,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">01</span><h3>Protocol codec</h3><span class="pct">6 / 8</span>
+      <span class="n">01</span><h3>Protocol codec</h3><span class="pct">7 / 8</span>
     </div>
-    <div class="bar"><i style="width:75%"></i></div>
+    <div class="bar"><i style="width:88%"></i></div>
     <p class="gate"><b>Gate:</b> table tests over the specification's own worked examples; fields
       shuffled within a record parse identically; a fuzz test that never panics.</p>
     <ul class="parts">
@@ -104,7 +98,7 @@
       <li class="done"><span class="dot"></span>Record parsing <em>by key name</em>, never by position</li>
       <li class="done"><span class="dot"></span>An error taxonomy: what is malformed, what is unsupported, what is fatal</li>
       <li class="done"><span class="dot"></span>Encoding the agent → T&amp;S direction, including acknowledgements</li>
-      <li><span class="dot"></span>Table tests pinned to the vendor document</li>
+      <li class="done"><span class="dot"></span>Table tests pinned to the vendor document</li>
       <li class="done"><span class="dot"></span>Field-shuffle test — key order is not guaranteed</li>
       <li><span class="dot"></span>Fuzz test, with any crash saved as a regression seed</li>
     </ul>
@@ -441,6 +435,25 @@
         The response to <b>malformed</b> is specifically <em>not to acknowledge</em>. Silence is
         what asks for the message again; acknowledging something that could not be read is the one
         response that loses a passing permanently.
+      </p>
+      <span class="stamp">7 Sep 2026</span>
+    </div>
+
+    <div class="d">
+      <h3>Test expectations are transcribed from the document, never captured from a run</h3>
+      <p>
+        The obvious way to pin twenty-four worked examples is to run the parser over them once,
+        write the output to a golden file, and compare against it thereafter. That test is worth
+        nothing. It compares the code against itself, so it passes whatever the parser does — it
+        can detect a <em>change</em> and can never detect an <em>error</em>, and the day it is
+        created is the day any bug already present becomes the specification.
+      </p>
+      <p>
+        The expectations are therefore typed out by hand from the manual, as a second and
+        independent reading of it, and each carries the printed page it came from so a failure
+        names a page rather than a line of Go. The table is also checked against the corpus by
+        position and by count, because the failure mode of a hand-written table is not being wrong
+        — it is quietly covering less than it appears to.
       </p>
       <span class="stamp">7 Sep 2026</span>
     </div>
@@ -785,6 +798,20 @@
           through the default — so deleting the case leaves every test green. It stays, with the
           comment now saying outright that it is there to record a decision rather than to cause
           one, because a reader who assumes it is load-bearing would be wrong.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          The table tests: all twenty-four worked examples, every field, with the printed page
+          beside each so a failure sends you to a page of the manual instead of to a line of Go.
+          Transcribed by hand rather than captured from a run, for the reason recorded as a
+          decision above. Four falsifications, all caught — and the useful one turned the appendix
+          trap from a warning into a demonstration: stripping leading zeros from values reported
+          <code>an: got "1111", want "00001111"</code> and <code>c: got "41", want "0000041"</code>,
+          naming the key, both values and the page. Removing a corpus message, adding one, and
+          swapping two without changing the count were caught too — the last only because the
+          table is pinned by position and not merely by length.
         </td>
       </tr>
     </tbody>
