@@ -22,36 +22,40 @@
     <span><b>Developed on</b> macOS</span>
     <span><b>Module</b> github.com/lalobeq/alumia-agent-v2</span>
     <span><b>Binary</b> alumia-relay-agent</span>
-    <span><b>Updated</b> 5 Sep 2026</span>
+    <span><b>Updated</b> 7 Sep 2026</span>
     <a href="../wiki/index.html" class="out">Wiki &mdash; what the program is now &rarr;</a>
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>14 of 52 parts · Phase 1 of 7</span></div>
-    <div class="bar lg"><i style="width:27%"></i></div>
+    <div class="row"><b>Overall</b><span>16 of 52 parts · Phase 1 of 7</span></div>
+    <div class="bar lg"><i style="width:31%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 1 · part 15 — read the V2 specification</h3>
+    <h3>Phase 1 · part 17 — record parsing by key name</h3>
     <p>
-      <b>Phase 0 is done and its gate is passed.</b> The workflow ran on 5 Sep and the
-      <code>windows-latest</code> job executed the cross-compiled <code>.exe</code>: the example
-      as shipped was rejected with all three faults named, a completed one accepted with an empty
-      stderr, the API key appeared in neither stream, and <code>store.path</code> — relative in
-      the file — came out as <code>D:\a\alumia-agent-v2\alumia-agent-v2\alumia-relay-agent.db</code>. That is the first evidence this project has
-      about Windows rather than about a Mac, and it is the 26 Aug path-resolution decision
-      demonstrated on the operating system that has the problem.
+      <b>The specification has been read and the framer is written.</b> The vendor's own worked
+      examples are copied verbatim into <code>internal/protocol/testdata/</code>, each tagged with
+      the page it came from, so a failing test leads back to a page of the manual rather than to a
+      line somebody typed. Reading them required rendering the PDF as images: it does not extract
+      as text, and it fails at that silently.
     </p>
     <p>
-      Phase 1 is the protocol codec, and it begins with reading rather than writing: pulling the
-      specification's own worked examples out verbatim, because those become the table tests. The
-      vendor PDF does not extract as text — the write-up is in
-      <code>docs/mylaps-docs/README.md</code> — so the pages are rendered as images and read.
+      Framing cuts messages out of the byte stream on the <code>@$</code> terminator, under a size
+      bound. What the reading turned up matters more than the code: the protocol version is
+      selected by <em>our</em> reply to <code>Pong</code>, not by the client, so one missing token
+      silently changes the format of every passing that follows; the key <code>n</code> means bib
+      text, marker name or device name depending on the record it is in; and the format defines no
+      escaping whatsoever, for any of its three structural characters.
     </p>
-
+    <p>
+      Next is parsing a record into fields <em>by key name</em>. The specification states outright
+      that the order of key/value pairs is not guaranteed, which is why the gate demands a
+      shuffle test — that requirement is the vendor's, not an invention of this project.
+    </p>
   </div>
 </section>
 
@@ -91,14 +95,14 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">01</span><h3>Protocol codec</h3><span class="pct">0 / 8</span>
+      <span class="n">01</span><h3>Protocol codec</h3><span class="pct">2 / 8</span>
     </div>
-    <div class="bar"><i style="width:0%"></i></div>
+    <div class="bar"><i style="width:25%"></i></div>
     <p class="gate"><b>Gate:</b> table tests over the specification's own worked examples; fields
       shuffled within a record parse identically; a fuzz test that never panics.</p>
     <ul class="parts">
-      <li><span class="dot"></span>Read the V2 specification; extract its worked examples verbatim</li>
-      <li><span class="dot"></span>Framing — finding message boundaries in a byte stream</li>
+      <li class="done"><span class="dot"></span>Read the V2 specification; extract its worked examples verbatim</li>
+      <li class="done"><span class="dot"></span>Framing — finding message boundaries in a byte stream</li>
       <li><span class="dot"></span>Record parsing <em>by key name</em>, never by position</li>
       <li><span class="dot"></span>An error taxonomy: what is malformed, what is unsupported, what is fatal</li>
       <li><span class="dot"></span>Encoding the agent → T&amp;S direction, including acknowledgements</li>
@@ -384,6 +388,23 @@
       <span class="stamp">4 Sep 2026</span>
     </div>
 
+    <div class="d">
+      <h3>Messages are framed on <code>@$</code>, not on a bare <code>$</code> and not on lines</h3>
+      <p>
+        The specification says <code>$</code> ends a message and never says whether anything
+        follows it, so reading lines would be an assumption the document does not support. The
+        choice between <code>$</code> and <code>@$</code> matters more than one byte suggests,
+        because the protocol defines <em>no escaping</em> for any of its three structural
+        characters: a bib text may legitimately contain <code>$</code>, and the vendor's own
+        examples show values carrying spaces and hyphens. Framing on <code>@$</code> makes
+        <code>A$B</code> safe and leaves only the far rarer <code>A@$B</code> broken. Nothing
+        closes that gap — the information needed to recover is not on the wire — so it is a known
+        limit rather than an open question. Paired with a hard size bound, because a peer that
+        never sends a terminator would otherwise grow the buffer until the process died.
+      </p>
+      <span class="stamp">7 Sep 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -624,6 +645,39 @@
           for the named change, with the message shown first. The 28 Aug entry above still says
           the opposite and stays that way. The log records what was true then; the agreement
           records what is true now.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          The V2 specification read, and its worked examples copied out verbatim into
+          <code>internal/protocol/testdata/</code>, split into the V2 corpus and a V1 one kept
+          only to assert what must <em>not</em> parse. Four things in the document are worth more
+          than the examples. The protocol version is chosen by <em>our</em> reply to
+          <code>Pong</code> and by nothing else, so omitting <code>Version2.1</code> silently
+          leaves the link in V1, where chip records are fixed-width rather than key/value — a
+          missing token changing the format of every passing that follows. The key <code>n</code>
+          means bib text in a Passing, marker name in a Marker and device name in a DeviceInfo, so
+          there can be no single key-to-field map. <code>an</code> is an antenna <em>mask</em> on
+          BibTag hardware, so reading it as an integer turns <code>00001111</code> into 1111 and
+          nothing downstream would notice. And the format defines no escaping at all, for any of
+          <code>@</code>, <code>|</code> or <code>$</code>.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          Framing. A <code>bufio.SplitFunc</code> rather than a loop over reads, because the
+          terminator is two bytes and a read ending in <code>@</code> followed by one starting with
+          <code>$</code> is a real boundary that per-read searching cannot see — a SplitFunc is
+          handed the whole accumulated buffer, so the case cannot arise instead of being handled
+          carefully. The size bound lives in a constructor so it cannot be forgotten: bufio's
+          default cap is 64KB against a legitimate worst case near 50KB, which is the kind of
+          margin that survives every test on a laptop and fails at a large event. All five
+          falsifications were caught, and one was instructive — breaking the framer to only accept
+          a terminator at the end of the buffer failed the whole-stream round-trip and
+          <em>passed</em> the one-byte-per-read one, since bytes arriving singly always leave a
+          completed terminator at the end. Two tests that read as duplicates catch opposite bugs.
         </td>
       </tr>
     </tbody>

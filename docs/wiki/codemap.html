@@ -15,6 +15,8 @@
     <a href="architecture.html">Architecture</a>
     <a href="codemap.html" class="here">Code map</a>
     <a href="pkg-config.html">config</a>
+    <a href="pkg-protocol.html">protocol</a>
+    <a href="protocol-reference.html">V2 reference</a>
     <a href="pkg-main.html">main</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
@@ -28,9 +30,9 @@
   <p class="kicker">Code map</p>
   <h1>Every file, and what it is for</h1>
   <p class="lede">
-    The repository as it stands, plus the directories the remaining phases will add. Two Go files
-    exist. Everything else here is either documentation, vendor material, or a marker for work
-    that has not started.
+    The repository as it stands, plus the directories the remaining phases will add. Three packages
+    exist, each with its tests. Everything else here is either documentation, vendor material, or a
+    marker for work that has not started.
   </p>
 </header>
 
@@ -42,9 +44,15 @@
 │       ├── main.go            <i>run and validate subcommands</i>
 │       └── main_test.go       <i>every exit path, in process</i>
 ├── <b>internal/</b>
-│   └── <b>config/</b>
-│       ├── config.go          <i>types, defaults, Load, Validate, Secret, Redacted</i>
-│       └── config_test.go     <i>71 cases, 96.6% of statements</i>
+│   ├── <b>config/</b>
+│   │   ├── config.go          <i>types, defaults, Load, Validate, Secret, Redacted</i>
+│   │   └── config_test.go     <i>71 cases, 96.6% of statements</i>
+│   └── <b>protocol/</b>
+│       ├── framing.go         <i>message boundaries in a byte stream</i>
+│       ├── framing_test.go    <i>the vendor corpus, truncation, the size bound</i>
+│       └── <b>testdata/</b>
+│           ├── spec-v2.txt    <i>the vendor's V2 examples, verbatim</i>
+│           └── spec-v1.txt    <i>V1 examples — what must not frame</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -87,12 +95,23 @@
             defaults that decide what is optional, loading with environment override and path
             resolution, and validation that reports every problem at once.</td>
       </tr>
+      <tr>
+        <td class="k"><a href="pkg-protocol.html">internal/protocol/framing.go</a></td>
+        <td class="k">protocol</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>Cuts a byte stream into MYLAPS V2 messages on the <code>@$</code> terminator, with the
+            size bound that stops a peer which never sends one from growing the buffer without
+            limit. Parsing, the error taxonomy and the outbound direction are still ahead in
+            Phase&nbsp;1.</td>
+      </tr>
     </tbody>
   </table>
   </div>
   <p class="note">
-    That is all of it. Two files, roughly 200 lines. There are no tests yet — the config test
-    file, including one config with three simultaneous faults, is still ahead in Phase 0.
+    Three packages, each with its tests beside it. The vendor's own worked examples live in
+    <code>internal/protocol/testdata/</code> rather than in the test file: they are copied verbatim
+    and tagged with the page they came from, so a failing test leads back to a page of the manual
+    rather than to a line someone typed.
   </p>
 </section>
 
@@ -106,11 +125,6 @@
   <table>
     <thead><tr><th>Likely path</th><th>Phase</th><th>Responsibility</th></tr></thead>
     <tbody>
-      <tr>
-        <td class="k">internal/protocol</td><td class="nowrap">1</td>
-        <td>Framing and record parsing for MYLAPS T&amp;S TCP/IP V2, in both directions, plus the
-            error taxonomy that says what is malformed, what is unsupported and what is fatal.</td>
-      </tr>
       <tr>
         <td class="k">internal/listener</td><td class="nowrap">2</td>
         <td>Bind, accept, a goroutine per connection, bounded reads, the idle watchdog, and the
@@ -175,7 +189,9 @@
       </tr>
       <tr>
         <td class="k">docs/mylaps-docs/</td><td class="nowrap">no</td>
-        <td>Four vendor PDFs, plus a <code>README.md</code> on how to read them. The protocol
+        <td>Four vendor PDFs, plus a <code>README.md</code> on how to read them — the same
+            instructions, with the field tables, are on the
+            <a href="protocol-reference.html">V2 reference</a> page. The protocol
             manual is the only description of the wire format that exists. They are the vendor's
             material and not ours to redistribute, and a binary committed once stays in the
             history whatever the repository's visibility is set to later — so the directory is
@@ -283,7 +299,9 @@ make build
 
 <footer>
   <code>docs/wiki/codemap.html</code> ·
-  Deep dives: <a href="pkg-config.html">config</a>, <a href="pkg-main.html">main</a>.
+  Deep dives: <a href="pkg-config.html">config</a>, <a href="pkg-protocol.html">protocol</a>,
+  <a href="pkg-main.html">main</a> ·
+  vendor format: <a href="protocol-reference.html">V2 reference</a>.
 </footer>
 
 </div>

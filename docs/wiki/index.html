@@ -15,6 +15,8 @@
     <a href="architecture.html">Architecture</a>
     <a href="codemap.html">Code map</a>
     <a href="pkg-config.html">config</a>
+    <a href="pkg-protocol.html">protocol</a>
+    <a href="protocol-reference.html">V2 reference</a>
     <a href="pkg-main.html">main</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
@@ -80,12 +82,15 @@
         <td class="k">cmd/alumia-relay-agent</td>
         <td class="nowrap"><span class="tag wip">In progress</span></td>
         <td><code>run</code> and <code>validate</code>, the <code>-config</code> flag, the exit
-            codes and the stream split. No relay behind them yet, and no signal handling.</td>
+            codes and the stream split. <code>run</code> waits for a stop signal; there is no relay
+            behind it yet.</td>
       </tr>
       <tr>
-        <td class="k">protocol codec</td>
-        <td class="nowrap"><span class="tag planned">Planned</span></td>
-        <td>Phase 1. Framing and record parsing for the MYLAPS T&amp;S TCP/IP V2 protocol.</td>
+        <td class="k">internal/protocol</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>Phase 1. Framing exists — messages are cut out of a byte stream on the <code>@$</code>
+            terminator, under a size bound. Record parsing, the error taxonomy and the outbound
+            direction do not.</td>
       </tr>
       <tr>
         <td class="k">listener</td>
@@ -134,9 +139,21 @@
     </a>
     <a class="card" href="pkg-config.html">
       <h3>Package: config</h3>
-      <p>Every type, field, default and function in <code>internal/config</code> — the only
-         package with real code in it today.</p>
+      <p>Every type, field, default and function in <code>internal/config</code> — what the agent
+         reads before it does anything else.</p>
       <span class="dest">pkg-config.html</span>
+    </a>
+    <a class="card" href="pkg-protocol.html">
+      <h3>Package: protocol</h3>
+      <p>The MYLAPS V2 wire format: how a message is found in a byte stream, and the traps the
+         format sets for anyone parsing it.</p>
+      <span class="dest">pkg-protocol.html</span>
+    </a>
+    <a class="card" href="protocol-reference.html">
+      <h3>V2 protocol reference</h3>
+      <p>Every field identifier the agent has to recognise, which page of the vendor manual
+         defines it, and how to open that manual yourself.</p>
+      <span class="dest">protocol-reference.html</span>
     </a>
     <a class="card" href="pkg-main.html">
       <h3>Command: main</h3>
@@ -177,6 +194,11 @@
   <ul class="plain">
     <li><b>One page per package</b>, named <code>pkg-&lt;name&gt;.html</code>, added when the
         package gets its first real code — not before.</li>
+    <li><b>Reference pages are separate from package pages.</b>
+        <a href="protocol-reference.html">protocol-reference.html</a> is domain material that
+        happens to be looked up while writing <code>internal/protocol</code>, not a description of
+        it. Keeping the two apart means the package page can stay about the code, and the tables
+        stay usable open in a second window.</li>
     <li><b>Tag every claim about unwritten code</b> as <span class="tag planned">Planned</span>.
         A wiki that describes a program that does not exist yet is worse than no wiki.</li>
     <li><b>Signatures are copied, not paraphrased.</b> If a signature here does not match the

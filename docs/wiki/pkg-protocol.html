@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>internal/protocol — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-protocol.html" class="here">protocol</a>
+    <a href="protocol-reference.html">V2 reference</a>
+    <a href="pkg-main.html">main</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Package</p>
+  <h1>internal/protocol</h1>
+  <p class="lede">
+    The MYLAPS Timing &amp; Scoring TCP/IP V2 wire format, and nothing else. It turns a byte stream
+    into messages and messages into records, and it never touches a socket, a database or a clock.
+    Everything it does is a pure function of its input, which is what lets the whole of it be
+    tested without a network.
+  </p>
+  <div class="meta">
+    <span><b>Status</b> framing only</span>
+    <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/protocol</span>
+    <span><b>Files</b> framing.go</span>
+    <span><b>Coverage</b> 100% of statements</span>
+  </div>
+</header>
+
+<section>
+  <h2>The wire format</h2>
+  <p>
+    Timing &amp; Scoring is the TCP <em>client</em>. It dials this agent, which is the server, on a
+    port the venue configures — 3097 by default. Every message, in both directions, has the same
+    shape:
+  </p>
+  <pre>SourceName@Function[@Data]@$</pre>
+  <p>
+    <code>@</code> separates fields, <code>$</code> ends the message, and <code>SourceName</code> is
+    the location the data came from — which is why one listening port can serve a whole event
+    rather than one checkpoint. Inside a Passing or a Marker, each record is a run of
+    <code>key=value</code> pairs separated by <code>|</code>.
+  </p>
+  <p class="note">
+    Every key, what it means, and the page of the vendor manual that says so are on the
+    <a href="protocol-reference.html">V2 reference</a> page — along with how to open that manual
+    yourself, which is not as simple as it sounds.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Direction</th><th>Message</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td class="nowrap">T&amp;S &rarr; agent</td><td class="k">Pong</td><td>Opens the connection.</td></tr>
+      <tr><td class="nowrap">agent &rarr; T&amp;S</td><td class="k">AckPong</td><td>Answers it — <b>and chooses the protocol version</b>.</td></tr>
+      <tr><td class="nowrap">either way</td><td class="k">Ping / AckPing</td><td>Liveness. Either side may start it.</td></tr>
+      <tr><td class="nowrap">T&amp;S &rarr; agent</td><td class="k">Passing</td><td>Up to 100 chip records. The message that matters.</td></tr>
+      <tr><td class="nowrap">agent &rarr; T&amp;S</td><td class="k">AckPassing</td><td>Names the message number being acknowledged.</td></tr>
+      <tr><td class="nowrap">T&amp;S &rarr; agent</td><td class="k">Marker</td><td>Gunshots and similar, up to 100.</td></tr>
+      <tr><td class="nowrap">agent &rarr; T&amp;S</td><td class="k">GetInfo / GetLocations</td><td>Asks for device, race or location detail.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · the version is chosen by our reply, not by the client</span>
+    <p>
+      Timing &amp; Scoring opens with <code>Finish@Pong@$</code> whichever version is in play.
+      Answer <code>Test@AckPong@$</code> and the link is V1; answer
+      <code>Test@AckPong@Version2.1@$</code> and it is V2. Nothing else distinguishes them.
+    </p>
+    <p>
+      The consequence of getting it wrong is not an error. V1 chip records are fixed-width ReadLite
+      — <code>0RK9T6N 13:50:23.30 9323 1000009080387</code> — with no <code>key=value</code> in
+      them anywhere. A missing token in one outbound message silently changes the format of every
+      inbound passing for the life of the connection.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Framing</h2>
+  <p>
+    <code>framing.go</code>. Two exported functions, one constant, one error. Framing answers
+    exactly one question — where does a message end — and deliberately answers no others. An empty
+    message comes back as an empty token rather than an error, because whether a message is
+    well-formed is the parser's question. Keeping the two apart is what makes a malformed message
+    cost one message instead of the connection.
+  </p>
+
+  <div class="api">
+    <span class="sig">const <b>MaxMessageSize</b> = 256 &lt;&lt; 10</span>
+    <p class="role">The ceiling on one message. A Passing carries at most 100 records of at most 21
+      fields, so on the order of 50KB; this leaves several times that. The deliverable maximum is
+      two bytes under it, since the terminator has to fit in the buffer beside the message it ends.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">var <b>ErrTruncated</b> = errors.New("protocol: stream ended mid-message")</span>
+    <p class="role">A stream that ended part-way through a message, kept distinct from a clean end
+      of stream. The bytes held at that point are a fragment, and a fragment that parses is worse
+      than no data at all.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>ScanMessages</b>(data []byte, atEOF bool) (advance int, token []byte, err error)</span>
+    <p class="role">A <code>bufio.SplitFunc</code>. Three branches: a terminator in the buffer means
+      advance past it and return what came before; at EOF with bytes still held means
+      <code>ErrTruncated</code>; anything else returns <code>(0, nil, nil)</code>, which is bufio's
+      way of asking to be called again with more data.</p>
+    <p class="role">It is a <code>SplitFunc</code> rather than a loop over reads for one reason,
+      below. Being a pure function of two arguments also means the whole of it is table-tested with
+      no socket anywhere.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>NewScanner</b>(r io.Reader) *bufio.Scanner</span>
+    <p class="role">A <code>Scanner</code> with the split function and the size bound already
+      applied. It exists so the bound cannot be forgotten — the same reasoning as
+      <a href="pkg-config.html"><code>Secret</code></a>, where the safe behaviour is what you get by
+      doing nothing.</p>
+    <p class="role">The buffer starts at 4KB and grows only as needed, so a connection carrying
+      nothing but <code>Ping</code> never allocates the maximum.</p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · TCP has no message boundaries</span>
+    <p>
+      One <code>Read</code> can return half a message, three messages, or a single byte. The number
+      of reads bears no relation to the number of writes on the other end. Code that treats a read
+      buffer as a message works perfectly on loopback, where the packets happen to line up, and
+      fails on the venue's network.
+    </p>
+    <p>
+      The specific failure this shape rules out: the terminator is <em>two</em> bytes, so a read
+      ending in <code>@</code> followed by a read starting with <code>$</code> is a real boundary
+      that per-read searching cannot see. A <code>SplitFunc</code> is handed the whole accumulated
+      buffer on every call, so that case is not handled carefully — it cannot arise.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · bufio's default cap is 64KB, and hitting it looks like EOF</span>
+    <p>
+      <code>Scan</code> returning false means <em>either</em> the stream ended <em>or</em> a token
+      was too long, and only <code>Err</code> tells them apart. A caller who checks just
+      <code>Scan</code> reads an over-size message as a clean disconnection.
+    </p>
+    <p>
+      64KB against a legitimate worst case near 50KB is 1.3&times; of headroom. That margin passes
+      every test on a developer's laptop and fails at a large event — the worst schedule a bug can
+      keep. <code>NewScanner</code> raises it so that no caller has to remember to.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · the protocol has no escaping, at all</span>
+    <p>
+      <code>@</code>, <code>|</code> and <code>$</code> are all structural, and the specification
+      defines no way to write any of them inside a value. Values demonstrably carry spaces and
+      hyphens — <code>n=Gunshot 1</code>, <code>rn=My 5K Race</code>, <code>n=F-10145</code> — so
+      the character set is not restricted by convention either.
+    </p>
+    <p>
+      Terminating on <code>@$</code> rather than a bare <code>$</code> narrows the exposure a long
+      way: a bib text of <code>A$B</code> is safe, and only the far rarer <code>A@$B</code> breaks.
+      Nothing closes it. No test asserts a behaviour here because there is no correct behaviour to
+      assert — the information needed to recover is not on the wire.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>The vendor corpus</h2>
+  <p>
+    <code>testdata/spec-v2.txt</code> and <code>testdata/spec-v1.txt</code> hold the worked examples
+    from the vendor document, copied verbatim, each tagged with the page it came from so a failing
+    test leads straight back to a page. The PDF wraps long messages across printed lines; those
+    wraps are removed and nothing else is altered.
+  </p>
+  <p class="note">
+    The document does not extract as text — <code>pdftotext</code> exits cleanly and silently omits
+    most of it, including the entire parameter appendix. The pages are rendered as images instead.
+    The write-up is in <code>docs/mylaps-docs/README.md</code>.
+  </p>
+  <p>
+    The V1 file is kept to assert what must <em>not</em> happen. Its <code>AckGetInfo</code>
+    examples end <code>xp$</code>, with no <code>@</code> before the <code>$</code>, so under V2
+    rules they have no terminator at all and the stream is reported truncated. That is the wanted
+    outcome: the alternative is a framer that invents a boundary and hands the parser a message
+    nobody sent.
+  </p>
+
+  <h3>Tests</h3>
+  <p>
+    <code>framing_test.go</code>. A table over <code>ScanMessages</code> itself, both corpus files,
+    truncation, and both sides of the size bound. The round-trip runs twice — once over the whole
+    stream, once over a reader yielding one byte per call, which puts a read boundary between every
+    pair of bytes including the <code>@</code> and <code>$</code> of every terminator.
+  </p>
+  <p class="note">
+    Every test was falsified before being trusted, and one result is worth recording. Breaking the
+    framer so it only recognises a terminator at the <em>end</em> of the buffer fails the
+    whole-stream round-trip and <em>passes</em> the one-byte one: when bytes arrive singly the
+    buffer grows a byte at a time, so a completed terminator always happens to sit at the end. Two
+    tests that read as duplicates of each other catch opposite bugs.
+  </p>
+</section>
+
+<section>
+  <h2>What this package still lacks</h2>
+  <ul class="plain">
+    <li><b>A parser.</b> <span class="tag planned">part 3</span> Nothing yet turns a framed message
+        into a record. Framing hands back bytes.</li>
+    <li><b>An error taxonomy.</b> <span class="tag planned">part 4</span> <code>ErrTruncated</code>
+        is a lone sentinel. Nothing yet distinguishes malformed from unsupported from fatal, and
+        that distinction is what decides whether a bad message costs one passing or the connection.</li>
+    <li><b>An encoder.</b> <span class="tag planned">part 5</span> Acknowledgements are written by
+        hand nowhere yet — the agent&nbsp;&rarr;&nbsp;T&amp;S direction does not exist.</li>
+    <li><b>A fuzz test.</b> <span class="tag planned">part 8</span> The corpus is the vendor's own
+        examples: well-formed input written by the people who defined the format. Nothing
+        adversarial has been near this code.</li>
+    <li><b><code>bufio.ErrTooLong</code> is on the public surface.</b> <code>NewScanner</code>
+        returns a <code>*bufio.Scanner</code>, so bufio's error reaches callers unwrapped. Whether
+        the taxonomy owns it or admits it is a part&nbsp;4 decision, deliberately not guessed at
+        now.</li>
+    <li><b><code>Bytes()</code> aliasing is documented, not prevented.</b> The slice is invalidated
+        by the next <code>Scan</code>, and a caller who keeps it gets memory that mutates underneath
+        them. Preventing it costs a copy per message; whether that copy is free is decided in
+        part&nbsp;3, when the parser becomes the first real caller.</li>
+    <li><b>The bound is per-message, not per-connection.</b> Filler, a terminator, repeated forever
+        is an unbounded sequence of individually legal messages. Framing cannot tell that from a
+        busy race — only silence can, and the idle watchdog is
+        <span class="tag planned">Phase 2</span>.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/pkg-protocol.html</code> · source: <code>internal/protocol/framing.go</code> ·
+  see also <a href="architecture.html">Architecture</a> and the
+  <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V2 protocol reference — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-protocol.html">protocol</a>
+    <a href="protocol-reference.html" class="here">V2 reference</a>
+    <a href="pkg-main.html">main</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Reference</p>
+  <h1>MYLAPS T&amp;S TCP/IP V2 — the fields</h1>
+  <p class="lede">
+    The identifiers this agent has to recognise, what each one means, and which page of the vendor
+    manual says so. This is a working index, not a copy of the document: the manual is MYLAPS'
+    material and is not committed to this repository. Everything below is written to be checked
+    against the original, and the section under it says how to open the original yourself.
+  </p>
+  <div class="meta">
+    <span><b>Source</b> Protocol Documentation v1.3, April 2021</span>
+    <span><b>Pages</b> 15</span>
+    <span><b>Default port</b> 3097</span>
+  </div>
+</header>
+
+<section>
+  <h2>Reading the manual yourself</h2>
+  <p>
+    Four vendor PDFs live in <code>docs/mylaps-docs/</code>. The directory's contents are
+    git-ignored — see the 4 Sep decision in the <a href="../plan/index.html">build plan</a> — so
+    the files are on your machine and not in the repository. The one that defines the wire format
+    is:
+  </p>
+  <pre><code>MYLAPS_T&amp;S_TCP-IP V2 Protocol Documentation_manual_ENG_v2021.1.pdf</code></pre>
+
+  <div class="callout trap">
+    <span class="label">Trap · the PDFs do not extract as text, and fail at it silently</span>
+    <p>
+      <code>pdftotext</code> exits 0, prints something plausible, and omits most of the document.
+      Measured over pages 9&ndash;11 it recovers 969 non-space characters from three full A4 pages
+      — about one paragraph. What survives is the monospace message examples; what vanishes is
+      every sentence around them and <em>the entire parameter appendix</em>, which comes out as
+      bullet characters with nothing after them. That appendix is the only place the keys below
+      are defined.
+    </p>
+    <p>
+      The cause is a font with no usable encoding. No flag helps. You can work from the extraction
+      for an hour before noticing the key list never appeared.
+    </p>
+  </div>
+
+  <p>Render the pages as images instead. <code>pdftoppm</code> and <code>pdfinfo</code> come from
+     poppler (<code>brew install poppler</code>):</p>
+  <pre><code>cd docs/mylaps-docs
+mkdir -p pages
+pdftoppm -png -r 130 "MYLAPS_T&amp;S_TCP-IP V2 Protocol Documentation_manual_ENG_v2021.1.pdf" pages/protocol
+open pages/protocol-*.png</code></pre>
+  <p>
+    <code>-r 130</code> is the DPI that makes the parameter tables comfortably readable at roughly
+    300&ndash;500KB a page; below about 100 the small table text breaks up. The last argument is a
+    filename <em>prefix</em>, not a directory — <code>pdftoppm</code> appends <code>-NN.png</code>
+    itself, so the directory has to exist first. For just the appendix:
+  </p>
+  <pre><code>pdftoppm -png -r 130 -f 11 -l 14 "MYLAPS_T&amp;S_...pdf" pages/appendix</code></pre>
+
+  <div class="callout">
+    <span class="label">The page numbering is off by one</span>
+    <p>
+      The cover is unnumbered, so the manual's printed footer is always one behind the image file:
+      printed <b>page 7</b> is <code>protocol-08.png</code>. Every page reference on this document
+      and in <code>internal/protocol/testdata/</code> is the <b>printed</b> number, the one in the
+      footer. Add one to get the file.
+    </p>
+  </div>
+
+  <h3>What is on which page</h3>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Printed</th><th>File</th><th>Contents</th></tr></thead>
+    <tbody>
+      <tr><td class="nowrap">2</td><td class="k">protocol-03.png</td><td>Introduction; common specifications; <b>message syntax</b></td></tr>
+      <tr><td class="nowrap">3&ndash;4</td><td class="k">protocol-04/05.png</td><td>Version 1 in full, including the fixed-width ReadLite record</td></tr>
+      <tr><td class="nowrap">5</td><td class="k">protocol-06.png</td><td>Version 2 introduction — why it exists, and the ordering guarantees it does not give</td></tr>
+      <tr><td class="nowrap">6&ndash;7</td><td class="k">protocol-07/08.png</td><td>V2 handshake, Ping, <b>Passing</b>, Marker, GetInfo</td></tr>
+      <tr><td class="nowrap">8</td><td class="k">protocol-09.png</td><td>Device info, race info, location info, with examples</td></tr>
+      <tr><td class="nowrap">9</td><td class="k">protocol-10.png</td><td><b>Specify parameters to report</b> — the default field set, and how to change it</td></tr>
+      <tr><td class="nowrap">10&ndash;13</td><td class="k">protocol-11..14.png</td><td><b>Appendix: the parameter tables.</b> Everything below comes from here</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">
+    The other three PDFs: the <b>Timing &amp; Scoring manual</b> holds the TCP/IP exporter
+    configuration — how a location is pointed at an address and port, and the "Send ping" setting
+    the liveness watchdog will depend on. <b>BibTag Timing System</b> and <b>BSD MYLAPS</b> describe
+    the hardware, including the repeat-read filtering that decides whether one runner crossing a
+    mat produces one passing or five. Same extraction problem; render them the same way.
+  </p>
+</section>
+
+<section>
+  <h2>Passing parameters</h2>
+  <p class="note">Printed page 10&ndash;11. The record this program exists to move. A Passing
+     message carries up to 100 of these.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Key</th><th>Field</th><th>Notes</th><th>Vendor examples</th></tr></thead>
+    <tbody>
+      <tr><td class="k">c</td><td>Chip code</td><td>7 characters</td><td>DX93845, 0000345, 4AYX3TF</td></tr>
+      <tr><td class="k">ct</td><td>Chip type</td><td>One of a closed set</td><td>AP, LF, CX, UH, NOTCX, UNKNOWN</td></tr>
+      <tr><td class="k">t</td><td>Time of day</td><td><code>hh:mm:ss.001</code>. <b>The result.</b></td><td>14:22:33.091, 07:00:00.550</td></tr>
+      <tr><td class="k">d</td><td>Date</td><td><code>YYMMDD</code> — two-digit year</td><td>120122, 101210</td></tr>
+      <tr><td class="k">l</td><td>Lap number</td><td>Lowercase L, not a one</td><td>0, 1, 2</td></tr>
+      <tr><td class="k">dv</td><td>Device number</td><td>Which device recorded it</td><td>0, 1, 2</td></tr>
+      <tr><td class="k">re</td><td>Reader number</td><td>Which reader recorded it</td><td>1, 8</td></tr>
+      <tr><td class="k">an</td><td>Antenna number <i>or</i> mask</td><td><b>Not always a number.</b> Championship: an antenna number. BibTag: an antenna <em>mask</em>.</td><td>1, 2, 5 <i>/</i> 00010000, 11000000</td></tr>
+      <tr><td class="k">g</td><td>Group id</td><td>BibTag</td><td>0, 2</td></tr>
+      <tr><td class="k">b</td><td>Bib number</td><td>BibTag</td><td>1, 1001</td></tr>
+      <tr><td class="k">n</td><td>Bib <em>text</em></td><td>BibTag. Free text — see the collisions below</td><td>F-10145, M123, 554</td></tr>
+      <tr><td class="k">ut</td><td>UNIX time</td><td>Milliseconds</td><td>18274599, 192837288</td></tr>
+      <tr><td class="k">utc</td><td>UTC time</td><td>Milliseconds, UNIX format</td><td>11273599, 232827287</td></tr>
+      <tr><td class="k">h</td><td>Hit count</td><td>Number of detections. ProChip/BibTag</td><td>10, 65</td></tr>
+      <tr><td class="k">ts</td><td>Time source</td><td>What the device was using</td><td>Unknown, Manual, GPS, NTP</td></tr>
+      <tr><td class="k">bid</td><td>Batch id</td><td>BibTag</td><td>23-33290, 12-34123</td></tr>
+      <tr><td class="k">am</td><td>Amplitude</td><td>In points. ProChip/BibTag</td><td>15, 125</td></tr>
+      <tr><td class="k">amd</td><td>Amplitude</td><td>In dBm — negative</td><td>-101.15, -66.15</td></tr>
+      <tr><td class="k">dm</td><td>Device MAC</td><td>May be a word rather than an address</td><td>no-device, no-mac, 0030568F2CE</td></tr>
+      <tr><td class="k">ans</td><td>Strongest antenna</td><td>BibTag</td><td>1, 5</td></tr>
+      <tr><td class="k">ana</td><td>Average antenna</td><td>BibTag — <b>fractional</b></td><td>1.7, 2.3</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Marker, race info, location</h2>
+  <p class="note">Printed page 10 for the first two, 13 for the last.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Record</th><th>Key</th><th>Field</th><th>Notes</th><th>Vendor examples</th></tr></thead>
+    <tbody>
+      <tr><td>Marker</td><td class="k">mt</td><td>Type</td><td></td><td>Gunshot, Marker, ext-1</td></tr>
+      <tr><td>Marker</td><td class="k">t</td><td>Time</td><td><code>hh:mm:ss.001</code></td><td>11:03:40.347, 15:12:12.333</td></tr>
+      <tr><td>Marker</td><td class="k">n</td><td><em>Marker name</em></td><td>Carries spaces</td><td>Gunshot 1, Marathon Start</td></tr>
+      <tr><td>Race info</td><td class="k">rn</td><td>Race name</td><td>Carries spaces</td><td>Valley Park Triathlon, Run Fast 5K</td></tr>
+      <tr><td>Race info</td><td class="k">sd</td><td>Start date</td><td><code>YYYY-MM-DD</code> — <b>four</b>-digit year, unlike a Passing's <code>d</code></td><td>2010-05-22, 2012-06-12</td></tr>
+      <tr><td>Location</td><td class="k">ln</td><td>Location name</td><td>The appendix spells it <code>Ln</code>; the worked example on page 8 uses <code>ln</code></td><td>Start, Finish</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Device parameters</h2>
+  <p class="note">
+    Printed pages 11&ndash;13. Diagnostics rather than results: none of this is a passing, and the
+    agent needs almost none of it today. Recorded because <code>GetInfo</code> returns it and a
+    parser that chokes on an unrecognised key would drop the reply.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Key</th><th>Field</th><th>Vendor examples</th></tr></thead>
+    <tbody>
+      <tr><td class="k">id</td><td>Unique id assigned by Timing &amp; Scoring</td><td>1, 3</td></tr>
+      <tr><td class="k">n</td><td><em>Device name</em></td><td>BibTag-0345, Finish Backup</td></tr>
+      <tr><td class="k">dt</td><td>Device type</td><td>BibTag Decoder, ProChip Decoder, HandReader, Unknown device, &hellip;</td></tr>
+      <tr><td class="k">nr</td><td>Device number assigned by the timer</td><td>1, 5</td></tr>
+      <tr><td class="k">mac</td><td>Device MAC</td><td>no-mac, 0030568F2CE</td></tr>
+      <tr><td class="k">bat</td><td>Battery level; 0 dead, -1 unknown</td><td>-1, 0, 50</td></tr>
+      <tr><td class="k">tbsc</td><td>Time between same chip — <b>seconds on ChampionChip, milliseconds on BibTag</b></td><td>0, 10, 1000, -1</td></tr>
+      <tr><td class="k">prof</td><td>Device profile (BibTag)</td><td>Unknown, Main, Backup, Scanner, Custom</td></tr>
+      <tr><td class="k">ant</td><td>Antenna <em>count</em> (BibTag) — not the Passing's <code>an</code></td><td>0, 8</td></tr>
+      <tr><td class="k">fwv</td><td>Firmware version</td><td>n.a., 4.7, 5.0f</td></tr>
+      <tr><td class="k">bvol</td><td>Beeper volume, 0 to 3</td><td>0, 3, n.a.</td></tr>
+      <tr><td class="k">btyp</td><td>Beep type; 0 continuous, 1 single</td><td>0, 1, n.a.</td></tr>
+      <tr><td class="k">cont</td><td>Continuous mode</td><td>true, false, n.a.</td></tr>
+      <tr><td class="k">gho</td><td>Gun holdoff, ms</td><td>0, 50, n.a.</td></tr>
+      <tr><td class="k">ex1ho</td><td>Ext1 holdoff, ms</td><td>0, 50, n.a.</td></tr>
+      <tr><td class="k">ex2ho</td><td>Ext2 holdoff, ms</td><td>0, 50, n.a.</td></tr>
+      <tr><td class="k">temp</td><td>Device temperature, Celsius</td><td>0, 30, n.a.</td></tr>
+      <tr><td class="k">dst</td><td>Daylight saving in effect</td><td>true, false, n.a.</td></tr>
+      <tr><td class="k">gpsc</td><td>GPS satellite count</td><td>0, 6, n.a.</td></tr>
+      <tr><td class="k">gpsx</td><td>GPS longitude</td><td>12.0432, n.a.</td></tr>
+      <tr><td class="k">gpsy</td><td>GPS latitude</td><td>30.1123, n.a.</td></tr>
+      <tr><td class="k">tz</td><td>Timezone offset from GMT in minutes, -720 to 720</td><td>-720, 300, 720, n.a.</td></tr>
+      <tr><td class="k">ts</td><td>Device time source</td><td>Unknown, Manual, GPS, NTP</td></tr>
+      <tr><td class="k">ps</td><td>Power source</td><td>net, internal, external, charging</td></tr>
+      <tr><td class="k">rcs</td><td>Reader channels (BibTag)</td><td>A, CD, n.a.</td></tr>
+      <tr><td class="k">gprsa</td><td>GPRS APN</td><td>wap.verizon, n.a.</td></tr>
+      <tr><td class="k">ip</td><td>Device IP address</td><td>72.12.123.1, n.a.</td></tr>
+      <tr><td class="k">con</td><td>Connection type</td><td>TCP/IP, Serial, Modem, CCNet, None</td></tr>
+      <tr><td class="k">ccn1</td><td>CCNetServer 1 address</td><td>server1.championchip.net</td></tr>
+      <tr><td class="k">ccn2</td><td>CCNetServer 2 address</td><td>usa1.championchip.net</td></tr>
+      <tr><td class="k">ccnc</td><td>CCNetServer connection method</td><td>Unknown, Ethernet, GSM, Off</td></tr>
+      <tr><td class="k">time</td><td>Current device time, ms — <b>see the warning below</b></td><td>1292929, 33401929030</td></tr>
+      <tr><td class="k">isconn</td><td>Is the device connected</td><td>true, false</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · the vendor's own warning on <code>time</code></span>
+    <p>
+      The manual italicises this, which it does nowhere else: <i>"this report of time should not be
+      used for any timing purposes! It's accuracy is not guaranteed!"</i>
+    </p>
+    <p>
+      So a device's <code>time</code> and a passing's <code>t</code> are not interchangeable, and
+      only one of them is a result. They are four characters apart in a table that also contains
+      <code>ts</code>, <code>tz</code> and <code>tbsc</code>.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Keys that collide across record types</h2>
+  <p>
+    The single most important table on this page. There is no global key-to-field map, and any
+    parser built around one is wrong in a way that produces plausible values rather than errors.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Key</th><th>In a Passing</th><th>In a Marker</th><th>In a DeviceInfo</th></tr></thead>
+    <tbody>
+      <tr><td class="k">n</td><td><b>Bib text</b> — <code>F-10145</code></td><td><b>Marker name</b> — <code>Gunshot 1</code></td><td><b>Device name</b> — <code>BibTag-0345</code></td></tr>
+      <tr><td class="k">t</td><td>Time of day</td><td>Time of day</td><td>&mdash; (<code>time</code> instead, and not a result)</td></tr>
+      <tr><td class="k">ts</td><td>Time source</td><td>&mdash;</td><td>Time source</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">
+    Near-misses within one record are their own hazard, and none of them will produce an error:
+    <code>d</code> date, <code>dv</code> device number, <code>dm</code> device MAC and
+    <code>dt</code> device type; <code>an</code> antenna number against <code>ans</code>,
+    <code>ana</code> and the device's <code>ant</code>; and <code>l</code>, a lowercase L, for lap.
+  </p>
+</section>
+
+<section>
+  <h2>What arrives unless we ask otherwise</h2>
+  <p class="note">Printed page 9.</p>
+  <p>
+    Version 2 sends a fixed default set, and the server may replace it by listing the keys it wants
+    in the <code>AckPong</code>. Since that reply is also what selects the protocol version, the
+    field set and the version are chosen in the same breath &mdash; see
+    <a href="pkg-protocol.html">the package page</a>.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Record</th><th>Sent by default</th></tr></thead>
+    <tbody>
+      <tr><td>Passing</td><td><code>c</code> <code>ct</code> <code>t</code> <code>d</code>
+          <code>l</code> <code>dv</code> <code>re</code> <code>an</code> <code>g</code>
+          <code>n</code> <code>b</code> &mdash; chip code, chip type, time, date, lap, device
+          number, reader number, antenna number, group id, bib text, bib</td></tr>
+      <tr><td>Device</td><td><code>n</code> <code>nr</code> <code>mac</code> <code>ant</code>
+          <code>time</code> &mdash; name, number, MAC, antenna count, time</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <pre><code>&gt; 20K@Pong@$
+&lt; Test@AckPong@Version2.1@c|ct@$                 <i>passing fields only</i>
+&lt; Test@AckPong@Version2.1@c|ct@id|n|dt@$         <i>passing fields, then device fields</i></code></pre>
+  <p class="note">
+    The default set is the smaller question. Whether a field we do not request can start arriving
+    later, or a requested one silently stop, is not stated anywhere in the document &mdash; which is
+    the reason for parsing by key name and ignoring what we do not recognise, rather than reading
+    fields by position.
+  </p>
+</section>
+
+<footer>
+  <code>docs/wiki/protocol-reference.html</code> · source: the vendor manual, printed pages
+  9&ndash;13 · worked examples in <code>internal/protocol/testdata/</code> · see also
+  <a href="pkg-protocol.html">the protocol package</a>.
+</footer>
+
+</div>
+</body>
+</html>

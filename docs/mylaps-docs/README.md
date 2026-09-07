@@ -67,8 +67,16 @@ The flags that matter:
 A page range, for the appendix you will keep coming back to:
 
 ```
-pdftoppm -png -r 130 -f 9 -l 12 "MYLAPS_T&S_...pdf" appendix
+pdftoppm -png -r 130 -f 11 -l 14 "MYLAPS_T&S_...pdf" appendix
 ```
+
+**Mind the off-by-one.** The cover is unnumbered, so the footer on each page is always one behind
+the image file: printed page 7 is `protocol-08.png`. The parameter appendix is printed pages
+10–13, which is `-f 11 -l 14`. Page references elsewhere in this repository — in
+`internal/protocol/testdata/` and on the wiki — are the *printed* number, the one in the footer.
+
+What is on which page is tabulated on `docs/wiki/protocol-reference.html`, along with every field
+identifier the appendix defines.
 
 Then `open protocol-*.png` for the lot, arrow-key navigable.
 
