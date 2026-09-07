@@ -88,9 +88,9 @@
       <tr>
         <td class="k">internal/protocol</td>
         <td class="nowrap"><span class="tag wip">In progress</span></td>
-        <td>Phase 1. Framing exists — messages are cut out of a byte stream on the <code>@$</code>
-            terminator, under a size bound. Record parsing, the error taxonomy and the outbound
-            direction do not.</td>
+        <td>Phase 1. Reads and writes: framing on the <code>@$</code> terminator, the envelope and
+            records parsed by key name, and the acknowledgements encoded back. Still missing the
+            error taxonomy that separates unreadable from unimplemented, and the fuzz test.</td>
       </tr>
       <tr>
         <td class="k">listener</td>

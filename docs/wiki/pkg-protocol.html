@@ -36,9 +36,9 @@
     tested without a network.
   </p>
   <div class="meta">
-    <span><b>Status</b> framing only</span>
+    <span><b>Status</b> reads and writes; error taxonomy and fuzzing outstanding</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/protocol</span>
-    <span><b>Files</b> framing.go</span>
+    <span><b>Files</b> framing.go, parse.go, encode.go</span>
     <span><b>Coverage</b> 100% of statements</span>
   </div>
 </header>
@@ -72,7 +72,9 @@
       <tr><td class="nowrap">T&amp;S &rarr; agent</td><td class="k">Passing</td><td>Up to 100 chip records. The message that matters.</td></tr>
       <tr><td class="nowrap">agent &rarr; T&amp;S</td><td class="k">AckPassing</td><td>Names the message number being acknowledged.</td></tr>
       <tr><td class="nowrap">T&amp;S &rarr; agent</td><td class="k">Marker</td><td>Gunshots and similar, up to 100.</td></tr>
-      <tr><td class="nowrap">agent &rarr; T&amp;S</td><td class="k">GetInfo / GetLocations</td><td>Asks for device, race or location detail.</td></tr>
+      <tr><td class="nowrap">agent &rarr; T&amp;S</td><td class="k">AckMarker</td><td>Required even if the marker is discarded — see below.</td></tr>
+      <tr><td class="nowrap">agent &rarr; T&amp;S</td><td class="k">GetInfo / GetLocations</td><td>Asks for device, race or location detail.
+          <span class="tag planned">not implemented</span></td></tr>
     </tbody>
   </table>
   </div>
@@ -186,6 +188,145 @@
 </section>
 
 <section>
+  <h2>Parsing</h2>
+  <p>
+    <code>parse.go</code>. Two layers, kept apart because only one of them is positional.
+  </p>
+
+  <div class="api">
+    <span class="sig">type <b>Message</b> struct { Source, Function string; Data []string }</span>
+    <span class="sig">func <b>ParseMessage</b>(s string) (Message, error)</span>
+    <p class="role">Splits a framed message on <code>@</code>. These three <em>are</em> positional,
+      because the grammar gives no other way to read them; the rule against reading by position
+      applies a layer down. <code>Data</code> is kept raw and in wire order, since what a data
+      field means is decided by <code>Function</code> and not by the envelope.</p>
+    <p class="role">A function name is never checked against a list of known ones. A name this
+      agent does not implement is not a malformed message, and conflating those turns a protocol
+      extension into a fault.</p>
+    <p class="role">It takes a <code>string</code> rather than a <code>[]byte</code>, and that
+      settles the aliasing question left open by framing. The conversion at the call site copies
+      once, and every field below is a substring sharing that one immutable backing — so a parsed
+      <code>Message</code> outlives the <code>Scanner</code> buffer it came from. Parsing from
+      <code>Bytes</code> would hand callers fields that change under them on the next
+      <code>Scan</code>. No wrapper type was needed after all.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">type <b>Record</b> map[string]string</span>
+    <span class="sig">func <b>ParseRecord</b>(s string) (Record, error)</span>
+    <p class="role">One data field read as <code>key=value|key=value</code>. A map rather than
+      anything ordered, and that is the point: the specification declines to guarantee pair order,
+      and a map cannot be indexed by position, so the guarantee the vendor will not give is one
+      this type cannot come to rely on.</p>
+    <p class="role">Untyped and uninterpreted on purpose. <code>n</code> is bib text, marker name
+      or device name depending on the record it sits in, so there is no correct global key-to-field
+      mapping and this layer does not invent one. Unknown keys are kept rather than rejected,
+      because the specification says a server should ignore keys it does not recognise.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (m Message) <b>Records</b>() ([]Record, string, error)</span>
+    <p class="role">Splits a <code>Passing</code> or <code>Marker</code> — the two functions shaped
+      as records followed by a message number — into its records and that number. Called on any
+      other function it returns an error rather than a plausible answer.</p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · a duplicate key is not a duplicate</span>
+    <p>
+      A map would silently keep the last value, and that is exactly the wrong instinct here.
+      Because the format has no escaping, a value containing a <code>|</code> mis-splits, and a
+      repeated key is the <em>observable symptom</em>: <code>c=0000041|n=A|c=9</code> is what a bib
+      text of <code>A|c=9</code> looks like from this side.
+    </p>
+    <p>
+      Keeping the last value converts corruption into a plausible wrong answer. It is an error.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · cutting <code>key=value</code> at every <code>=</code></span>
+    <p>
+      Splitting on all of them and taking element one turns a bib text of <code>A=B</code> into
+      <code>A</code>, with nothing reported. The cut is at the first separator only.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Encoding</h2>
+  <p>
+    <code>encode.go</code>. The agent&nbsp;&rarr;&nbsp;Timing&nbsp;&amp;&nbsp;Scoring direction,
+    which is small and almost entirely acknowledgements. It returns strings rather than writing to
+    a socket, so the package has no I/O in it anywhere and every message it produces is asserted
+    on directly.
+  </p>
+
+  <div class="api">
+    <span class="sig">const <b>Version2</b> = "Version2.1"</span>
+    <p class="role">The token that selects protocol version 2, and the only thing that does. A
+      constant rather than a literal because a typo at a call site would change the format of every
+      passing that followed and report nothing.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>NewEncoder</b>(serverName string) (*Encoder, error)</span>
+    <span class="sig">func (e *Encoder) <b>Name</b>() string</span>
+    <p class="role">Checks the server name once, here. It is copied onto the wire unaltered and
+      there is no escaping to fall back on, so a name carrying <code>@</code>, <code>|</code> or
+      <code>$</code> would corrupt not one message but every message for the life of the process.
+      Refusing to start is the cheaper failure.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (e *Encoder) <b>AckPong</b>() string</span>
+    <span class="sig">func (e *Encoder) <b>AckPing</b>() string</span>
+    <span class="sig">func (e *Encoder) <b>AckPassing</b>(number string) (string, error)</span>
+    <span class="sig">func (e *Encoder) <b>AckMarker</b>(number string) (string, error)</span>
+    <p class="role">The four replies this agent owes. Their expected output is the vendor's own:
+      the manual prints each <code>Passing</code> and <code>Marker</code> beside the
+      acknowledgement it expects, and the tests require exactly those strings.</p>
+    <p class="role"><code>AckPassing</code> must not be called before the passing is on disk. The
+      acknowledgement is a promise that the data is durable, and it is the one promise this program
+      exists to keep.</p>
+    <p class="role"><span class="tag planned">not implemented</span> The <code>AckPong</code> may
+      also name which fields to report. The default set already carries chip code, chip type, time,
+      date, lap and bib, which is everything relayed, and an unused parameter is a way to be
+      misconfigured. See the <a href="protocol-reference.html">V2 reference</a> for the default
+      set.</p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · not acknowledging is never the quiet option</span>
+    <p>
+      Timing &amp; Scoring resends anything unacknowledged every 20 seconds, with up to ten
+      messages in flight. Dropping a <code>Marker</code> on the floor does not end the marker; it
+      fills the connection with retries for as long as it lasts. <code>AckMarker</code> exists
+      whether or not a marker is ever stored.
+    </p>
+    <p>
+      The same trap, quieter: answering a <code>Marker</code> with <code>AckPassing</code> produces
+      a well-formed reply that acknowledges nothing, and the retries never stop.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · the message number is not a number</span>
+    <p>
+      It identifies a message to its sender and has no arithmetic meaning here. Converting it and
+      rendering it back turns <code>007</code> into <code>7</code> — an acknowledgement for
+      something never sent, leaving the real message unacknowledged and resent.
+    </p>
+    <p>
+      That is also why it is echoed without validation: it came from a split on <code>@</code>, so
+      it cannot contain one, and cannot break the frame it is written into. Refusing to
+      acknowledge would be the more dangerous choice, because the sender's only answer to silence
+      is to send it again.
+    </p>
+  </div>
+</section>
+
+<section>
   <h2>The vendor corpus</h2>
   <p>
     <code>testdata/spec-v2.txt</code> and <code>testdata/spec-v1.txt</code> hold the worked examples
@@ -208,41 +349,69 @@
 
   <h3>Tests</h3>
   <p>
-    <code>framing_test.go</code>. A table over <code>ScanMessages</code> itself, both corpus files,
+    <code>framing_test.go</code> holds a table over <code>ScanMessages</code> itself, both corpus files,
     truncation, and both sides of the size bound. The round-trip runs twice — once over the whole
     stream, once over a reader yielding one byte per call, which puts a read boundary between every
     pair of bytes including the <code>@</code> and <code>$</code> of every terminator.
   </p>
+  <p>
+    <code>parse_test.go</code> covers both layers, the shuffle requirement — 200 seeded
+    permutations of the vendor's passing record plus the reversed order — and one test that holds
+    a parsed message while the scanner reads on, which is what pins the string signature.
+    <code>encode_test.go</code> checks every reply against the vendor's own printed string, walks
+    the corpus building the acknowledgement each <code>Passing</code> and <code>Marker</code>
+    expects, and requires that everything encoded frames back out as exactly one message.
+  </p>
   <p class="note">
-    Every test was falsified before being trusted, and one result is worth recording. Breaking the
-    framer so it only recognises a terminator at the <em>end</em> of the buffer fails the
-    whole-stream round-trip and <em>passes</em> the one-byte one: when bytes arrive singly the
+    Every test was falsified before being trusted, and three results are worth recording.
+  </p>
+  <p class="note">
+    Breaking the framer so it only recognises a terminator at the <em>end</em> of the buffer fails
+    the whole-stream round-trip and <em>passes</em> the one-byte one: when bytes arrive singly the
     buffer grows a byte at a time, so a completed terminator always happens to sit at the end. Two
     tests that read as duplicates of each other catch opposite bugs.
+  </p>
+  <p class="note">
+    The falsification harness itself was wrong for a while: it matched only <em>indented</em>
+    <code>--- FAIL</code> lines, and a top-level test failure has no leading whitespace. A break
+    that killed a whole test function produced neither a pass nor a failure, and that silence read
+    as success. It now distinguishes caught, not caught, and did not compile.
+  </p>
+  <p class="note">
+    It then caught a test that proved nothing. The excerpt rune-boundary test used a two-byte
+    rune, which divides the 64-byte limit exactly, so every cut landed on a boundary by luck and
+    deleting the boundary logic left the test green. It now uses a three-byte rune and fails
+    loudly if the limit ever becomes a multiple of three.
   </p>
 </section>
 
 <section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
-    <li><b>A parser.</b> <span class="tag planned">part 3</span> Nothing yet turns a framed message
-        into a record. Framing hands back bytes.</li>
-    <li><b>An error taxonomy.</b> <span class="tag planned">part 4</span> <code>ErrTruncated</code>
-        is a lone sentinel. Nothing yet distinguishes malformed from unsupported from fatal, and
-        that distinction is what decides whether a bad message costs one passing or the connection.</li>
-    <li><b>An encoder.</b> <span class="tag planned">part 5</span> Acknowledgements are written by
-        hand nowhere yet — the agent&nbsp;&rarr;&nbsp;T&amp;S direction does not exist.</li>
+    <li><b>An error taxonomy.</b> <span class="tag planned">part 4</span> Two sentinels today,
+        <code>ErrTruncated</code> and <code>ErrMalformed</code>, and one gap between them: a
+        message this agent does not <em>implement</em> is not one it cannot <em>read</em>. Those
+        need opposite handling — the first is routine, the second is a fault — and getting it
+        wrong in either direction is expensive. Treat an unknown function as malformed and a
+        vendor addition takes the connection down; treat a corrupt record as merely unsupported
+        and a passing disappears with nothing said.</li>
+    <li><b>Typed values.</b> Every value is a string. Nothing converts <code>t=13:11:30.904</code>
+        to a time, <code>l=13</code> to an integer, or <code>d=120606</code> to a date — and that
+        last one carries a two-digit year, so whatever does it will have to decide what century
+        <code>d=99</code> is in. That interpretation has no home yet; it needs to know what the
+        store wants, which is Phase&nbsp;3.</li>
+    <li><b>Table tests pinned field by field.</b> <span class="tag planned">part 6</span> The
+        corpus is exercised end to end and the acknowledgements are checked against the vendor's
+        own strings, but no test yet asserts every field of every worked example.</li>
     <li><b>A fuzz test.</b> <span class="tag planned">part 8</span> The corpus is the vendor's own
         examples: well-formed input written by the people who defined the format. Nothing
         adversarial has been near this code.</li>
     <li><b><code>bufio.ErrTooLong</code> is on the public surface.</b> <code>NewScanner</code>
         returns a <code>*bufio.Scanner</code>, so bufio's error reaches callers unwrapped. Whether
-        the taxonomy owns it or admits it is a part&nbsp;4 decision, deliberately not guessed at
-        now.</li>
-    <li><b><code>Bytes()</code> aliasing is documented, not prevented.</b> The slice is invalidated
-        by the next <code>Scan</code>, and a caller who keeps it gets memory that mutates underneath
-        them. Preventing it costs a copy per message; whether that copy is free is decided in
-        part&nbsp;3, when the parser becomes the first real caller.</li>
+        the taxonomy owns it or admits it is a part&nbsp;4 decision.</li>
+    <li><b>Only four outbound messages.</b> The protocol also defines <code>Ping</code>,
+        <code>GetInfo</code> and <code>GetLocations</code> from this side. None is needed to relay
+        a passing, so none is written; the watchdog in Phase&nbsp;2 may want <code>Ping</code>.</li>
     <li><b>The bound is per-message, not per-connection.</b> Filler, a terminator, repeated forever
         is an unbounded sequence of individually legal messages. Framing cannot tell that from a
         busy race — only silence can, and the idle watchdog is
@@ -251,7 +420,7 @@
 </section>
 
 <footer>
-  <code>docs/wiki/pkg-protocol.html</code> · source: <code>internal/protocol/framing.go</code> ·
+  <code>docs/wiki/pkg-protocol.html</code> · source: <code>framing.go</code>, <code>parse.go</code>, <code>encode.go</code> in <code>internal/protocol/</code> ·
   see also <a href="architecture.html">Architecture</a> and the
   <a href="../plan/index.html">build plan</a>.
 </footer>

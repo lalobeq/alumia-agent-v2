@@ -27,34 +27,36 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>16 of 52 parts · Phase 1 of 7</span></div>
-    <div class="bar lg"><i style="width:31%"></i></div>
+    <div class="row"><b>Overall</b><span>19 of 52 parts · Phase 1 of 7</span></div>
+    <div class="bar lg"><i style="width:37%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 1 · part 17 — record parsing by key name</h3>
+    <h3>Phase 1 · part 20 — the error taxonomy</h3>
     <p>
-      <b>The specification has been read and the framer is written.</b> The vendor's own worked
-      examples are copied verbatim into <code>internal/protocol/testdata/</code>, each tagged with
-      the page it came from, so a failing test leads back to a page of the manual rather than to a
-      line somebody typed. Reading them required rendering the PDF as images: it does not extract
-      as text, and it fails at that silently.
+      <b>The codec reads and writes.</b> Framing cuts messages out of the stream on
+      <code>@$</code>; parsing splits the envelope and reads records by key name into a map, which
+      is a type that cannot be indexed by position and so cannot come to depend on an order the
+      vendor declines to guarantee; and the encoder writes the acknowledgements back. The vendor
+      prints each <code>Passing</code> beside the <code>AckPassing</code> it expects, and the tests
+      require exactly that string.
     </p>
     <p>
-      Framing cuts messages out of the byte stream on the <code>@$</code> terminator, under a size
-      bound. What the reading turned up matters more than the code: the protocol version is
-      selected by <em>our</em> reply to <code>Pong</code>, not by the client, so one missing token
-      silently changes the format of every passing that follows; the key <code>n</code> means bib
-      text, marker name or device name depending on the record it is in; and the format defines no
-      escaping whatsoever, for any of its three structural characters.
+      Part 7 landed early, with part 3 rather than after part 6: the shuffle test is 200 seeded
+      permutations of the vendor's own passing record plus the reversed order, and writing it
+      beside the parser was cheaper than writing it twice.
     </p>
     <p>
-      Next is parsing a record into fields <em>by key name</em>. The specification states outright
-      that the order of key/value pairs is not guaranteed, which is why the gate demands a
-      shuffle test — that requirement is the vendor's, not an invention of this project.
+      Three parts left, and the taxonomy is the one with a decision in it. There is one
+      <code>ErrMalformed</code> today covering everything unreadable, and one gap it hides: a
+      message this agent does not <em>implement</em> is not the same as one it cannot
+      <em>read</em>, and the two need opposite handling — the first is routine and the second is a
+      fault. Getting that wrong in either direction is expensive. Treat an unknown function as
+      malformed and a vendor addition takes the connection down; treat a corrupt record as merely
+      unsupported and a passing is dropped with nothing said.
     </p>
   </div>
 </section>
@@ -95,19 +97,19 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">01</span><h3>Protocol codec</h3><span class="pct">2 / 8</span>
+      <span class="n">01</span><h3>Protocol codec</h3><span class="pct">5 / 8</span>
     </div>
-    <div class="bar"><i style="width:25%"></i></div>
+    <div class="bar"><i style="width:63%"></i></div>
     <p class="gate"><b>Gate:</b> table tests over the specification's own worked examples; fields
       shuffled within a record parse identically; a fuzz test that never panics.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>Read the V2 specification; extract its worked examples verbatim</li>
       <li class="done"><span class="dot"></span>Framing — finding message boundaries in a byte stream</li>
-      <li><span class="dot"></span>Record parsing <em>by key name</em>, never by position</li>
+      <li class="done"><span class="dot"></span>Record parsing <em>by key name</em>, never by position</li>
       <li><span class="dot"></span>An error taxonomy: what is malformed, what is unsupported, what is fatal</li>
-      <li><span class="dot"></span>Encoding the agent → T&amp;S direction, including acknowledgements</li>
+      <li class="done"><span class="dot"></span>Encoding the agent → T&amp;S direction, including acknowledgements</li>
       <li><span class="dot"></span>Table tests pinned to the vendor document</li>
-      <li><span class="dot"></span>Field-shuffle test — key order is not guaranteed</li>
+      <li class="done"><span class="dot"></span>Field-shuffle test — key order is not guaranteed</li>
       <li><span class="dot"></span>Fuzz test, with any crash saved as a regression seed</li>
     </ul>
     <p class="teaches">Teaches: parsing something you cannot see; designing an error taxonomy.</p>
@@ -405,6 +407,21 @@
       <span class="stamp">7 Sep 2026</span>
     </div>
 
+    <div class="d">
+      <h3>A message number is carried as bytes and never converted</h3>
+      <p>
+        It identifies a message to its sender and has no arithmetic meaning to us. Parsing it to an
+        integer and rendering it back would turn <code>007</code> into <code>7</code> — an
+        acknowledgement for something that was never sent, which leaves the real message
+        unacknowledged and resent every 20 seconds for as long as the connection lasts. The same
+        reasoning makes it safe to echo without validation: it came from a split on <code>@</code>,
+        so it cannot contain one, and therefore cannot break the frame it is written into.
+        Refusing to acknowledge would be the more dangerous choice, since the sender's only
+        response to silence is to send it again.
+      </p>
+      <span class="stamp">7 Sep 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -678,6 +695,52 @@
           a terminator at the end of the buffer failed the whole-stream round-trip and
           <em>passed</em> the one-byte-per-read one, since bytes arriving singly always leave a
           completed terminator at the end. Two tests that read as duplicates catch opposite bugs.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          Record parsing, and with it part 7 — the shuffle test was cheaper to write beside the
+          parser than after the table tests. A <code>Record</code> is a
+          <code>map[string]string</code>, chosen because a map cannot be indexed by position, so
+          the ordering the vendor declines to guarantee is one this type cannot come to rely on.
+          Pairs are cut at the <em>first</em> <code>=</code> only, or a bib text of
+          <code>A=B</code> would silently become <code>A</code>. A duplicate key is an error
+          rather than a last-one-wins overwrite, because with no escaping in the format a repeated
+          key is what a value containing a <code>|</code> looks like from here — it is the
+          observable symptom of mis-splitting, and swallowing it converts corruption into a
+          plausible wrong answer.
+          <br><br>
+          The aliasing question held over from part 2 answered itself: the parser takes a
+          <code>string</code>, so the conversion copies once at the call site and every field is a
+          substring of that one immutable backing. No wrapper type, and a parsed message outlives
+          the scanner buffer it came from.
+          <br><br>
+          Two failures worth recording, both mine. The falsification harness matched only indented
+          subtest failures, but a top-level <code>--- FAIL</code> has no leading whitespace — so a
+          break that killed a whole test function showed as neither a pass nor a failure, and the
+          silence read as success. Rewritten to distinguish caught, not caught, and did not
+          compile. It then immediately caught a test that proved nothing: the excerpt
+          rune-boundary test used a two-byte rune, which divides the 64-byte limit exactly, so
+          every cut landed on a boundary by luck and deleting the boundary logic left the test
+          green.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          The outbound direction, taken before the error taxonomy because acknowledging a Passing
+          needs the message number that decoding it produced — splitting those across two parts
+          would have meant writing the function table twice. <code>AckPong</code>,
+          <code>AckPing</code>, <code>AckPassing</code> and <code>AckMarker</code>; the vendor
+          prints each of the last two beside the message it answers, so the tests require the
+          vendor's exact string rather than one this project invented.
+          <br><br>
+          <code>AckMarker</code> exists whether or not a marker is ever stored. Timing &amp;
+          Scoring resends anything unacknowledged every 20 seconds, so discarding a marker quietly
+          does not end the marker — it only ends the quiet. Field selection in the
+          <code>AckPong</code> is deliberately not implemented: the default set already carries
+          everything this agent relays, and an unused parameter is a way to be misconfigured.
         </td>
       </tr>
     </tbody>

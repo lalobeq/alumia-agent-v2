@@ -49,7 +49,11 @@
 │   │   └── config_test.go     <i>71 cases, 96.6% of statements</i>
 │   └── <b>protocol/</b>
 │       ├── framing.go         <i>message boundaries in a byte stream</i>
+│       ├── parse.go           <i>envelope, and records read by key name</i>
+│       ├── encode.go          <i>the acknowledgements, and Message.Records</i>
 │       ├── framing_test.go    <i>the vendor corpus, truncation, the size bound</i>
+│       ├── parse_test.go      <i>both layers, and the 200-permutation shuffle</i>
+│       ├── encode_test.go     <i>every reply against the vendor's own string</i>
 │       └── <b>testdata/</b>
 │           ├── spec-v2.txt    <i>the vendor's V2 examples, verbatim</i>
 │           └── spec-v1.txt    <i>V1 examples — what must not frame</i>
@@ -96,13 +100,13 @@
             resolution, and validation that reports every problem at once.</td>
       </tr>
       <tr>
-        <td class="k"><a href="pkg-protocol.html">internal/protocol/framing.go</a></td>
+        <td class="k"><a href="pkg-protocol.html">internal/protocol/</a></td>
         <td class="k">protocol</td>
         <td class="nowrap"><span class="tag wip">In progress</span></td>
-        <td>Cuts a byte stream into MYLAPS V2 messages on the <code>@$</code> terminator, with the
-            size bound that stops a peer which never sends one from growing the buffer without
-            limit. Parsing, the error taxonomy and the outbound direction are still ahead in
-            Phase&nbsp;1.</td>
+        <td>The MYLAPS V2 wire format in both directions, with no I/O in it: framing on the
+            <code>@$</code> terminator under a size bound, the envelope and records read by key
+            name, and the acknowledgements written back. The error taxonomy and the fuzz test are
+            still ahead in Phase&nbsp;1.</td>
       </tr>
     </tbody>
   </table>
