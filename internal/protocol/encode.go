@@ -1,0 +1,146 @@
+package protocol
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Function names, both directions.
+const (
+	FuncPong       = "Pong"
+	FuncAckPong    = "AckPong"
+	FuncPing       = "Ping"
+	FuncAckPing    = "AckPing"
+	FuncPassing    = "Passing"
+	FuncAckPassing = "AckPassing"
+	FuncMarker     = "Marker"
+	FuncAckMarker  = "AckMarker"
+)
+
+// Version2 is the token that selects protocol version 2, and the only thing
+// that does. Timing & Scoring opens with the same Pong either way; an AckPong
+// carrying this string gets key/value records, and one without it gets V1's
+// fixed-width ReadLite. It is a constant because a typo at a call site would
+// change the format of every passing that followed, and report nothing.
+const Version2 = "Version2.1"
+
+// structural lists the characters the format gives meaning to. It defines no
+// way to escape any of them, so anything of ours that reaches the wire is
+// checked once for all three rather than quoted.
+const structural = fieldSep + pairSep + "$"
+
+// Records splits a Passing or Marker into its records and the message number
+// that acknowledges it. Those two functions share a shape the rest do not:
+//
+//	(LocationName)@Passing@(Record1)[@(RecordN)]@messageNumber@$
+//
+// The number is returned as it arrived and is never converted. It identifies
+// the message to the sender, so "007" and "7" are not interchangeable, and
+// nothing here needs its value — only its bytes, to hand back.
+func (m Message) Records() ([]Record, string, error) {
+	if m.Function != FuncPassing && m.Function != FuncMarker {
+		return nil, "", fmt.Errorf("%w: %q carries no records and no message number",
+			ErrMalformed, m.Function)
+	}
+	if len(m.Data) < 2 {
+		return nil, "", fmt.Errorf("%w: %s needs at least one record and a message number, got %d data fields",
+			ErrMalformed, m.Function, len(m.Data))
+	}
+
+	number := m.Data[len(m.Data)-1]
+	if number == "" {
+		return nil, "", fmt.Errorf("%w: %s has an empty message number, so nothing could acknowledge it",
+			ErrMalformed, m.Function)
+	}
+
+	fields := m.Data[:len(m.Data)-1]
+	recs := make([]Record, 0, len(fields))
+	for i, f := range fields {
+		r, err := ParseRecord(f)
+		if err != nil {
+			return nil, "", fmt.Errorf("record %d of %d: %w", i+1, len(fields), err)
+		}
+		recs = append(recs, r)
+	}
+	return recs, number, nil
+}
+
+// Encoder writes the agent to Timing & Scoring direction. It holds the name
+// this agent answers to, which leads every message it sends.
+type Encoder struct {
+	name string
+}
+
+// NewEncoder checks the server name once, here, rather than on every message.
+// The name is copied onto the wire unaltered — there is no escaping to fall
+// back on — so a name carrying a structural character would corrupt not just
+// one message but every message for the life of the process. That is worth
+// refusing to start over.
+func NewEncoder(serverName string) (*Encoder, error) {
+	if serverName == "" {
+		return nil, fmt.Errorf("protocol: server name is empty, and every message begins with it")
+	}
+	if i := strings.IndexAny(serverName, structural); i >= 0 {
+		return nil, fmt.Errorf("protocol: server name %q contains %q at %d, which the format "+
+			"gives meaning to and offers no way to escape", serverName, serverName[i:i+1], i)
+	}
+	return &Encoder{name: serverName}, nil
+}
+
+// Name returns the name this encoder puts on every message.
+func (e *Encoder) Name() string { return e.name }
+
+// AckPong answers the Pong that opens a connection, and selects version 2.
+//
+// The protocol also allows the reply to name which fields Timing & Scoring
+// should report. That is deliberately not implemented: the default set already
+// carries chip code, chip type, time, date, lap and bib, which is everything
+// this agent relays, and an unused parameter is a way to be misconfigured.
+func (e *Encoder) AckPong() string { return e.msg(FuncAckPong, Version2) }
+
+// AckPing answers a liveness check from Timing & Scoring.
+func (e *Encoder) AckPing() string { return e.msg(FuncAckPing) }
+
+// AckPassing acknowledges a Passing by echoing its message number.
+//
+// Nothing may call this before the passing is on disk. The acknowledgement is a
+// promise that the data is durable, and it is the one promise this program
+// exists to keep.
+func (e *Encoder) AckPassing(number string) (string, error) { return e.ack(FuncAckPassing, number) }
+
+// AckMarker acknowledges a Marker, which is required whether or not the marker
+// is kept. Timing & Scoring resends anything unacknowledged every 20 seconds,
+// so discarding a marker silently does not end the marker — it only ends the
+// quiet.
+func (e *Encoder) AckMarker(number string) (string, error) { return e.ack(FuncAckMarker, number) }
+
+func (e *Encoder) ack(function, number string) (string, error) {
+	if number == "" {
+		return "", fmt.Errorf("protocol: %s needs a message number", function)
+	}
+	// Unreachable from anything Records returned: those numbers come from a
+	// split on the field separator and so cannot contain one. It catches a
+	// hand-built number instead, which is a caller's bug rather than a peer's —
+	// which is why refusing is safe here. Refusing to acknowledge real traffic
+	// would leave the sender retrying it every 20 seconds forever.
+	if strings.Contains(number, fieldSep) {
+		return "", fmt.Errorf("protocol: message number %q contains %q and did not come off the wire",
+			number, fieldSep)
+	}
+	return e.msg(function, number), nil
+}
+
+// msg assembles SourceName@Function[@Data]@$, which is the only place in this
+// package that writes the format rather than reading it.
+func (e *Encoder) msg(function string, data ...string) string {
+	var b strings.Builder
+	b.WriteString(e.name)
+	b.WriteString(fieldSep)
+	b.WriteString(function)
+	for _, d := range data {
+		b.WriteString(fieldSep)
+		b.WriteString(d)
+	}
+	b.Write(terminator)
+	return b.String()
+}
