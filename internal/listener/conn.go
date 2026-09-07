@@ -2,8 +2,11 @@ package listener
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
+	"os"
+	"time"
 
 	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 )
@@ -17,12 +20,16 @@ type Deliver func(ctx context.Context, m protocol.Message)
 // Handle returns a Handler that reads framed messages off a connection and
 // gives each one to deliver.
 //
+// idle bounds how long a connection may stay silent. It is measured against
+// silence rather than against message size, because a peer that has gone away
+// leaves a socket that looks perfectly healthy from this end, forever.
+//
 // It reads and never writes. A conversation needs replies — an AckPong is what
 // selects protocol version 2, and without it Timing & Scoring sends nothing
 // this agent can read — and those belong with the acknowledgements in part 4,
 // where the rule about what may be acknowledged and when can be stated and
 // tested in one place.
-func Handle(deliver Deliver, log *slog.Logger) Handler {
+func Handle(deliver Deliver, idle time.Duration, log *slog.Logger) Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -32,8 +39,8 @@ func Handle(deliver Deliver, log *slog.Logger) Handler {
 
 		// The scanner carries the memory bound: one message at a time, capped,
 		// with a buffer that starts small and grows only if a large Passing
-		// actually arrives.
-		s := protocol.NewScanner(conn)
+		// actually arrives. idleConn carries the time bound.
+		s := protocol.NewScanner(&idleConn{Conn: conn, idle: idle})
 
 		for s.Scan() {
 			m, err := protocol.ParseMessage(s.Text())
@@ -67,6 +74,26 @@ func Handle(deliver Deliver, log *slog.Logger) Handler {
 // the connection — cheap here, because Timing & Scoring reconnects on its own
 // and resends whatever it has not had acknowledged.
 func survivable(log *slog.Logger, peer string, err error) bool {
+	// This side closed the connection: a shutdown, or the listener going down.
+	// It is the same trap the accept loop has, arriving by a different route —
+	// reporting our own stop as a failure puts an error in the log every time
+	// the agent exits cleanly, and an error log that cries wolf is not read on
+	// the day it means something.
+	if errors.Is(err, net.ErrClosed) {
+		log.Debug("connection closed from this side", "peer", peer)
+		return false
+	}
+
+	// Named before the taxonomy sees it. The taxonomy would call this fatal —
+	// which is right — but say only "dropping the connection", and a link that
+	// went quiet and a stream that went wrong need to be told apart by whoever
+	// is reading the log at the venue. This is also the expected way a
+	// connection ends when Timing & Scoring is simply shut down.
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		log.Info("closing a connection that went silent", "peer", peer)
+		return false
+	}
+
 	switch protocol.SeverityOf(err) {
 	case protocol.Unsupported:
 		log.Debug("ignoring a message this agent does not implement", "peer", peer, "err", err)

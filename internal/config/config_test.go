@@ -162,7 +162,7 @@ func TestLoadKeepsDefaultsForAbsentKeys(t *testing.T) {
 	equal(t, "upload.batch_max_events", cfg.Upload.BatchMaxEvents, 200)
 	equal(t, "upload.timeout", cfg.Upload.Timeout, Duration(15*time.Second))
 	equal(t, "upload.retry_max", cfg.Upload.RetryMax, Duration(60*time.Second))
-	equal(t, "feed.idle_timeout", cfg.Feed.IdleTimeout, Duration(10*time.Second))
+	equal(t, "feed.idle_timeout", cfg.Feed.IdleTimeout, Duration(3*time.Minute))
 	equal(t, "status.listen", cfg.Status.Listen, "127.0.0.1:8090")
 	equal(t, "log.level", cfg.Log.Level, "info")
 	equal(t, "log.keep", cfg.Log.Keep, 5)

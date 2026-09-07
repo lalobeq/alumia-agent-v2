@@ -141,7 +141,12 @@ func Defaults() Config {
 			RetryMax:       Duration(60 * time.Second),
 		},
 		Feed: Feed{
-			IdleTimeout: Duration(10 * time.Second),
+			// Minutes, not seconds. This reclaims a slot from a half-open
+			// socket; it is not failure detection, because a dead exporter's
+			// passings are not coming either way. Timing & Scoring's keepalive
+			// is opt-in per exporter and its interval is undocumented, so a
+			// timeout in seconds drops healthy connections through every lull.
+			IdleTimeout: Duration(3 * time.Minute),
 		},
 		Status: Status{
 			Listen:   "127.0.0.1:8090",

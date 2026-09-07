@@ -18,16 +18,52 @@ func quietLog() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// runHandler feeds stream to a Handle over an in-memory pipe and returns the
-// messages delivered. net.Pipe avoids sockets entirely: this is testing the
-// read loop, not the network.
+// connPair returns a connected client and server over loopback.
+//
+// Real sockets rather than net.Pipe, which is not a faithful stand-in once
+// deadlines are involved: a pipe reports io.ErrClosedPipe from SetReadDeadline
+// as soon as either end closes, where a socket accepts the deadline and lets
+// the following read return a clean EOF. The idle watchdog sets a deadline
+// before every read, so the difference is the whole behaviour under test.
+func connPair(t *testing.T) (client, server net.Conn) {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	defer ln.Close()
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			close(accepted)
+			return
+		}
+		accepted <- c
+	}()
+
+	client, err = net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dialling: %v", err)
+	}
+	server = <-accepted
+	if server == nil {
+		t.Fatal("the listener never accepted")
+	}
+	return client, server
+}
+
+// runHandler feeds stream to a Handle over a loopback pair and returns the
+// messages delivered.
 func runHandler(t *testing.T, stream string) []protocol.Message {
 	t.Helper()
 
 	var mu sync.Mutex
 	var got []protocol.Message
 
-	client, server := net.Pipe()
+	client, server := connPair(t)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -35,7 +71,7 @@ func runHandler(t *testing.T, stream string) []protocol.Message {
 			mu.Lock()
 			got = append(got, m)
 			mu.Unlock()
-		}, quietLog())(context.Background(), server)
+		}, time.Minute, quietLog())(context.Background(), server)
 	}()
 
 	go func() {
@@ -206,11 +242,11 @@ func TestHandlerLogsWhyAConnectionDropped(t *testing.T) {
 	var buf strings.Builder
 	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-	client, server := net.Pipe()
+	client, server := connPair(t)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		Handle(func(context.Context, protocol.Message) {}, log)(context.Background(), server)
+		Handle(func(context.Context, protocol.Message) {}, time.Minute, log)(context.Background(), server)
 	}()
 	go func() {
 		io.WriteString(client, "Finish@Pong@$10KM@Passing@c=1")
@@ -237,11 +273,11 @@ func TestHandlerSaysNothingOnACleanClose(t *testing.T) {
 	var buf strings.Builder
 	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-	client, server := net.Pipe()
+	client, server := connPair(t)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		Handle(func(context.Context, protocol.Message) {}, log)(context.Background(), server)
+		Handle(func(context.Context, protocol.Message) {}, time.Minute, log)(context.Background(), server)
 	}()
 	go func() {
 		io.WriteString(client, "Finish@Pong@$")
@@ -262,13 +298,13 @@ func TestHandlerSaysNothingOnACleanClose(t *testing.T) {
 // A nil logger is the caller doing nothing rather than the caller being wrong,
 // so it falls back rather than panicking on the first message it cannot read.
 func TestHandleAcceptsANilLogger(t *testing.T) {
-	client, server := net.Pipe()
+	client, server := connPair(t)
 	done := make(chan struct{})
 	var got int
 
 	go func() {
 		defer close(done)
-		Handle(func(context.Context, protocol.Message) { got++ }, nil)(context.Background(), server)
+		Handle(func(context.Context, protocol.Message) { got++ }, time.Minute, nil)(context.Background(), server)
 	}()
 	go func() {
 		io.WriteString(client, "Finish@Pong@$@$")
@@ -282,5 +318,174 @@ func TestHandleAcceptsANilLogger(t *testing.T) {
 	}
 	if got != 1 {
 		t.Errorf("delivered %d messages, want 1", got)
+	}
+}
+
+// runHandlerWith is runHandler with control over the idle timeout and access to
+// the log, which several of the watchdog assertions are really about.
+func runHandlerWith(t *testing.T, idle time.Duration, write func(net.Conn)) (int, string) {
+	t.Helper()
+
+	var buf strings.Builder
+	var mu sync.Mutex
+	log := slog.New(slog.NewTextHandler(&lockedWriter{w: &buf, mu: &mu}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	client, server := connPair(t)
+	defer client.Close()
+
+	var delivered int
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Handle(func(context.Context, protocol.Message) { delivered++ }, idle, log)(context.Background(), server)
+	}()
+
+	write(client)
+
+	select {
+	case <-done:
+	case <-time.After(settle):
+		t.Fatal("the handler did not finish")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	return delivered, buf.String()
+}
+
+type lockedWriter struct {
+	w  *strings.Builder
+	mu *sync.Mutex
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+// A peer that says nothing holds a connection slot. Nothing in TCP reports a
+// far end that has gone away, so a timeout is the only thing that can see it.
+func TestWatchdogClosesASilentConnection(t *testing.T) {
+	start := time.Now()
+	_, out := runHandlerWith(t, 80*time.Millisecond, func(net.Conn) {
+		// say nothing at all
+	})
+
+	if waited := time.Since(start); waited > settle/2 {
+		t.Errorf("took %v to notice silence", waited)
+	}
+	if !strings.Contains(out, "went silent") {
+		t.Errorf("the log does not name the timeout:\n%s", out)
+	}
+}
+
+// The trap this part is named for. A hundred-record Passing arriving over a
+// slow link takes far longer than the idle timeout, and is the healthiest thing
+// that can happen here. What is bounded is the pause between arrivals.
+func TestWatchdogDoesNotPunishASlowMessage(t *testing.T) {
+	const idle = 120 * time.Millisecond
+	msg := "10KM@Passing@t=13:11:30.904|c=0000041@1016@$"
+
+	delivered, out := runHandlerWith(t, idle, func(c net.Conn) {
+		for _, chunk := range splitInto(msg, 6) {
+			io.WriteString(c, chunk)
+			time.Sleep(idle / 3)
+		}
+		c.Close()
+	})
+
+	if delivered != 1 {
+		t.Errorf("delivered %d messages, want 1 — the slow arrival was cut off:\n%s", delivered, out)
+	}
+	if strings.Contains(out, "went silent") {
+		t.Errorf("a message arriving in pieces was treated as silence:\n%s", out)
+	}
+}
+
+func splitInto(s string, n int) []string {
+	size := (len(s) + n - 1) / n
+	var out []string
+	for i := 0; i < len(s); i += size {
+		out = append(out, s[i:min(i+size, len(s))])
+	}
+	return out
+}
+
+// Our own shutdown closes the connection, and that must not be reported as a
+// failure. It is the same trap the accept loop has, arriving by another route.
+func TestHandlerSaysNothingWhenWeCloseTheConnection(t *testing.T) {
+	var buf strings.Builder
+	var mu sync.Mutex
+	log := slog.New(slog.NewTextHandler(&lockedWriter{w: &buf, mu: &mu}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	client, server := connPair(t)
+	defer client.Close()
+
+	delivered := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Handle(func(context.Context, protocol.Message) { delivered <- struct{}{} },
+			time.Minute, log)(context.Background(), server)
+	}()
+
+	io.WriteString(client, "Finish@Pong@$")
+	select {
+	case <-delivered:
+	case <-time.After(settle):
+		t.Fatal("the message was never delivered")
+	}
+
+	server.Close()
+	select {
+	case <-done:
+	case <-time.After(settle):
+		t.Fatal("the handler did not finish after the connection was closed")
+	}
+
+	mu.Lock()
+	out := buf.String()
+	mu.Unlock()
+	if strings.Contains(out, "level=ERROR") {
+		t.Errorf("closing the connection ourselves was logged as a failure:\n%s", out)
+	}
+}
+
+// Setting the deadline is itself a call that can fail, and it happens before
+// the read rather than during it — so a connection closed between one message
+// and the next surfaces here rather than from Read. It must be reported, not
+// read past: continuing without a deadline is how a watchdog silently stops
+// being one.
+func TestWatchdogReportsAFailedDeadline(t *testing.T) {
+	var buf strings.Builder
+	var mu sync.Mutex
+	log := slog.New(slog.NewTextHandler(&lockedWriter{w: &buf, mu: &mu}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	client, server := connPair(t)
+	defer client.Close()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Closing from inside Deliver means the next loop iteration calls
+		// SetReadDeadline on a connection that is already gone.
+		Handle(func(context.Context, protocol.Message) { server.Close() },
+			time.Minute, log)(context.Background(), server)
+	}()
+
+	io.WriteString(client, "Finish@Pong@$T&S@Ping@$")
+
+	select {
+	case <-done:
+	case <-time.After(settle):
+		t.Fatal("the handler did not finish")
+	}
+
+	mu.Lock()
+	out := buf.String()
+	mu.Unlock()
+	if strings.Contains(out, "level=ERROR") {
+		t.Errorf("a connection closed from this side was logged as a failure:\n%s", out)
 	}
 }

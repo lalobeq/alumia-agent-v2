@@ -100,7 +100,14 @@ listen = ":5000"    # every interface on this machine, port 5000
 # How long an accepted connection may stay silent before it is closed. This is
 # measured against silence, not against message size: a socket whose far end
 # has gone away looks perfectly healthy from this end, forever.
-# idle_timeout = "10s"
+#
+# Minutes rather than seconds on purpose. What this reclaims is a connection
+# slot from a peer that is already gone — not a fast warning, since a dead
+# exporter's passings are not arriving either way. Timing & Scoring's keepalive
+# ('Send ping' on the exporter) is opt-in and its interval is not documented,
+# so anything shorter than the quiet stretch between waves would drop a
+# perfectly healthy connection over and over.
+# idle_timeout = "3m"
 
 
 # ------------------------------------------------------------------ status ---
