@@ -37,10 +37,10 @@
     nothing about sockets.
   </p>
   <div class="meta">
-    <span><b>Status</b> bind and accept; the conversation is part 2</span>
+    <span><b>Status</b> binds, accepts and reads; replies are part 4</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/listener</span>
-    <span><b>Files</b> listener.go</span>
-    <span><b>Coverage</b> 100% of statements</span>
+    <span><b>Files</b> listener.go, conn.go</span>
+    <span><b>Coverage</b> 98.7% of statements</span>
   </div>
 </header>
 
@@ -95,7 +95,68 @@
 </section>
 
 <section>
+  <h2>Reading a connection</h2>
+  <p>
+    <code>conn.go</code>. The read loop, and the first place this package meets
+    <a href="pkg-protocol.html">the codec</a>. It reads and never writes: a conversation needs
+    replies, and those arrive in part&nbsp;4 with the acknowledgements, where the rule about what
+    may be acknowledged and when can be stated and tested in one place.
+  </p>
+
+  <div class="api">
+    <span class="sig">type <b>Deliver</b> func(ctx context.Context, m protocol.Message)</span>
+    <span class="sig">func <b>Handle</b>(deliver Deliver, log *slog.Logger) Handler</span>
+    <p class="role">Frames messages off the connection with
+      <a href="pkg-protocol.html"><code>protocol.NewScanner</code></a>, parses each envelope, and
+      passes it on. <code>Deliver</code> reports no error, because nothing yet depends on whether
+      it succeeded — part&nbsp;4 is what will need to know, since it decides whether to
+      acknowledge.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">const <b>MaxConnections</b> = 64</span>
+    <p class="role">How many connections are served at once, across every listener. The
+      per-message cap bounds what one connection holds; this is the only thing bounding how many
+      connections there are. Far more than the handful of exporters a venue runs, and a worst case
+      near 16MB.</p>
+    <p class="role">At the limit a connection is accepted and immediately closed rather than
+      queued. Being refused is information a peer can act on; being left waiting is not.</p>
+  </div>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>What went wrong</th><th>Costs</th><th>What happens</th></tr></thead>
+    <tbody>
+      <tr><td>A message that cannot be parsed</td><td class="nowrap">one message</td>
+          <td>Logged at warn, skipped, reading continues. Killing the connection would throw away
+              every passing queued behind it.</td></tr>
+      <tr><td>A framing failure — truncated, or over the size bound</td><td class="nowrap">the connection</td>
+          <td>Logged at error, connection dropped. There is no resynchronisation marker in this
+              format, so the next apparent boundary would be a guess.</td></tr>
+      <tr><td>A clean end of stream</td><td class="nowrap">nothing</td>
+          <td>Returns silently. It is not a failure and must not be logged as one.</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
   <h2>Traps</h2>
+
+  <div class="callout trap">
+    <span class="label">Trap · a message bound is not a memory bound</span>
+    <p>
+      <code>MaxMessageSize</code> caps one message at 256KB, and a connection holds one at a time,
+      so a connection is bounded. Nothing bounded how many connections there were: a thousand of
+      them is 256MB and the process dies. That is what <code>MaxConnections</code> is for, and it
+      belongs in the accept loop rather than the handler.
+    </p>
+    <p>
+      A cap without a read deadline is worse than no cap, though. A peer that connects and says
+      nothing holds a slot for ever, and enough of those lock everyone out — so this makes the
+      idle watchdog in part&nbsp;3 more urgent, not less.
+    </p>
+  </div>
 
   <div class="callout trap">
     <span class="label">Trap · Accept does not take a context</span>
@@ -159,11 +220,23 @@
     means exhausting the process's file descriptors, which is a hostile thing to do to a suite
     sharing a machine with everything else.
   </p>
+  <p>
+    <code>conn_test.go</code> drives the read loop over <code>net.Pipe</code> rather than a socket,
+    because it is testing framing and dispatch, not the network. Two of its tests assert on the
+    <em>log</em>: the reason a connection dropped exists nowhere else, so that line is the
+    behaviour rather than a side effect of it — and a clean close must produce no output at all.
+  </p>
   <p class="note">
     Every test was falsified. Two breaks initially went uncaught and both were real gaps rather
     than cosmetic: no test called <code>Close</code> during <code>Serve</code> — the one case where
     the listener is shut but the context is still live, which the broken version would have spun on
     for ever — and nothing exercised the accept-error path at all. Both have tests now.
+  </p>
+  <p class="note">
+    A second break is unfalsifiable and marked in the source: the read loop honours the taxonomy by
+    dropping the connection on a fatal parse error, but <code>ParseMessage</code> only ever reports
+    <em>malformed</em>, so that branch cannot be reached and no test can tell it from carrying on.
+    It stays because honouring the taxonomy at every call site is the point of having one.
   </p>
   <p class="note">
     One break remains unfalsifiable: failing to reset the backoff after a good accept. The delay is
@@ -176,11 +249,9 @@
 <section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
-    <li><b>A handler.</b> <span class="tag planned">part 2</span> Nothing yet speaks the protocol
-        over an accepted connection. The handler is a parameter and the tests supply stubs.</li>
-    <li><b>Bounded reads.</b> <span class="tag planned">part 2</span> A client must not be able to
-        exhaust memory. The framer's <code>MaxMessageSize</code> covers one message; nothing yet
-        bounds a connection.</li>
+    <li><b>Nothing writes.</b> <span class="tag planned">part 4</span> The handler reads and
+        delivers; it never replies. Until it does, an <code>AckPong</code> is never sent, so a real
+        Timing &amp; Scoring would stay in V1 and this agent would understand none of it.</li>
     <li><b>The idle watchdog.</b> <span class="tag planned">part 3</span> Keyed to silence rather
         than to message length. It is also the only thing that can distinguish a peer sending legal
         messages forever from a busy race.</li>

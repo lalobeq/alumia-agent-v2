@@ -49,8 +49,10 @@
 │   │   ├── config.go          <i>types, defaults, Load, Validate, Secret, Redacted</i>
 │   │   └── config_test.go     <i>71 cases, 96.6% of statements</i>
 │   ├── <b>listener/</b>
-│   │   ├── listener.go        <i>bind, accept, one goroutine per connection</i>
-│   │   └── listener_test.go   <i>real sockets, and a listener that fails on demand</i>
+│   │   ├── listener.go        <i>bind, accept, the connection cap</i>
+│   │   ├── conn.go            <i>the read loop, and what each failure costs</i>
+│   │   ├── listener_test.go   <i>real sockets, and a listener that fails on demand</i>
+│   │   └── conn_test.go       <i>net.Pipe, and assertions on the log</i>
 │   └── <b>protocol/</b>
 │       ├── framing.go         <i>message boundaries in a byte stream</i>
 │       ├── parse.go           <i>envelope, and records read by key name</i>
@@ -120,13 +122,13 @@
             nobody chose. Phase&nbsp;1 complete.</td>
       </tr>
       <tr>
-        <td class="k"><a href="pkg-listener.html">internal/listener/listener.go</a></td>
+        <td class="k"><a href="pkg-listener.html">internal/listener/</a></td>
         <td class="k">listener</td>
         <td class="nowrap"><span class="tag wip">In progress</span></td>
-        <td>Sockets and goroutines, and no knowledge of the wire format: binds every configured
-            port or none, accepts, and gives each connection to a handler with a context that can
-            reach it. The handler itself, the bounded reads, the idle watchdog and the
-            acknowledgement path are the rest of Phase&nbsp;2.</td>
+        <td>Sockets and goroutines: binds every configured port or none, accepts under a
+            connection cap, and reads framed messages off each one — dropping a message that
+            cannot be parsed and the connection that cannot be framed. It never writes. The idle
+            watchdog and the acknowledgement path are the rest of Phase&nbsp;2.</td>
       </tr>
     </tbody>
   </table>

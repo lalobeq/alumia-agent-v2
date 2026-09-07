@@ -27,36 +27,34 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>23 of 52 parts · Phase 2 of 7</span></div>
-    <div class="bar lg"><i style="width:44%"></i></div>
+    <div class="row"><b>Overall</b><span>24 of 52 parts · Phase 2 of 7</span></div>
+    <div class="bar lg"><i style="width:46%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 2 · part 24 — the connection handler</h3>
+    <h3>Phase 2 · part 25 — the idle watchdog</h3>
     <p>
-      <b>The sockets exist.</b> Every configured port is bound or none is, connections are accepted,
-      and each gets a goroutine and a context that can actually reach it. What the goroutine
-      <em>does</em> is still a parameter: the handler arrives next, and with it the first meeting
-      between this package and the codec.
+      <b>The agent can now read.</b> Messages are framed off a live connection, parsed, and handed
+      on; a message that cannot be read costs that message, and a stream that cannot be framed
+      costs the connection. It still never writes a byte, which is deliberate: replies belong with
+      the acknowledgements in part&nbsp;4, where the rule about what may be acknowledged and when
+      can be stated in one place rather than two.
     </p>
     <p>
-      Four of the five traps here were about shutdown rather than about serving. <code>Accept</code>
-      cannot watch a context, so cancellation has to be turned into a socket close; a clean stop
-      therefore arrives as an error, and reporting it as one teaches people to ignore the error log;
-      closing the listener does nothing to a goroutine already blocked reading from a peer that has
-      gone quiet, which hangs shutdown rather than failing it; and a cancel during a retry backoff
-      must not sit the backoff out. The fifth is that a refused start has to release the ports it
-      already took.
+      Bounding memory turned out to need two different things. One message is capped by the codec,
+      and a connection holds one at a time, so a connection is bounded — but nothing bounded how
+      many connections there were, and a peer reconnecting in a loop exhausts memory a few hundred
+      kilobytes at a time. That cap belongs in the accept loop, so part&nbsp;1's code changed.
     </p>
     <p>
-      Two falsifications went uncaught at first and both were real gaps rather than cosmetic ones:
-      nothing called <code>Close</code> while <code>Serve</code> was running — the one case where
-      the listener is shut but the context is still live — and nothing exercised the accept-error
-      retry at all. Both have tests now, the second through a fake listener that fails on demand,
-      because provoking a real accept error means exhausting the process's file descriptors.
+      Which makes the watchdog urgent rather than optional. A cap without a read deadline is worse
+      than no cap: a peer that connects and says nothing holds a slot for ever, and sixty-four of
+      those lock out everybody else. Next is a timeout keyed to <em>silence</em> rather than to how
+      long a message is taking — because a large Passing arriving slowly is healthy, and a quiet
+      socket is not.
     </p>
   </div>
 </section>
@@ -118,14 +116,14 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">1 / 7</span>
+      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">2 / 7</span>
     </div>
-    <div class="bar"><i style="width:14%"></i></div>
+    <div class="bar"><i style="width:29%"></i></div>
     <p class="gate"><b>Gate:</b> survives abrupt close, half-open socket, garbage, truncation and
       two clients at once — under the race detector.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>Listener: bind, accept, one goroutine per connection</li>
-      <li><span class="dot"></span>Connection handler with bounded reads — a client must not be able to exhaust memory</li>
+      <li class="done"><span class="dot"></span>Connection handler with bounded reads — a client must not be able to exhaust memory</li>
       <li><span class="dot"></span>Idle watchdog keyed to <em>silence</em>, not to message length</li>
       <li><span class="dot"></span>The acknowledgement path — and why it is not optional</li>
       <li><span class="dot"></span>A fake T&amp;S exporter that dials in and misbehaves on demand</li>
@@ -919,6 +917,41 @@
           recorded rather than papered over: failing to reset the backoff after a good accept has
           no observable effect except retry timing, and asserting on timing is how a flaky test is
           born.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          The read loop, and the first meeting between the listener and the codec. It reads and
+          never writes: replies belong with the acknowledgements in part&nbsp;4, where the rule
+          about what may be acknowledged and when can be stated once instead of twice. A message
+          that cannot be parsed is logged and skipped, because killing the connection would throw
+          away every passing queued behind it; a stream that cannot be framed drops the connection,
+          because this format has no resynchronisation marker and the next apparent boundary would
+          be a guess.
+          <br><br>
+          "A client must not be able to exhaust memory" turned out to need two separate things.
+          One message is capped by the codec and a connection holds one at a time, so a connection
+          was already bounded — but nothing bounded how <em>many</em> connections there were, and a
+          peer reconnecting in a loop exhausts memory a few hundred kilobytes at a time. That cap
+          lives in the accept loop, so part&nbsp;1's code changed to take it.
+          <br><br>
+          Two of the tests assert on the log rather than on a return value, which is unusual enough
+          to be worth naming: the reason a connection dropped exists nowhere else, so that line
+          <em>is</em> the behaviour. Without it the handler returns exactly the same and says
+          nothing about why, and at a venue that log is the only evidence there will ever be.
+          <br><br>
+          One break could not be falsified and is marked in the source rather than removed: the
+          loop honours the taxonomy by dropping the connection on a fatal parse error, but
+          <code>ParseMessage</code> only ever reports malformed, so nothing can reach it.
+          <br><br>
+          Also recorded because it happened: one run of <code>make check</code> failed and could
+          not be reproduced in eighteen further runs, and the detail was not captured at the time —
+          a mistake. The likely cause is the tightest timing assertion under the load of the
+          falsification passes running beside it. The margins were widened rather than the failure
+          shrugged off: the settle timeout went from two seconds to five, and the backoff
+          assertion from 250ms to 400ms against a 640ms delay, which still distinguishes the two
+          without requiring an idle machine.
         </td>
       </tr>
     </tbody>
