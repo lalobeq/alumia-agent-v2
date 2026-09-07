@@ -1,0 +1,63 @@
+# Worked examples copied verbatim from:
+#   MYLAPS Timing & Scoring TCP-IP V2 Protocol Documentation
+#   Version 1.3 (April 2021), 15pp.
+#
+# These are the vendor's own examples. They are the fixed point the codec is
+# tested against: if a test here fails, the codec disagrees with the document,
+# and the page number below says where to go and look.
+#
+# The PDF wraps long messages across several printed lines. Every message below
+# is ONE line on the wire; the wraps have been removed. Nothing else is altered.
+#
+# Direction is from the vendor's own notation:
+#   >   Timing & Scoring (the client) -> server        i.e. INTO this agent
+#   <   server -> Timing & Scoring (the client)        i.e. OUT OF this agent
+#
+# Timing & Scoring is the TCP *client*. This agent is the server. Default port 3097.
+# Version 1 examples live in spec-v1.txt.
+
+## p2 -- message syntax: SourceName@Function[@Data]@$
+## The second is V1 semantics, kept here because it demonstrates the framing.
+> Bag@GetInfo@$
+> Start@Store@DK5M6M9 12:15:05.61 1 1FFFFFFFF 1FFFFF0908033F@1@$
+
+## p6 -- V2 handshake. The version is selected by OUR reply, not by the client.
+## A bare "AckPong" leaves the link in V1 and the passings arrive fixed-width.
+## Same greeting, two different wire formats.
+> Finish@Pong@$
+< Test@AckPong@Version2.1@$
+
+## p6 -- ping/pong liveness, either side may start it
+> T&S@Ping@$
+< Test@AckPing@$
+< Test@Ping@$
+> Start@AckPing@$
+> Finish@AckPing@$
+
+## p7 -- V2 Passing. THE message this whole program exists to not lose.
+## Two chip records, then the message number, then the terminator.
+> 10KM@Passing@t=13:11:30.904|c=0000041|ct=UH|d=120606|l=13|dv=4|re=0|an=00001111|g=0|b=41|n=41@t=13:12:21.830|c=0000039|ct=UH|d=120606|l=30|dv=4|re=0|an=00001101|g=0|b=39|n=39@1016@$
+< Test@AckPassing@1016@$
+
+## p7 -- Marker. Note n= here is the marker NAME and contains a space.
+> Finish@Marker@t=11:03:40.347|mt=Gunshot|n=Gunshot 1@4@$
+< Test@AckMarker@4@$
+
+## p9 -- device info. Note n= here is the DEVICE name, a third meaning of n.
+< Test@GetInfo@20M@$
+> 20M@AckGetInfo@id=20250558687|n=BibTagDecoder00DF|mac=0004B70700DF|ant=2|time=954463123529@$
+> 20M@AckGetInfo@id=20250558568|n=BibTagDecoder00AA|mac=0004B70700AA|ant=1|time=954463123529@$
+
+## p9 -- race info. rn= carries spaces.
+< Test@GetInfo@$
+> T&S@AckGetInfo@sd=2012-06-21|rn=My 5K Race@$
+
+## p9 -- location list. Table on p13 spells this key "Ln"; the example uses "ln".
+< Test@GetLocations@$
+> Toolkit@GetLocations@ln=Start@ln=5K@ln=Finish@$
+
+## p10 -- selecting which fields to report, in the AckPong
+> 20K@Pong@$
+< Test@AckPong@Version2.1@c|ct@$
+> 20K@Pong@$
+< Test@AckPong@Version2.1@c|ct@id|n|dt@$

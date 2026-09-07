@@ -1,0 +1,29 @@
+# VERSION 1 examples, from pages 3-4 of the V2 protocol document.
+#
+# Kept for one reason: to assert what must NOT happen. V1 chip records are
+# fixed-width ReadLite, not key=value, and the AckGetInfo lines below end in
+# "$" with no preceding "@" -- so they do not frame under V2 rules at all.
+# A V2 link never carries these; if one ever does, the framer must not quietly
+# make sense of it.
+#
+# >  Timing & Scoring -> server        <  server -> Timing & Scoring
+
+## p3 -- handshake and liveness. These do end "@$" and would frame; it is the
+## missing "Version2.1" in the AckPong that makes them V1.
+> Finish@Pong@$
+< Test@AckPong@$
+> T&S@Ping@$
+< Test@AckPing@$
+< Test@Ping@$
+> Start@AckPing@$
+> Finish@AckPing@$
+
+## p4 -- Store, fixed-width ReadLite records
+> Finish@Store@0RK9T6N 13:50:23.30 9323 1000009080387@0RK9T6N 13:50:25.35 9323 100010908038F@3@$
+< Test@AckStore@3@$
+
+## p4 -- AckGetInfo. NOTE: terminated "xp$", with no "@" before the "$".
+## These are the non-framing cases.
+> Finish@AckGetInfo@PalicanEar11@Unknown@joost_sys_xp$
+> Finish@AckGetInfo@PalicanEar12@Unknown@joost_sys_xp$
+> 10 KM@AckGetInfo@Apex_3@Unknown@joost_sys_xp$
