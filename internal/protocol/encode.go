@@ -122,14 +122,20 @@ func (e *Encoder) ack(function, number string) (string, error) {
 	if number == "" {
 		return "", fmt.Errorf("protocol: %s needs a message number", function)
 	}
-	// Unreachable from anything Records returned: those numbers come from a
-	// split on the field separator and so cannot contain one. It catches a
-	// hand-built number instead, which is a caller's bug rather than a peer's —
-	// which is why refusing is safe here. Refusing to acknowledge real traffic
-	// would leave the sender retrying it every 20 seconds forever.
-	if strings.Contains(number, fieldSep) {
-		return "", fmt.Errorf("protocol: message number %q contains %q and did not come off the wire",
-			number, fieldSep)
+	// Every structural character, not just the separator. An earlier version
+	// checked only "@", on the reasoning that a number came from a split on "@"
+	// and so could not contain one — which was true and beside the point. The
+	// fuzz test found it in a second: a number beginning with "$" completes the
+	// terminator using the separator written in front of it, so AckPassing("$")
+	// produced "name@AckPassing@$@$", which frames as two messages.
+	//
+	// Refusing does mean an unacknowledged message the sender will retry. That
+	// is the better of the two: a corrupt frame desynchronises the far end's
+	// parser as well, and a message number carrying a structural character
+	// means something upstream is already wrong.
+	if i := strings.IndexAny(number, structural); i >= 0 {
+		return "", fmt.Errorf("protocol: message number %q contains %q at %d, which the format "+
+			"gives meaning to and offers no way to escape", number, number[i:i+1], i)
 	}
 	return e.msg(function, number), nil
 }

@@ -12,7 +12,7 @@ import (
 // loadExamples returns the messages from one of the vendor corpus files,
 // dropping comments and the direction marker the vendor's notation puts in
 // front of each line.
-func loadExamples(t *testing.T, path string) []string {
+func loadExamples(t testing.TB, path string) []string {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {

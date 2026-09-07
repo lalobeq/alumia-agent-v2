@@ -79,7 +79,7 @@ func TestMessageNumberIsEchoedVerbatim(t *testing.T) {
 
 func TestAckRejectsWhatCouldNotHaveComeOffTheWire(t *testing.T) {
 	e := mustEncoder(t, "Test")
-	for _, n := range []string{"", "1@2", "@"} {
+	for _, n := range []string{"", "1@2", "@", "$", "$1", "1$", "a|b"} {
 		if got, err := e.AckPassing(n); err == nil {
 			t.Errorf("AckPassing(%q) = %q, want an error", n, got)
 		}
