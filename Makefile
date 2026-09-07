@@ -11,7 +11,10 @@ BIN    := bin/$(BINARY)
 EXE    := bin/$(BINARY).exe
 
 .DEFAULT_GOAL := check
-.PHONY: help check fmt vet test tidy cross build cover clean
+.PHONY: help check fmt vet test tidy cross build cover fuzz clean
+
+FUZZTIME ?= 30s
+FUZZPKG  := ./internal/protocol
 
 help:
 	@echo "check  everything CI runs: fmt, vet, tidy, test -race, windows cross-compile"
@@ -22,6 +25,7 @@ help:
 	@echo "cross  compile for windows/amd64 — proves it builds, nothing more"
 	@echo "build  build for this machine, into $(BIN)"
 	@echo "cover  test coverage, per package"
+	@echo "fuzz   search for new crashes: make fuzz FUZZTIME=5m"
 	@echo "clean  remove bin/"
 
 check: fmt vet tidy test cross
@@ -67,6 +71,22 @@ cover:
 	@mkdir -p bin
 	go test -coverprofile=bin/cover.out ./...
 	go tool cover -func=bin/cover.out | tail -1
+
+# Deliberately not part of check. Fuzzing is unbounded, so how long it runs is
+# a choice rather than a fact, and a check that sometimes fails for want of
+# time is a check people learn to ignore.
+#
+# What check does run is the seed corpus, and that is the part that matters for
+# regressions: every input a fuzzer has ever failed on is written into
+# testdata/fuzz/ and executed by plain `go test` with no flag and no target of
+# its own. A bug found once cannot come back quietly.
+#
+# go test fuzzes one target at a time, hence the loop.
+fuzz:
+	@for t in $$(go test -list 'Fuzz.*' $(FUZZPKG) | grep '^Fuzz'); do \
+		echo "== $$t ($(FUZZTIME))"; \
+		go test -run '^$$' -fuzz="^$$t$$" -fuzztime=$(FUZZTIME) $(FUZZPKG) || exit 1; \
+	done
 
 clean:
 	rm -rf bin/
