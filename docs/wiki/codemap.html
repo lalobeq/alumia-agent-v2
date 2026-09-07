@@ -57,9 +57,11 @@
 │       ├── encode_test.go     <i>every reply against the vendor's own string</i>
 │       ├── severity_test.go   <i>every error path, and what each one costs</i>
 │       ├── spec_test.go       <i>all 24 worked examples, field by field</i>
+│       ├── fuzz_test.go       <i>four targets, seeded from the corpus</i>
 │       └── <b>testdata/</b>
 │           ├── spec-v2.txt    <i>the vendor's V2 examples, verbatim</i>
-│           └── spec-v1.txt    <i>V1 examples — what must not frame</i>
+│           ├── spec-v1.txt    <i>V1 examples — what must not frame</i>
+│           └── <b>fuzz/</b>          <i>inputs a fuzzer crashed on — regression seeds</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -105,12 +107,13 @@
       <tr>
         <td class="k"><a href="pkg-protocol.html">internal/protocol/</a></td>
         <td class="k">protocol</td>
-        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
         <td>The MYLAPS V2 wire format in both directions, with no I/O in it: framing on the
             <code>@$</code> terminator under a size bound, the envelope and records read by key
             name, the acknowledgements written back, and a taxonomy that says whether a failure
             costs nothing, one message, or the connection. Every worked example in the manual is
-            pinned field by field; the fuzz test is the last part still ahead.</td>
+            pinned field by field, and four fuzz targets assert the invariants over input
+            nobody chose. Phase&nbsp;1 complete.</td>
       </tr>
     </tbody>
   </table>
@@ -278,6 +281,9 @@ make check
 
 <i># or one at a time</i>
 make fmt · make vet · make tidy · make test · make cross
+
+<i># search for new crashes — not part of check, see below</i>
+make fuzz FUZZTIME=5m
 
 <i># build for this machine, and use it</i>
 make build

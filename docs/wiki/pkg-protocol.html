@@ -36,7 +36,7 @@
     tested without a network.
   </p>
   <div class="meta">
-    <span><b>Status</b> reads, writes and classifies; table tests and fuzzing outstanding</span>
+    <span><b>Status</b> complete — Phase 1's eight parts are done</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/protocol</span>
     <span><b>Files</b> framing.go, parse.go, encode.go, severity.go</span>
     <span><b>Coverage</b> 100% of statements</span>
@@ -318,10 +318,19 @@
       something never sent, leaving the real message unacknowledged and resent.
     </p>
     <p>
-      That is also why it is echoed without validation: it came from a split on <code>@</code>, so
-      it cannot contain one, and cannot break the frame it is written into. Refusing to
-      acknowledge would be the more dangerous choice, because the sender's only answer to silence
-      is to send it again.
+      It is checked for every structural character before it goes out, and that check exists
+      because the first version of it was wrong. It looked only for <code>@</code>, reasoning that
+      a number came from a split on <code>@</code> and so could not contain one — true, and beside
+      the point. A number beginning with <code>$</code> completes the terminator using the
+      separator in front of it: <code>AckPassing("$")</code> produced
+      <code>name@AckPassing@$@$</code>, which frames as two messages. The fuzz test found it in a
+      second, and its minimised input is now a permanent seed.
+    </p>
+    <p>
+      Refusing to acknowledge does leave the sender retrying, which is a real cost rather than one
+      to argue away. It is still the better of the two: a corrupt frame desynchronises the far
+      end's parser as well, and a message number carrying a structural character means something
+      upstream has already gone wrong.
     </p>
   </div>
 </section>
@@ -438,6 +447,42 @@
     every field of every record, each case carrying the printed page it came from so a failure
     names a page rather than a line of Go.
   </p>
+  <p>
+    <code>fuzz_test.go</code> holds four targets, seeded from both corpus files. They assert more
+    than the absence of a panic, because "did not crash" is satisfied by a parser that silently
+    drops half its input:
+  </p>
+  <ul class="plain">
+    <li><b><code>FuzzScanMessages</code></b> — no framed token may contain the terminator, which
+        would mean the cut landed in the wrong place, and the scanner may not return more bytes
+        than it was given.</li>
+    <li><b><code>FuzzParseMessage</code></b> — a round trip: rejoining the three parts on the
+        separator must reproduce the input exactly.</li>
+    <li><b><code>FuzzParseRecord</code></b> — nothing is silently lost. Every pair that went in
+        comes back under its own key, and the key count equals the pair count.</li>
+    <li><b><code>FuzzEncodeThenParse</code></b> — over arbitrary names and message numbers,
+        anything the encoder agrees to produce must frame as exactly one message and decode back
+        to what went in.</li>
+  </ul>
+  <p class="note">
+    Run them with <code>make fuzz</code>, or <code>make fuzz FUZZTIME=5m</code>. Plain
+    <code>go test</code> executes the seeds only, which costs nothing and is what CI does.
+  </p>
+
+  <div class="callout trap">
+    <span class="label">Trap · "it never panicked" is a low bar</span>
+    <p>
+      For arbitrary bytes there is no correct parse, so the obvious property is that nothing
+      crashes. A parser that returned an empty record for every input would satisfy that
+      completely.
+    </p>
+    <p>
+      The properties above are the ones with teeth, and the last of them earned its place
+      immediately: it produced <code>AckPassing("$")</code> within a second and showed that the
+      result frames as two messages, in code that had already been reviewed and whose safety had
+      been argued for in writing.
+    </p>
+  </div>
 
   <div class="callout trap">
     <span class="label">Trap · a golden file the program wrote itself</span>
@@ -492,9 +537,10 @@
         last one carries a two-digit year, so whatever does it will have to decide what century
         <code>d=99</code> is in. That interpretation has no home yet; it needs to know what the
         store wants, which is Phase&nbsp;3.</li>
-    <li><b>A fuzz test.</b> <span class="tag planned">part 8</span> The corpus is the vendor's own
-        examples: well-formed input written by the people who defined the format. Nothing
-        adversarial has been near this code.</li>
+    <li><b>Fuzzing runs on demand, not in CI.</b> <code>make check</code> executes the seed corpus
+        — including every input a fuzzer has crashed on — but does not search. Whether a bounded
+        campaign belongs in CI is open; fuzzing is unbounded, so its duration is a choice, and a
+        check that sometimes fails for want of time is one people learn to ignore.</li>
     <li><b>Nothing enforces that a caller consults <code>SeverityOf</code>.</b> The taxonomy says
         what a failure costs; it cannot make the connection handler act on it. The rule that a
         malformed message must go <em>unacknowledged</em> lives in Phase&nbsp;2's handler, where

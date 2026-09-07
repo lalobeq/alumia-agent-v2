@@ -27,26 +27,34 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>21 of 52 parts · Phase 1 of 7</span></div>
-    <div class="bar lg"><i style="width:40%"></i></div>
+    <div class="row"><b>Overall</b><span>22 of 52 parts · Phase 2 of 7</span></div>
+    <div class="bar lg"><i style="width:42%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 1 · part 22 — the fuzz test</h3>
+    <h3>Phase 2 · part 23 — the listener</h3>
     <p>
-      <b>Every worked example in the manual is now pinned field by field.</b> Twenty-four messages,
-      each transcribed by hand from the document rather than captured from a run, and each carrying
-      the printed page it came from so a failure names a page rather than a line of Go. The table
-      is checked against the corpus by position as well as by count, because a table that silently
-      covers less than it appears to is worse than no table.
+      <b>Phase 1 is done and its gate is passed.</b> The codec reads the MYLAPS V2 wire format,
+      writes the acknowledgements, and says what each of its failures costs. All twenty-four worked
+      examples in the manual are pinned field by field; two hundred seeded permutations of a record
+      parse identically; and four fuzz targets have run tens of millions of executions without a
+      panic.
     </p>
     <p>
-      One part left, and it is the only one that will show this codec input nobody chose. Everything
-      it has seen so far was written by the people who defined the format — well-formed by
-      construction, and agreeable in exactly the way a fuzzer is not.
+      The gate is passed on that evidence, with two limits recorded rather than glossed:
+      <code>make check</code> runs the seed corpus but never searches, and every execution so far
+      happened on a Mac. The seeds are the half that guards regressions — including the input the
+      fuzzer crashed on, which is committed and runs on every <code>go test</code> forever.
+    </p>
+    <p>
+      Phase 2 puts the codec behind a socket, and the shape of the work changes with it. Everything
+      so far was a pure function of its input and could be tested without a network. From here
+      there are goroutines, deadlines, half-open connections and a peer that can vanish
+      mid-message — and the gate is a list of ways to be broken rather than a list of things to do.
+      It starts with bind and accept, one goroutine per connection.
     </p>
   </div>
 </section>
@@ -85,13 +93,14 @@
     <p class="teaches">Teaches: configuration that reports every problem at once; that cross-compiling is not testing.</p>
   </div>
 
-  <div class="phase-block current">
+  <div class="phase-block">
     <div class="phase-head">
-      <span class="n">01</span><h3>Protocol codec</h3><span class="pct">7 / 8</span>
+      <span class="n">01</span><h3>Protocol codec</h3><span class="pct">8 / 8</span>
     </div>
-    <div class="bar"><i style="width:88%"></i></div>
+    <div class="bar"><i style="width:100%"></i></div>
     <p class="gate"><b>Gate:</b> table tests over the specification's own worked examples; fields
-      shuffled within a record parse identically; a fuzz test that never panics.</p>
+      shuffled within a record parse identically; a fuzz test that never panics.
+      <span class="tag done">passed 7 Sep 2026</span></p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>Read the V2 specification; extract its worked examples verbatim</li>
       <li class="done"><span class="dot"></span>Framing — finding message boundaries in a byte stream</li>
@@ -100,12 +109,12 @@
       <li class="done"><span class="dot"></span>Encoding the agent → T&amp;S direction, including acknowledgements</li>
       <li class="done"><span class="dot"></span>Table tests pinned to the vendor document</li>
       <li class="done"><span class="dot"></span>Field-shuffle test — key order is not guaranteed</li>
-      <li><span class="dot"></span>Fuzz test, with any crash saved as a regression seed</li>
+      <li class="done"><span class="dot"></span>Fuzz test, with any crash saved as a regression seed</li>
     </ul>
     <p class="teaches">Teaches: parsing something you cannot see; designing an error taxonomy.</p>
   </div>
 
-  <div class="phase-block">
+  <div class="phase-block current">
     <div class="phase-head">
       <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">0 / 7</span>
     </div>
@@ -403,11 +412,20 @@
         It identifies a message to its sender and has no arithmetic meaning to us. Parsing it to an
         integer and rendering it back would turn <code>007</code> into <code>7</code> — an
         acknowledgement for something that was never sent, which leaves the real message
-        unacknowledged and resent every 20 seconds for as long as the connection lasts. The same
-        reasoning makes it safe to echo without validation: it came from a split on <code>@</code>,
-        so it cannot contain one, and therefore cannot break the frame it is written into.
-        Refusing to acknowledge would be the more dangerous choice, since the sender's only
-        response to silence is to send it again.
+        unacknowledged and resent every 20 seconds for as long as the connection lasts.
+      </p>
+      <p>
+        <b>Corrected 7 Sep, on evidence.</b> This decision originally went on to argue that the
+        number was therefore safe to echo <em>without</em> validation, because it came from a split
+        on <code>@</code> and so could not contain one. That was true and beside the point:
+        <code>@</code> is not the only way to break a frame. A number beginning with <code>$</code>
+        completes the terminator using the separator written in front of it, so
+        <code>AckPassing("$")</code> produced <code>name@AckPassing@$@$</code> — two messages where
+        one was meant. The fuzz test found it in a second. Every structural character is rejected
+        now, and the tension the old reasoning was trying to dissolve is real rather than absent:
+        refusing does leave the sender retrying. It is still the better of the two, because a
+        corrupt frame desynchronises the far end's parser as well, and a message number carrying
+        one of these characters means something upstream is already wrong.
       </p>
       <span class="stamp">7 Sep 2026</span>
     </div>
@@ -812,6 +830,44 @@
           naming the key, both values and the page. Removing a corpus message, adding one, and
           swapping two without changing the count were caught too — the last only because the
           table is pinned by position and not merely by length.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          <b>The fuzz tests, and a real bug in code that had already been reviewed and defended in
+          writing.</b> Four targets, seeded from the vendor corpus, asserting more than the absence
+          of a panic: no framed token may contain the terminator, the envelope must rejoin to
+          exactly what went in, every pair a record accepts must come back out under its own key,
+          and anything the encoder agrees to produce must frame as one message and decode back
+          unchanged.
+          <br><br>
+          That last one failed in about a second. <code>AckPassing("$")</code> emits
+          <code>name@AckPassing@$@$</code>, which frames as two messages: a number beginning with
+          <code>$</code> completes the terminator using the separator written in front of it. The
+          check it slipped past looked only for <code>@</code>, on the argument — written into this
+          document as a decision — that a number came from a split on <code>@</code> and so could
+          not contain one. True, and beside the point, because <code>@</code> is not the only way
+          to break a frame. Every structural character is rejected now, the decision above is
+          corrected rather than quietly amended, and the minimised input sits in
+          <code>testdata/fuzz/</code> where plain <code>go test</code> runs it forever.
+          <br><br>
+          After the fix: roughly 28 million executions across the four targets with no further
+          failure. <code>make fuzz</code> was added for on-demand searching and deliberately kept
+          out of <code>make check</code> — fuzzing is unbounded, so its duration is a choice rather
+          than a fact, and a check that sometimes fails for want of time is one people learn to
+          ignore. The seed corpus runs in <code>check</code> regardless, which is the half that
+          guards regressions.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          <b>Phase 1 gate passed, on the evidence.</b> Table tests over every worked example the
+          manual prints, field by field; a record parsed identically across two hundred seeded
+          permutations and the reversed order; four fuzz targets clean over roughly 28 million
+          executions. Recorded with its limits rather than without them: CI runs the seed corpus
+          and never searches, and nothing has executed anywhere but a Mac. Phase 2 is current.
         </td>
       </tr>
     </tbody>
