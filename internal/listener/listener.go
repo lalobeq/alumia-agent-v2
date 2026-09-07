@@ -20,6 +20,14 @@ import (
 // either way, so a handler never has to.
 type Handler func(ctx context.Context, conn net.Conn)
 
+// MaxConnections bounds how many connections are served at once, across every
+// listener. The per-message cap in internal/protocol bounds what one connection
+// holds; without this, nothing bounds how many connections there are, and a
+// peer that reconnects in a loop exhausts memory a few hundred kilobytes at a
+// time. Sixty-four is far more than the handful of exporters a venue runs, and
+// puts the worst case near 16MB.
+const MaxConnections = 64
+
 // Server holds the bound sockets. Binding happens in Bind so that a port
 // already in use is reported while somebody is still watching, rather than
 // after the process has claimed to be running.
@@ -28,6 +36,7 @@ type Server struct {
 	log     *slog.Logger
 	sources []config.Source
 	lns     []net.Listener
+	slots   chan struct{}
 }
 
 // Bind opens every configured listener, or none.
@@ -45,7 +54,12 @@ func Bind(sources []config.Source, h Handler, log *slog.Logger) (*Server, error)
 		log = slog.Default()
 	}
 
-	s := &Server{handler: h, log: log, sources: sources}
+	s := &Server{
+		handler: h,
+		log:     log,
+		sources: sources,
+		slots:   make(chan struct{}, MaxConnections),
+	}
 	for _, src := range sources {
 		ln, err := net.Listen("tcp", src.Listen)
 		if err != nil {
@@ -138,9 +152,24 @@ func (s *Server) accept(ctx context.Context, wg *sync.WaitGroup, ln net.Listener
 		}
 		delay = 0
 
+		// Refusing is better than queueing: a peer that is told no reconnects,
+		// whereas one left waiting holds a socket here and learns nothing. The
+		// slot is taken before the goroutine starts, so the count cannot drift
+		// above the limit under a burst.
+		select {
+		case s.slots <- struct{}{}:
+		default:
+			s.log.Warn("refusing a connection, already at the limit",
+				"listener", name, "peer", conn.RemoteAddr().String(),
+				"limit", MaxConnections)
+			conn.Close()
+			continue
+		}
+
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() { <-s.slots }()
 			defer conn.Close()
 			// Closing the listener does nothing to a handler already blocked
 			// reading from a peer that has gone quiet. Without this the wait at

@@ -14,7 +14,10 @@ import (
 	"github.com/lalobeq/alumia-agent-v2/internal/config"
 )
 
-const settle = 2 * time.Second
+// Generous on purpose. Every use is an upper bound on "did this finish at
+// all", so a larger value only ever delays reporting a genuine hang, while a
+// tight one turns a loaded machine into a failure.
+const settle = 5 * time.Second
 
 func sources(addrs ...string) []config.Source {
 	s := make([]config.Source, len(addrs))
@@ -316,6 +319,7 @@ func quietServer(ln net.Listener) *Server {
 		log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		sources: sources("fake"),
 		lns:     []net.Listener{ln},
+		slots:   make(chan struct{}, MaxConnections),
 	}
 }
 
@@ -384,7 +388,10 @@ func TestShutdownDoesNotWaitOutABackoff(t *testing.T) {
 	cancel()
 	mustFinish(t, done, "Serve cancelled during a backoff")
 
-	if waited := time.Since(start); waited > 250*time.Millisecond {
+	// The backoff in flight is 640ms. The threshold is well under it and
+	// well over any plausible scheduling delay, so the test distinguishes
+	// the two without depending on the machine being idle.
+	if waited := time.Since(start); waited > 400*time.Millisecond {
 		t.Errorf("shutdown took %v — it sat out the backoff instead of cancelling it", waited)
 	}
 }
