@@ -38,9 +38,13 @@ const structural = fieldSep + pairSep + "$"
 // the message to the sender, so "007" and "7" are not interchangeable, and
 // nothing here needs its value — only its bytes, to hand back.
 func (m Message) Records() ([]Record, string, error) {
+	// Unsupported rather than malformed: an AckPing is valid V2, perfectly
+	// readable, and simply not a thing records can be taken out of. Calling it
+	// malformed would put a well-formed message in the category that means the
+	// sender got it wrong.
 	if m.Function != FuncPassing && m.Function != FuncMarker {
 		return nil, "", fmt.Errorf("%w: %q carries no records and no message number",
-			ErrMalformed, m.Function)
+			ErrUnsupported, m.Function)
 	}
 	if len(m.Data) < 2 {
 		return nil, "", fmt.Errorf("%w: %s needs at least one record and a message number, got %d data fields",

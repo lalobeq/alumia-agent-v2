@@ -1,7 +1,6 @@
 package protocol
 
 import (
-	"errors"
 	"strings"
 	"testing"
 )
@@ -166,16 +165,19 @@ func TestMessageRecordsRejections(t *testing.T) {
 	tests := []struct {
 		name string
 		in   string
+		want Severity
 	}{
-		{"a function with no records", "Test@AckPing"},
+		// A well-formed message that records cannot be taken out of. The sender
+		// did nothing wrong, so this is not the sender's fault.
+		{"a function with no records", "Test@AckPing", Unsupported},
 		// Data here would split into a record and a number perfectly well. Only
 		// the function name says it must not be read that way, so this is the
 		// case that actually exercises the check.
-		{"a function that is not Passing or Marker", "Test@Frobnicate@c=1@1016"},
-		{"a Passing with no data at all", "10KM@Passing"},
-		{"a Passing with a number but no record", "10KM@Passing@1016"},
-		{"a Passing with an empty message number", "10KM@Passing@c=1@"},
-		{"a Passing whose record is malformed", "10KM@Passing@c=1|garbage@1016"},
+		{"a function that is not Passing or Marker", "Test@Frobnicate@c=1@1016", Unsupported},
+		{"a Passing with no data at all", "10KM@Passing", Malformed},
+		{"a Passing with a number but no record", "10KM@Passing@1016", Malformed},
+		{"a Passing with an empty message number", "10KM@Passing@c=1@", Malformed},
+		{"a Passing whose record is malformed", "10KM@Passing@c=1|garbage@1016", Malformed},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -183,8 +185,12 @@ func TestMessageRecordsRejections(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParseMessage(%q): %v", tc.in, err)
 			}
-			if _, _, err := m.Records(); !errors.Is(err, ErrMalformed) {
-				t.Errorf("Records() err = %v, want ErrMalformed", err)
+			_, _, err = m.Records()
+			if err == nil {
+				t.Fatalf("Records() = nil error, want %v", tc.want)
+			}
+			if got := SeverityOf(err); got != tc.want {
+				t.Errorf("SeverityOf(%v) = %v, want %v", err, got, tc.want)
 			}
 		})
 	}
