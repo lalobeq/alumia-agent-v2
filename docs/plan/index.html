@@ -27,7 +27,7 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>36 of 52 parts · Phase 3 of 7</span></div>
+    <div class="row"><b>Overall</b><span>36 of 52 parts · Phase 4 of 7</span></div>
     <div class="bar lg"><i style="width:69%"></i></div>
   </div>
 </header>
@@ -35,28 +35,26 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 3 · all seven parts done — the gate is the question</h3>
+    <h3>Phase 4 · part 37 — the payload shape</h3>
     <p>
-      <b>The outbox is finished.</b> Durable pragmas on every pooled connection, events named by
-      their content so a resend is a no-op, batches appended in one transaction, claimed oldest
-      first with no in-flight state to get stuck, delivered rows pruned and undelivered ones never.
-      A child process is killed mid-write eight times over and the survivors form an unbroken
-      prefix ending on a batch boundary every time.
+      <b>Phase 3 is done and its gate is passed.</b> The outbox opens under durable pragmas on
+      every pooled connection, names events by their content so a resend is a no-op, appends a
+      batch in one transaction, hands them out oldest first with no in-flight state to get stuck,
+      and prunes what has been delivered while never touching what has not. A writer killed
+      mid-write eight times over leaves an unbroken prefix ending on a batch boundary, and
+      <code>make check</code> proves that test is capable of failing.
     </p>
     <p>
-      And <code>make check</code> now proves that test can fail. Under a build tag the writer
-      commits each record on its own instead of the batch as a transaction, and the crash
-      assertions are required to go red; if they pass, the target says the assertions are not
-      reaching what they describe. The break is in the store, not in the test — a canary that
-      weakened an assertion would prove nothing.
-    </p>
-    <p>
-      <b>The gate is weaker than it reads, and that is the finding of this phase.</b> Setting
+      Recorded with its limit, which is the sharpest one this project has met.
       <code>synchronous=OFF</code> — no flush to disk at all — passes the entire crash test, every
       round and every assertion, because a dying process does not lose the operating system's page
-      cache. <code>kill -9</code> establishes atomicity, recovery and that replay duplicates
-      nothing. It says nothing whatever about whether a commit reached the platter, and nothing
-      here removes power from a machine.
+      cache. The gate establishes atomicity, recovery and that replay duplicates nothing. It says
+      nothing about whether a commit reached the platter, and nothing here removes power from a
+      machine. Everything also ran on a Mac.
+    </p>
+    <p>
+      Phase 4 sends passings on. It starts with the payload shape — one struct, kept cheap to
+      change, because the server it has to satisfy does not exist yet either.
     </p>
   </div>
 </section>
@@ -136,13 +134,14 @@
     <p class="teaches">Teaches: TCP servers; watchdogs; building a fake that cannot flatter you.</p>
   </div>
 
-  <div class="phase-block current">
+  <div class="phase-block">
     <div class="phase-head">
       <span class="n">03</span><h3>Durable store</h3><span class="pct">7 / 7</span>
     </div>
     <div class="bar"><i style="width:100%"></i></div>
     <p class="gate"><b>Gate:</b> <code>kill -9</code> mid-write; on restart nothing committed is
-      lost and nothing is duplicated.</p>
+      lost and nothing is duplicated.
+      <span class="tag done">passed 8 Sep 2026</span></p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>SQLite schema, WAL mode, fsync on commit</li>
       <li class="done"><span class="dot"></span>Event identity derived from content, not generated per parse</li>
@@ -155,7 +154,7 @@
     <p class="teaches">Teaches: crash safety; write-ahead logging; content-derived identity.</p>
   </div>
 
-  <div class="phase-block">
+  <div class="phase-block current">
     <div class="phase-head">
       <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">0 / 7</span>
     </div>
@@ -1381,6 +1380,31 @@
           <br><br>
           The tagged files compile into nothing during an ordinary build, and <code>go vet</code>
           is clean both with and without the tag.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          <b>Phase 3 gate passed, on the evidence.</b> A writer killed mid-write eight times over,
+          each round reopening the outbox the killed process left behind: about four thousand
+          events survive, forming an unbroken prefix ending on a batch boundary every time, and
+          replaying the whole sequence afterwards adds not one row. <code>make check</code> runs a
+          canary that requires those assertions to fail against a deliberately broken store, so
+          they are known to be capable of failing rather than merely observed to pass.
+          <br><br>
+          Recorded with its limit, and this is the sharpest limit this project has met.
+          <b><code>synchronous=OFF</code> passes the entire crash test.</b> No flush to disk
+          whatsoever, every round green. A dying process does not lose the operating system's page
+          cache, so what SQLite did or did not commit to the platter makes no difference to what
+          survives a <code>kill -9</code>. The gate establishes transaction atomicity, recovery
+          from a killed writer, and that replay duplicates nothing — all real and all now guarded.
+          It does not establish durability, which needs power removed from a machine.
+          <br><br>
+          And everything ran on a Mac. The Windows evidence this project holds is still only what
+          the Phase 0 gate produces in CI, which exercises the config surface and touches neither a
+          socket nor a database file.
+          <br><br>
+          Phase 4 is current: sending the passings on.
         </td>
       </tr>
     </tbody>
