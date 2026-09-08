@@ -27,32 +27,33 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>28 of 52 parts · Phase 2 of 7</span></div>
-    <div class="bar lg"><i style="width:54%"></i></div>
+    <div class="row"><b>Overall</b><span>29 of 52 parts · Phase 3 of 7</span></div>
+    <div class="bar lg"><i style="width:56%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 2 · part 29 — clean under <code>-race</code>, and the gate</h3>
+    <h3>Phase 3 · part 30 — the SQLite schema, WAL mode, fsync on commit</h3>
     <p>
-      <b>Every fault in the gate now has a drill.</b> A reset part-way through a Passing, a peer
-      that closes its writing side but is still owed an answer, four kilobytes of noise, eight
-      things shaped like the protocol and wrong in different ways, a message one terminator short,
-      two exporters live at once with their traffic interleaved, and one peer resetting while
-      another is mid-conversation.
+      <b>Phase 2 is done and its gate is passed.</b> The agent binds, accepts under a connection
+      cap, reads under a deadline keyed to silence, holds a real V2 conversation, and survives a
+      reset mid-message, a half-open socket, four kilobytes of noise, structured nonsense,
+      truncation, and two exporters at once — each drill ending by proving it is still serving
+      rather than merely un-crashed. Clean under the race detector across twenty runs of the drills
+      and five of the package.
     </p>
     <p>
-      What makes them drills rather than smoke tests is that each ends by proving the agent still
-      <em>works</em> — a fresh exporter dialling in and completing a whole conversation. Without
-      that a drill passes just as happily when the agent has quietly stopped accepting, which is
-      not theoretical: making the listener shut down as a connection ends leaves the whole suite
-      green apart from five drills, every one failing at that dial.
+      What the gate does <em>not</em> say: the race detector reports the races it observes on the
+      paths a test actually took, which is not the same as their absence. And every one of those
+      runs was on a Mac. Windows evidence is still only what CI produces at the Phase&nbsp;0 gate.
     </p>
     <p>
-      The last part is the race detector, and the evidence is already in: twenty runs of the drills
-      and five of the whole package, clean. Whether that clears the gate is the author's call.
+      Phase 3 is the part the sentence at the top of this page is about. Until now the sink has
+      been a parameter and "durable" a promise nothing was keeping; the acknowledgement is already
+      wired to it, so what arrives now is the disk behind that promise. It begins with the schema,
+      write-ahead logging, and an fsync that actually happens before a commit returns.
     </p>
   </div>
 </section>
@@ -112,13 +113,14 @@
     <p class="teaches">Teaches: parsing something you cannot see; designing an error taxonomy.</p>
   </div>
 
-  <div class="phase-block current">
+  <div class="phase-block">
     <div class="phase-head">
-      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">6 / 7</span>
+      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">7 / 7</span>
     </div>
-    <div class="bar"><i style="width:86%"></i></div>
+    <div class="bar"><i style="width:100%"></i></div>
     <p class="gate"><b>Gate:</b> survives abrupt close, half-open socket, garbage, truncation and
-      two clients at once — under the race detector.</p>
+      two clients at once — under the race detector.
+      <span class="tag done">passed 7 Sep 2026</span></p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>Listener: bind, accept, one goroutine per connection</li>
       <li class="done"><span class="dot"></span>Connection handler with bounded reads — a client must not be able to exhaust memory</li>
@@ -126,12 +128,12 @@
       <li class="done"><span class="dot"></span>The acknowledgement path — and why it is not optional</li>
       <li class="done"><span class="dot"></span>A fake T&amp;S exporter that dials in and misbehaves on demand</li>
       <li class="done"><span class="dot"></span>Fault drills: abrupt close, half-open, garbage, truncation, two clients</li>
-      <li><span class="dot"></span>Clean under <code>-race</code></li>
+      <li class="done"><span class="dot"></span>Clean under <code>-race</code></li>
     </ul>
     <p class="teaches">Teaches: TCP servers; watchdogs; building a fake that cannot flatter you.</p>
   </div>
 
-  <div class="phase-block">
+  <div class="phase-block current">
     <div class="phase-head">
       <span class="n">03</span><h3>Durable store</h3><span class="pct">0 / 7</span>
     </div>
@@ -1091,6 +1093,26 @@
           connections share nothing and would give the race detector nothing to look at. Twenty
           runs of the drills and five of the whole package under <code>-race</code> are clean, as
           is the module.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          <b>Phase 2 gate passed, on the evidence.</b> All five faults it names have drills behind
+          them — abrupt close, half-open socket, garbage, truncation, two clients at once — and
+          every drill ends by proving the agent is still serving rather than merely un-crashed.
+          Twenty runs of the drills and five of the whole package under <code>-race</code>, plus
+          the module, all clean.
+          <br><br>
+          Recorded with its limits, as Phase 1's was. The race detector reports the races it
+          observes on the paths a test actually took, which is not the same thing as their absence;
+          a drill that never schedules two goroutines the wrong way round proves nothing about the
+          ordering it did not try. And every one of these runs was on a Mac. The only Windows
+          evidence this project holds is still what the Phase&nbsp;0 gate produces in CI, which
+          exercises the config surface and not a single socket.
+          <br><br>
+          Phase 3 is current: the disk behind the promise the acknowledgement path is already
+          making.
         </td>
       </tr>
     </tbody>
