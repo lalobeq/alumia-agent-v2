@@ -27,33 +27,32 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>27 of 52 parts · Phase 2 of 7</span></div>
-    <div class="bar lg"><i style="width:52%"></i></div>
+    <div class="row"><b>Overall</b><span>28 of 52 parts · Phase 2 of 7</span></div>
+    <div class="bar lg"><i style="width:54%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 2 · part 28 — the fault drills</h3>
+    <h3>Phase 2 · part 29 — clean under <code>-race</code>, and the gate</h3>
     <p>
-      <b>Something now dials in and talks to the agent for real.</b> The fake exporter opens a
-      connection, completes the handshake, sends passings and markers and pings, and checks every
-      answer — the first time the listener and the codec have run together rather than beside each
-      other.
+      <b>Every fault in the gate now has a drill.</b> A reset part-way through a Passing, a peer
+      that closes its writing side but is still owed an answer, four kilobytes of noise, eight
+      things shaped like the protocol and wrong in different ways, a message one terminator short,
+      two exporters live at once with their traffic interleaved, and one peer resetting while
+      another is mid-conversation.
     </p>
     <p>
-      It reads <em>literal bytes</em> and never touches the codec, which is the point rather than a
-      detail. A fake that framed our answers with our own framer would agree with us by
-      construction: get the terminator wrong and both sides get it wrong together. And its
-      comparison returns an error rather than calling <code>Fatal</code>, so a test can point it at
-      a server answering wrongly and require it to notice — a fake whose assertion always succeeds
-      is worse than no fake, because it makes a green suite mean nothing.
+      What makes them drills rather than smoke tests is that each ends by proving the agent still
+      <em>works</em> — a fresh exporter dialling in and completing a whole conversation. Without
+      that a drill passes just as happily when the agent has quietly stopped accepting, which is
+      not theoretical: making the listener shut down as a connection ends leaves the whole suite
+      green apart from five drills, every one failing at that dial.
     </p>
     <p>
-      What remains is the gate itself: abrupt close, half-open socket, garbage, truncation, two
-      clients at once, all under the race detector. The fake can already do each of those; the
-      drills are the part that requires the agent to survive them.
+      The last part is the race detector, and the evidence is already in: twenty runs of the drills
+      and five of the whole package, clean. Whether that clears the gate is the author's call.
     </p>
   </div>
 </section>
@@ -115,9 +114,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">5 / 7</span>
+      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">6 / 7</span>
     </div>
-    <div class="bar"><i style="width:71%"></i></div>
+    <div class="bar"><i style="width:86%"></i></div>
     <p class="gate"><b>Gate:</b> survives abrupt close, half-open socket, garbage, truncation and
       two clients at once — under the race detector.</p>
     <ul class="parts">
@@ -126,7 +125,7 @@
       <li class="done"><span class="dot"></span>Idle watchdog keyed to <em>silence</em>, not to message length</li>
       <li class="done"><span class="dot"></span>The acknowledgement path — and why it is not optional</li>
       <li class="done"><span class="dot"></span>A fake T&amp;S exporter that dials in and misbehaves on demand</li>
-      <li><span class="dot"></span>Fault drills: abrupt close, half-open, garbage, truncation, two clients</li>
+      <li class="done"><span class="dot"></span>Fault drills: abrupt close, half-open, garbage, truncation, two clients</li>
       <li><span class="dot"></span>Clean under <code>-race</code></li>
     </ul>
     <p class="teaches">Teaches: TCP servers; watchdogs; building a fake that cannot flatter you.</p>
@@ -1069,6 +1068,29 @@
           finished — a drill using that would be testing politeness. No test distinguishes the two,
           and that is the finding rather than a gap: the agent loses that one connection and
           carries on either way, which is what surviving both means.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          The fault drills, which are the gate written as tests: a reset part-way through a
+          Passing, a half-open socket still owed an acknowledgement, four kilobytes of noise, eight
+          things shaped like the protocol and wrong in different ways, a message one terminator
+          short, two exporters live at once with interleaved traffic, and one peer resetting while
+          another is mid-conversation.
+          <br><br>
+          <b>Every drill ends by proving the agent still works</b>, not merely that it did not
+          crash — a fresh exporter dials in and completes a whole conversation. That distinction
+          carries the whole part: a drill without it passes just as happily when the agent has
+          quietly stopped accepting connections or wedged every remaining goroutine, which are
+          exactly the failures a run without a panic says nothing about. Falsifying it showed the
+          same thing from the other side: making the listener shut down as a connection ends leaves
+          the entire suite green apart from five drills, every one of them failing at that dial.
+          <br><br>
+          Two clients <em>at once</em> rather than one after the other, because sequential
+          connections share nothing and would give the race detector nothing to look at. Twenty
+          runs of the drills and five of the whole package under <code>-race</code> are clean, as
+          is the module.
         </td>
       </tr>
     </tbody>

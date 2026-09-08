@@ -37,7 +37,7 @@
     nothing about sockets.
   </p>
   <div class="meta">
-    <span><b>Status</b> a working conversation, driven end to end by a fake exporter</span>
+    <span><b>Status</b> drilled against every fault in the Phase 2 gate</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/listener</span>
     <span><b>Files</b> listener.go, conn.go, idle.go</span>
     <span><b>Coverage</b> 99.1% of statements</span>
@@ -341,6 +341,49 @@
 </section>
 
 <section>
+  <h2>The fault drills</h2>
+  <p>
+    <code>drills_test.go</code>. The Phase&nbsp;2 gate is a list of ways to be broken rather than a
+    list of things to build, and this is that list.
+  </p>
+
+  <div class="callout rule">
+    <span class="label">Every drill ends by proving the agent still works</span>
+    <p>
+      <code>stillServing</code> dials a fresh exporter and completes a whole conversation. Without
+      it a drill passes just as happily when the agent has quietly stopped accepting connections
+      or wedged every remaining goroutine — which are the failures that matter, and the ones a
+      run without a panic says nothing about.
+    </p>
+    <p>
+      That is not theoretical: making the listener shut down when a connection ends leaves the
+      whole suite green apart from five drills, all failing at that dial.
+    </p>
+  </div>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Drill</th><th>What it does</th><th>What must happen</th></tr></thead>
+    <tbody>
+      <tr><td>Abrupt close</td><td>A reset part-way through a Passing.</td><td>Nothing stored, that connection lost, the agent still serving.</td></tr>
+      <tr><td>Half-open</td><td>The peer closes its writing side but keeps reading.</td><td>The acknowledgement it is already owed still arrives.</td></tr>
+      <tr><td>Garbage</td><td>4KB of random bytes.</td><td>No reply, nothing stored, no wedge.</td></tr>
+      <tr><td>Structured nonsense</td><td>Eight things shaped like the protocol and wrong in different ways.</td><td>None answered, none stored — these reach the parser rather than dying at the boundary.</td></tr>
+      <tr><td>Truncation</td><td>A message one terminator short.</td><td>The connection goes; there is no resynchronisation marker to recover with.</td></tr>
+      <tr><td>Two at once</td><td>Two exporters live together, traffic interleaved, twenty passings each.</td><td>Every acknowledgement correct, every batch stored once.</td></tr>
+      <tr><td>One bad, one good</td><td>One peer resets mid-garbage while another is mid-conversation.</td><td>The good one notices nothing.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p class="note">
+    Two clients <em>at once</em> rather than one after the other: sequential connections share
+    nothing, so they would give the race detector nothing to look at. Twenty runs of the drills
+    and five of the whole package under <code>-race</code> are clean.
+  </p>
+</section>
+
+<section>
   <h2>Tests</h2>
   <p>
     <code>listener_test.go</code>, on real sockets bound to port <code>0</code>. Every shutdown
@@ -404,8 +447,6 @@
         messages holds its slot indefinitely and should — but nothing distinguishes that from a
         sender doing it to keep everyone else out. The connection cap is the only defence, and it
         is a blunt one.</li>
-    <li><b>The fault drills.</b> <span class="tag planned">part 6</span> Abrupt close, half-open
-        socket, garbage, truncation, two clients at once — which is the gate.</li>
   </ul>
 </section>
 

@@ -55,7 +55,8 @@
 │   │   ├── listener_test.go   <i>real sockets, and a listener that fails on demand</i>
 │   │   ├── conn_test.go       <i>loopback pairs, replies, and the log</i>
 │   │   ├── idle_test.go       <i>silence, slow arrivals, a peer that stops reading</i>
-│   │   └── exporter_test.go   <i>a fake T&amp;S that dials in and misbehaves</i>
+│   │   ├── exporter_test.go   <i>a fake T&amp;S that dials in and misbehaves</i>
+│   │   └── drills_test.go     <i>the gate: every way to be broken</i>
 │   └── <b>protocol/</b>
 │       ├── framing.go         <i>message boundaries in a byte stream</i>
 │       ├── parse.go           <i>envelope, and records read by key name</i>
@@ -132,7 +133,8 @@
             connection cap, and reads framed messages off each one under a deadline keyed to
             silence, and answers them. A Passing is acknowledged if and only if the sink it is
             handed to reports the data durable — which is the whole program in one branch. A fake
-            exporter drives the whole conversation end to end; the fault drills are what remain.</td>
+            exporter drives the whole conversation end to end, and the drills put it through every
+            fault in the Phase&nbsp;2 gate.</td>
       </tr>
     </tbody>
   </table>
