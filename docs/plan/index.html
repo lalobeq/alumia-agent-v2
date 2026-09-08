@@ -22,36 +22,36 @@
     <span><b>Developed on</b> macOS</span>
     <span><b>Module</b> github.com/lalobeq/alumia-agent-v2</span>
     <span><b>Binary</b> alumia-relay-agent</span>
-    <span><b>Updated</b> 7 Sep 2026</span>
+    <span><b>Updated</b> 8 Sep 2026</span>
     <a href="../wiki/index.html" class="out">Wiki &mdash; what the program is now &rarr;</a>
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>32 of 52 parts · Phase 3 of 7</span></div>
-    <div class="bar lg"><i style="width:62%"></i></div>
+    <div class="row"><b>Overall</b><span>33 of 52 parts · Phase 3 of 7</span></div>
+    <div class="bar lg"><i style="width:63%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 3 · part 33 — claim a batch, mark delivered, requeue what was not</h3>
+    <h3>Phase 3 · part 34 — retention: prune delivered, never prune undelivered</h3>
     <p>
-      <b>The disk behind the promise now exists.</b> <code>Append</code> writes a batch in one
-      transaction and returns nil only once every record in it is committed. That is the whole
-      point: a Passing carries up to a hundred records, and storing sixty while reporting success
-      would send an acknowledgement for forty passings that are not there — which Timing &amp;
-      Scoring would then never send again.
+      <b>Events go in and come out again.</b> <code>Claim</code> hands back the oldest undelivered
+      first, so a backlog drains in the order it arrived; <code>MarkDelivered</code> records what
+      the server took.
     </p>
     <p>
-      Content identity makes a <em>repeat</em> harmless and does nothing whatever for a partial
-      success reported as a complete one. The two mechanisms cover different failures and neither
-      substitutes for the other.
+      The part's own title says "requeue what was not", and the answer turned out to be that
+      requeueing is <em>not an operation</em>. A claim that has to be released is a row that can
+      get stuck: mark rows in flight, die before delivering or releasing, and they are invisible to
+      the next run — a passing that never uploads with nothing reporting it. With no in-flight
+      state, a row that was never marked is simply still queued, and a crash costs a repeated
+      upload instead. The server tolerates that anyway, because delivery is at-least-once.
     </p>
     <p>
-      Next is the other end of the outbox: claiming a batch to upload, marking what was placed, and
-      requeueing what was not. The listener's sink is still a parameter until <code>main</code>
-      wires these together, which is where "durable" stops being a promise nothing is keeping.
+      Next is retention, which is the same asymmetry seen from the other end: delivered rows may be
+      pruned, undelivered ones may never be, whatever the disk looks like.
     </p>
   </div>
 </section>
@@ -133,16 +133,16 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">03</span><h3>Durable store</h3><span class="pct">3 / 7</span>
+      <span class="n">03</span><h3>Durable store</h3><span class="pct">4 / 7</span>
     </div>
-    <div class="bar"><i style="width:43%"></i></div>
+    <div class="bar"><i style="width:57%"></i></div>
     <p class="gate"><b>Gate:</b> <code>kill -9</code> mid-write; on restart nothing committed is
       lost and nothing is duplicated.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>SQLite schema, WAL mode, fsync on commit</li>
       <li class="done"><span class="dot"></span>Event identity derived from content, not generated per parse</li>
       <li class="done"><span class="dot"></span>Append — the write that must complete before any acknowledgement</li>
-      <li><span class="dot"></span>Claim a batch, mark delivered, requeue what was not</li>
+      <li class="done"><span class="dot"></span>Claim a batch, mark delivered, requeue what was not</li>
       <li><span class="dot"></span>Retention: prune delivered, never prune undelivered</li>
       <li><span class="dot"></span>The crash test — kill it mid-write, repeatedly</li>
       <li><span class="dot"></span>A deliberately broken build, to prove the crash test can fail</li>
@@ -539,6 +539,30 @@
         Windows is less proven than the original&rsquo;s, and the crash test will run on a Mac.
       </p>
       <span class="stamp">7 Sep 2026</span>
+    </div>
+
+    <div class="d">
+      <h3>Claiming a batch sets no state, so requeueing is not an operation</h3>
+      <p>
+        <code>Claim</code> is a read. There is no in-flight column, no lease, nothing to release.
+        An event that was never marked delivered is still undelivered, so the next claim returns
+        it, and "requeue what was not" — which is how this part was written down — turns out not to
+        need any code at all.
+      </p>
+      <p>
+        The alternative is worse in a specific way. A claim that has to be released is a row that
+        can get stuck: mark rows in flight, die before delivering or releasing them, and they are
+        invisible to every later run. That is a passing which never uploads and which nothing
+        anywhere reports — the failure this program exists to prevent, introduced by the machinery
+        meant to manage it.
+      </p>
+      <p>
+        Without it, a crash between claiming and delivering costs a repeated upload. The server has
+        to tolerate that regardless, because delivery is at-least-once, and content-derived
+        identity makes the repeat cheap to recognise. Losing a passing and sending one twice are
+        not comparable mistakes.
+      </p>
+      <span class="stamp">8 Sep 2026</span>
     </div>
 
     <div class="d">
@@ -1249,6 +1273,28 @@
           test failed as intended. Three error paths in Append remain untested — preparing,
           executing and committing can all fail after a transaction has begun, and forcing that
           needs fault injection at the driver rather than a test.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          Claim and mark-delivered, and the discovery that the third thing this part names —
+          requeueing — should not exist. Recorded as a decision above: a claim that sets state is a
+          row that can get stuck, and an unmarked row is already queued.
+          <br><br>
+          Oldest first, so a backlog drains in arrival order instead of being stranded behind a
+          steady stream of new passings. Marking only writes where <code>delivered_at IS NULL</code>,
+          so a repeat does not move the timestamp: delivered means the first time it was placed.
+          <br><br>
+          One <code>UPDATE</code> per id inside one transaction rather than an <code>IN</code>
+          clause. SQLite caps host parameters at 999 by default, so an IN clause would fail exactly
+          when the agent is furthest behind and the batch is biggest — the moment it can least
+          afford it. A test marks fifteen hundred at once.
+          <br><br>
+          Four falsifications, all caught. The coverage that remains missing across this package is
+          one shape of thing: failures <em>inside</em> a transaction — preparing, executing,
+          committing, scanning a row. Forcing those needs fault injection at the driver rather than
+          a test, and the crash test in part 6 is where the behaviour is actually exercised.
         </td>
       </tr>
     </tbody>

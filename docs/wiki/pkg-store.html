@@ -38,10 +38,10 @@
     &ldquo;durable&rdquo; was a promise nothing was keeping.
   </p>
   <div class="meta">
-    <span><b>Status</b> opens, names and stores; delivery and retention are parts 4&ndash;5</span>
+    <span><b>Status</b> stores and delivers; retention and the crash test remain</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/store</span>
-    <span><b>Files</b> store.go, identity.go, append.go</span>
-    <span><b>Coverage</b> 93.5% of statements</span>
+    <span><b>Files</b> store.go, identity.go, append.go, deliver.go</span>
+    <span><b>Coverage</b> 91.1% of statements</span>
   </div>
 </header>
 
@@ -279,13 +279,60 @@ CREATE INDEX IF NOT EXISTS events_undelivered
 </section>
 
 <section>
+  <h2>Getting events out again</h2>
+  <div class="api">
+    <span class="sig">type <b>Event</b> struct { ID, Location, Function, Record string; Received time.Time }</span>
+    <span class="sig">func (s *Store) <b>Claim</b>(ctx context.Context, limit int) ([]Event, error)</span>
+    <span class="sig">func (s *Store) <b>MarkDelivered</b>(ctx context.Context, ids []string) error</span>
+    <span class="sig">func (s *Store) <b>Pending</b>(ctx context.Context) (int, error)</span>
+    <p class="role">Oldest first, so a backlog drains in the order it arrived rather than being
+      stranded behind a steady stream of new passings.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Claim is a read, and requeueing is not an operation</span>
+    <p>
+      There is deliberately no in-flight state. A claim that has to be released is a row that can
+      get stuck: if claiming marked rows and the process died before delivering or releasing them,
+      those rows would be invisible to the next run — a passing that never uploads, with nothing
+      anywhere reporting it.
+    </p>
+    <p>
+      So "requeue what was not delivered" is not a function. A row that was never marked is still
+      undelivered, and the next <code>Claim</code> returns it. A crash between claiming and
+      delivering costs a repeated upload instead, which the server has to tolerate anyway because
+      delivery is at-least-once, and which content-derived identity makes cheap to recognise.
+      Losing a passing and re-sending one are not comparable mistakes.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · an <code>IN</code> clause has a ceiling</span>
+    <p>
+      SQLite caps host parameters, 999 by default. Marking a batch with one <code>IN</code> clause
+      would therefore fail exactly when the agent is furthest behind and the batch is biggest —
+      the moment it can least afford it.
+    </p>
+    <p>
+      One <code>UPDATE</code> per id inside one transaction has no ceiling and is still atomic. A
+      test marks fifteen hundred at once.
+    </p>
+  </div>
+
+  <p class="note">
+    <code>MarkDelivered</code> only writes where <code>delivered_at IS NULL</code>, so marking
+    something twice does not move the timestamp. Delivered means the first time it was placed, not
+    the last time somebody said so.
+  </p>
+</section>
+
+<section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
     <li><b>Three error paths in <code>Append</code> are untested.</b> Preparing, executing and
         committing can all fail after a transaction has begun, and forcing that needs fault
         injection at the driver. The crash test in <span class="tag planned">part 6</span> is where
         that behaviour is actually exercised.</li>
-    <li><b>Claim, mark delivered, requeue.</b> <span class="tag planned">part 4</span></li>
     <li><b>Retention.</b> <span class="tag planned">part 5</span> Prune delivered, never prune
         undelivered.</li>
     <li><b>The crash test.</b> <span class="tag planned">parts 6&ndash;7</span> Which is the gate,

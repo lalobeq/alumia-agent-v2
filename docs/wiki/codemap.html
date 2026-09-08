@@ -77,9 +77,11 @@
 │       ├── store.go           <i>open, WAL, synchronous FULL, the schema</i>
 │       ├── identity.go        <i>an event is named by what it says</i>
 │       ├── append.go          <i>one transaction, or nothing at all</i>
+│       ├── deliver.go         <i>claim is a read; unmarked means still queued</i>
 │       ├── store_test.go      <i>the pragmas, on every pooled connection</i>
 │       ├── identity_test.go   <i>order, collisions, and a golden identity</i>
-│       └── append_test.go     <i>dedup, round trip, concurrent writers</i>
+│       ├── append_test.go     <i>dedup, round trip, concurrent writers</i>
+│       └── deliver_test.go    <i>order, idempotence, 1500 ids at once</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -151,7 +153,8 @@
         <td>The durable outbox. It opens under pragmas set in the connection string so they hold
             on every pooled connection, names each event by its content so a resend is a no-op
             rather than a second row, and appends a batch in one transaction — because "returned
-            nil" has to mean all of it. Delivery and retention are the rest of Phase&nbsp;3.</td>
+            nil" has to mean all of it. Events come back out oldest first, with no in-flight state — an
+            unmarked row is simply still queued. Retention and the crash test are what remain.</td>
       </tr>
     </tbody>
   </table>
