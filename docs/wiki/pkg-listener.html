@@ -37,10 +37,10 @@
     nothing about sockets.
   </p>
   <div class="meta">
-    <span><b>Status</b> binds, accepts, reads and times out; replies are part 4</span>
+    <span><b>Status</b> binds, accepts, reads, answers; the sink is a parameter until Phase 3</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/listener</span>
     <span><b>Files</b> listener.go, conn.go, idle.go</span>
-    <span><b>Coverage</b> 98.9% of statements</span>
+    <span><b>Coverage</b> 99.1% of statements</span>
   </div>
 </header>
 
@@ -104,13 +104,17 @@
   </p>
 
   <div class="api">
-    <span class="sig">type <b>Deliver</b> func(ctx context.Context, m protocol.Message)</span>
-    <span class="sig">func <b>Handle</b>(deliver Deliver, idle time.Duration, log *slog.Logger) Handler</span>
+    <span class="sig">type <b>Batch</b> struct { Location, Function string; Records []protocol.Record }</span>
+    <span class="sig">type <b>Sink</b> func(ctx context.Context, b Batch) error</span>
+    <span class="sig">func <b>Handle</b>(sink Sink, enc *protocol.Encoder, idle time.Duration, log *slog.Logger) Handler</span>
     <p class="role">Frames messages off the connection with
-      <a href="pkg-protocol.html"><code>protocol.NewScanner</code></a>, parses each envelope, and
-      passes it on. <code>Deliver</code> reports no error, because nothing yet depends on whether
-      it succeeded — part&nbsp;4 is what will need to know, since it decides whether to
-      acknowledge.</p>
+      <a href="pkg-protocol.html"><code>protocol.NewScanner</code></a>, answers the ones this agent
+      implements, and gives every Passing and Marker to the sink.</p>
+    <p class="role"><b>Returning nil from the sink is a promise that the batch is durable, and it is
+      the only thing that produces an acknowledgement.</b> Nothing else in the package sends one for
+      data, so the promise cannot be made by accident.</p>
+    <p class="role">It takes a built <code>*protocol.Encoder</code> rather than a name, so a server
+      name the wire format cannot carry is refused at startup rather than on the first reply.</p>
   </div>
 
   <div class="api">
@@ -138,6 +142,54 @@
     </tbody>
   </table>
   </div>
+</section>
+
+<section>
+  <h2>The acknowledgement path</h2>
+  <p>
+    An acknowledgement is a promise that the data is on disk. There is one place in this package
+    that makes it, and it sits immediately after one successful call to the sink.
+  </p>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>What arrives</th><th>What goes back</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Pong</td><td><code>AckPong.1</code> — the reply that selects V2. Without it the link stays in V1 and nothing that follows is readable.</td></tr>
+      <tr><td class="k">Ping</td><td><code>AckPing</code>.</td></tr>
+      <tr><td class="k">Passing</td><td><code>AckPassing</code> with the message number echoed — <b>only if the sink returned nil</b>.</td></tr>
+      <tr><td class="k">Marker</td><td><code>AckMarker</code>, same rule. Answering a Marker with <code>AckPassing</code> acknowledges nothing and the sender resends for ever.</td></tr>
+      <tr><td class="k">anything else</td><td>Nothing at all. The specification says a server should ignore what it does not recognise, so a vendor addition must not take the connection down.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Declining to acknowledge is backpressure, not loss</span>
+    <p>
+      When the sink fails there is no acknowledgement, and the connection stays open. That is not
+      throwing anything away: Timing &amp; Scoring holds up to ten unacknowledged messages and then
+      <em>waits</em>, so the passings stay with the sender until the disk works again.
+    </p>
+    <p>
+      Which is what makes silence the safe answer rather than a reckless one — and why reading
+      continues rather than dropping the connection. The peer has done nothing wrong.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · stored, then the acknowledgement fails to send</span>
+    <p>
+      If the sink succeeds and the reply cannot be written, the passings are on disk and the sender
+      does not know. It will send them again on the next connection, and they will be stored twice.
+    </p>
+    <p>
+      That duplicate cannot be avoided here, and it is not a bug to fix in this package. It is the
+      reason the store derives an event&rsquo;s identity from its content rather than generating one
+      per parse, which is <span class="tag planned">Phase 3</span>.
+    </p>
+  </div>
+
 </section>
 
 <section>
@@ -300,13 +352,13 @@
 <section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
-    <li><b>Nothing writes.</b> <span class="tag planned">part 4</span> The handler reads and
-        delivers; it never replies. Until it does, an <code>AckPong</code> is never sent, so a real
-        Timing &amp; Scoring would stay in V1 and this agent would understand none of it.</li>
-    <li><b>The acknowledgement path.</b> <span class="tag planned">part 4</span> And with it the
-        rule that a malformed message goes <em>unacknowledged</em> — which
-        <a href="pkg-protocol.html">the taxonomy</a> states but cannot enforce from where it
-        sits.</li>
+    <li><b>The sink goes nowhere.</b> <span class="tag planned">Phase 3</span> It is a parameter,
+        and the tests supply one that succeeds or fails on demand. Until a store exists, "durable"
+        is a promise nothing is keeping.</li>
+    <li><b>Nothing bounds a peer that behaves.</b> A sender that supplies a steady stream of legal
+        messages holds its slot indefinitely and should — but nothing distinguishes that from a
+        sender doing it to keep everyone else out. The connection cap is the only defence, and it
+        is a blunt one.</li>
     <li><b>A fake exporter that misbehaves on demand.</b> <span class="tag planned">part 5</span>
         Everything here dials with <code>net.Dial</code> and behaves.</li>
     <li><b>The fault drills.</b> <span class="tag planned">part 6</span> Abrupt close, half-open

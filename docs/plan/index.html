@@ -27,35 +27,34 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>25 of 52 parts · Phase 2 of 7</span></div>
-    <div class="bar lg"><i style="width:48%"></i></div>
+    <div class="row"><b>Overall</b><span>26 of 52 parts · Phase 2 of 7</span></div>
+    <div class="bar lg"><i style="width:50%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 2 · part 26 — the acknowledgement path</h3>
+    <h3>Phase 2 · part 27 — a fake exporter that misbehaves on demand</h3>
     <p>
-      <b>The agent reads, and now stops listening to sockets that have stopped talking.</b> The
-      deadline is refreshed before every read, so what it bounds is the pause between arrivals
-      rather than how long a message takes — a hundred-record Passing dribbling in over a slow link
-      is the healthiest thing that can happen here, and a deadline set once per message would cut
-      it off.
+      <b>The agent holds a conversation.</b> It answers a <code>Pong</code> with the token that
+      selects version 2, answers pings, and hands every Passing and Marker to a sink — and
+      acknowledges one <em>if and only if</em> that sink reports the data durable. That single
+      branch is the program's one rule, in code for the first time.
     </p>
     <p>
-      Reading the vendor manual changed the default rather than confirming it. It says the keepalive
-      <i>"can be enabled for the specific TCP/IP exporter by checking 'Send ping'"</i> — opt-in, per
-      exporter, with the interval never stated. So <code>feed.idle_timeout</code> went from ten
-      seconds to three minutes: what it reclaims is a connection slot from a peer already gone, not
-      a fast warning, and a timeout shorter than the lull between waves drops healthy connections
-      all day.
+      Declining to acknowledge turned out to be safer than it sounds. The sender holds ten
+      unacknowledged messages and then waits, so silence stalls it rather than losing anything —
+      the passings stay where they already are. What it cannot fix is the other order: stored, and
+      then the reply fails to send. The sender does not know, sends again, and the batch is stored
+      twice. That duplicate is unavoidable here and is exactly why the store derives identity from
+      content, in Phase&nbsp;3.
     </p>
     <p>
-      Next is the part the whole program is built around. Nothing is acknowledged before it is on
-      disk — but the disk does not exist until Phase&nbsp;3, so what arrives now is the shape:
-      replies, an <code>AckPong</code> that finally makes this a conversation, and a sink whose
-      success is the only thing that may produce an acknowledgement.
+      Everything so far has been tested against a peer that behaves. The gate is a list of ways to
+      be broken — abrupt close, half-open socket, garbage, truncation, two clients at once — so what
+      comes next is an exporter built to do those things on demand. A fake that cannot misbehave is
+      a fake that flatters.
     </p>
   </div>
 </section>
@@ -117,16 +116,16 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">3 / 7</span>
+      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">4 / 7</span>
     </div>
-    <div class="bar"><i style="width:43%"></i></div>
+    <div class="bar"><i style="width:57%"></i></div>
     <p class="gate"><b>Gate:</b> survives abrupt close, half-open socket, garbage, truncation and
       two clients at once — under the race detector.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>Listener: bind, accept, one goroutine per connection</li>
       <li class="done"><span class="dot"></span>Connection handler with bounded reads — a client must not be able to exhaust memory</li>
       <li class="done"><span class="dot"></span>Idle watchdog keyed to <em>silence</em>, not to message length</li>
-      <li><span class="dot"></span>The acknowledgement path — and why it is not optional</li>
+      <li class="done"><span class="dot"></span>The acknowledgement path — and why it is not optional</li>
       <li><span class="dot"></span>A fake T&amp;S exporter that dials in and misbehaves on demand</li>
       <li><span class="dot"></span>Fault drills: abrupt close, half-open, garbage, truncation, two clients</li>
       <li><span class="dot"></span>Clean under <code>-race</code></li>
@@ -492,6 +491,28 @@
         checkpoints out of four may beat none. It loses to the fact that a refusal is visible
         immediately and a partial start is discovered on Monday. Sockets opened before the failure
         are closed again, so refusing does not leave ports held either.
+      </p>
+      <span class="stamp">7 Sep 2026</span>
+    </div>
+
+    <div class="d">
+      <h3>An acknowledgement is sent if and only if the data is durable</h3>
+      <p>
+        One place in the listener produces an acknowledgement for data, and it sits immediately
+        after one successful call to the sink. Nothing else sends one, so the promise cannot be
+        made by accident, and the ordering is tested directly rather than inferred: a test holds
+        the sink open and requires that nothing has reached the wire yet.
+      </p>
+      <p>
+        Declining to acknowledge is not a loss, which is what makes it safe. Timing &amp; Scoring
+        holds ten unacknowledged messages and then waits, so silence stalls the sender and leaves
+        the passings with it. Reading continues rather than dropping the connection: the peer has
+        done nothing wrong, and the disk may come back.
+      </p>
+      <p>
+        The reverse order cannot be fixed here. If the sink succeeds and the reply fails to send,
+        the passings are on disk and the sender does not know; it resends, and they are stored
+        twice. That is the case content-derived identity exists for, in Phase&nbsp;3.
       </p>
       <span class="stamp">7 Sep 2026</span>
     </div>
@@ -984,6 +1005,43 @@
           EOF. Since the watchdog sets a deadline before every read, that difference <em>is</em>
           the behaviour under test: on a pipe, a normal close arrives as a failure. The handler
           tests moved to loopback pairs.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          The acknowledgement path, and the first byte this program writes. A <code>Pong</code> is
+          answered with the token that selects version 2 — without it the link stays in V1 and
+          nothing that follows is readable — pings are answered, and every Passing and Marker goes
+          to a sink. A Passing is acknowledged <b>if and only if</b> that sink returns nil. There is
+          one place in the package that produces an acknowledgement for data, and it sits
+          immediately after one successful call, so the promise cannot be made by accident.
+          <br><br>
+          Declining to acknowledge is backpressure rather than loss, which is what makes it the
+          safe answer: the sender holds ten unacknowledged messages and then waits, so the passings
+          stay with it until the disk works again. Reading continues, because the peer has done
+          nothing wrong. The reverse order is the one that cannot be fixed here — stored, then the
+          reply fails to send, so the sender resends and the batch is stored twice. That duplicate
+          is the reason the store derives identity from content in Phase&nbsp;3, recorded now
+          rather than discovered there.
+          <br><br>
+          The ordering test is the one that earns its place: it holds the sink open and requires
+          that nothing has been written to the wire yet. A handler that replied first and stored
+          afterwards passes every other test in the file.
+          <br><br>
+          <b>A mistake worth recording.</b> Adapting the tests to the new signature, the test file
+          was rewritten wholesale rather than edited, and five working tests went with it — the
+          connection cap, three watchdog tests, and the one about closing from this side. Nothing
+          reported it; the suite was green with less in it. It was caught by diffing the test names
+          against the previous commit, which is now the thing to do after any wholesale rewrite.
+          All five are restored, in files of their own.
+          <br><br>
+          One test was abandoned rather than made to work: forcing a genuine write stall by filling
+          loopback buffers is not reproducible, because the kernel resizes them and whether the read
+          or the write blocks first is not under the test's control. Whether a deadline is enforced
+          is the standard library's business; what belongs here is that one is <em>set</em> and that
+          a write timeout ends the connection naming the direction, and that is tested against a
+          fake peer instead.
         </td>
       </tr>
     </tbody>
