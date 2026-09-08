@@ -62,7 +62,10 @@ func crashChild() {
 		for j := range crashBatch {
 			recs[j] = crashEvent(b*crashBatch + j)
 		}
-		if err := s.Append(ctx, "crash", protocol.FuncPassing, recs); err != nil {
+		// childAppend, not Append directly. Under the crashcanary build tag it
+		// is replaced by a deliberately broken writer, which is how the
+		// assertions below are shown to be capable of failing at all.
+		if err := childAppend(ctx, s, recs); err != nil {
 			fmt.Fprintln(os.Stderr, "child:", err)
 			os.Exit(3)
 		}

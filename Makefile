@@ -11,13 +11,14 @@ BIN    := bin/$(BINARY)
 EXE    := bin/$(BINARY).exe
 
 .DEFAULT_GOAL := check
-.PHONY: help check fmt vet test tidy cross build cover fuzz clean
+.PHONY: help check fmt vet test tidy cross build cover fuzz crash-canary clean
 
 FUZZTIME ?= 30s
 FUZZPKG  := ./internal/protocol
+STOREPKG := ./internal/store
 
 help:
-	@echo "check  everything CI runs: fmt, vet, tidy, test -race, windows cross-compile"
+	@echo "check  everything CI runs: fmt, vet, tidy, test -race, crash canary, cross-compile"
 	@echo "fmt    fail if any file is not gofmt-formatted"
 	@echo "vet    go vet ./..."
 	@echo "test   go test -race ./..."
@@ -26,9 +27,10 @@ help:
 	@echo "build  build for this machine, into $(BIN)"
 	@echo "cover  test coverage, per package"
 	@echo "fuzz   search for new crashes: make fuzz FUZZTIME=5m"
+	@echo "crash-canary  prove the crash test can fail — run by check"
 	@echo "clean  remove bin/"
 
-check: fmt vet tidy test cross
+check: fmt vet tidy test crash-canary cross
 
 # gofmt -l prints the files that need formatting and exits 0 either way, so a
 # rule that merely runs it passes no matter what it printed. The output is the
@@ -71,6 +73,26 @@ cover:
 	@mkdir -p bin
 	go test -coverprofile=bin/cover.out ./...
 	go tool cover -func=bin/cover.out | tail -1
+
+# The crash test has only ever passed, and green is also what it would be if its
+# assertions were vacuous, or if the child never wrote anything. This runs it
+# against a deliberately broken store — one that commits each record on its own
+# instead of the batch as a transaction — and requires it to FAIL. A pass here
+# means the crash test is not testing what it claims to.
+#
+# The break is in the store, not in the test: every assertion is left exactly as
+# it is. A canary that weakened an assertion in order to fail would prove
+# nothing at all.
+#
+# It is part of check because a proof nobody runs stops being one. It costs
+# about half a second.
+crash-canary:
+	@if go test -tags crashcanary -count=1 -run TestCrashMidWriteLosesNothing $(STOREPKG) >/dev/null 2>&1; then \
+		echo "crash-canary: the crash test PASSED against a deliberately broken store."; \
+		echo "              its assertions are not reaching the thing they describe."; \
+		exit 1; \
+	fi
+	@echo "crash-canary: the crash test failed as it must"
 
 # Deliberately not part of check. Fuzzing is unbounded, so how long it runs is
 # a choice rather than a fact, and a check that sometimes fails for want of
