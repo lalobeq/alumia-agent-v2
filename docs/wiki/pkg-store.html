@@ -38,10 +38,10 @@
     &ldquo;durable&rdquo; was a promise nothing was keeping.
   </p>
   <div class="meta">
-    <span><b>Status</b> stores and delivers; retention and the crash test remain</span>
+    <span><b>Status</b> stores, delivers and prunes; the crash test remains</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/store</span>
-    <span><b>Files</b> store.go, identity.go, append.go, deliver.go</span>
-    <span><b>Coverage</b> 91.1% of statements</span>
+    <span><b>Files</b> store.go, identity.go, append.go, deliver.go, retention.go</span>
+    <span><b>Coverage</b> 91.0% of statements</span>
   </div>
 </header>
 
@@ -327,18 +327,70 @@ CREATE INDEX IF NOT EXISTS events_undelivered
 </section>
 
 <section>
+  <h2>Retention</h2>
+  <div class="api">
+    <span class="sig">func (s *Store) <b>Prune</b>(ctx context.Context, keepFor time.Duration) (int, error)</span>
+    <p class="role">Deletes events delivered longer ago than <code>keepFor</code> and returns how
+      many went. It takes a duration rather than a day count, so the store does not have to know
+      what <code>store.retention_days</code> means.</p>
+    <p class="role">A non-positive retention is refused rather than obeyed. This is the one
+      operation here that destroys data, and zero is what an uninitialised field looks like.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Undelivered events are never pruned, at any age</span>
+    <p>
+      <code>delivered_at IS NOT NULL</code> is not a filter, it is the safety property. An event
+      that has not reached the server is the only copy of that passing in existence, and no
+      retention setting makes it prunable.
+    </p>
+    <p>
+      Deleting by age alone would throw away exactly the events that matter most — the ones
+      stranded by a week of bad internet at the venue, which is how an event comes to be both old
+      and undelivered in the first place.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · the clock is delivery, not arrival</span>
+    <p>
+      An agent offline for a month reconnects and uploads everything it has been holding. Pruning
+      on <code>received_at</code> would erase all of it immediately — which is precisely the
+      moment somebody wants to look at what happened.
+    </p>
+    <p>
+      Measuring from <code>delivered_at</code> keeps a backlog for the full retention after it was
+      placed, rather than punishing it for having been late.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · pruning does not shrink the file</span>
+    <p>
+      SQLite marks the freed pages for reuse; it does not return them to the filesystem. An
+      operator watching disk usage after a prune sees the outbox exactly as large as it was and
+      concludes retention is not working.
+    </p>
+    <p>
+      It is working: the space is reused by the next passings rather than added to. Reclaiming it
+      needs a <code>VACUUM</code>, which rewrites the whole database and holds a lock while it
+      does — not something to run while a race is on, and not done here.
+    </p>
+  </div>
+</section>
+
+<section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
     <li><b>Three error paths in <code>Append</code> are untested.</b> Preparing, executing and
         committing can all fail after a transaction has begun, and forcing that needs fault
         injection at the driver. The crash test in <span class="tag planned">part 6</span> is where
         that behaviour is actually exercised.</li>
-    <li><b>Retention.</b> <span class="tag planned">part 5</span> Prune delivered, never prune
-        undelivered.</li>
     <li><b>The crash test.</b> <span class="tag planned">parts 6&ndash;7</span> Which is the gate,
         and which includes a deliberately broken build to prove the crash test can fail.</li>
-    <li><b>Nothing bounds the file.</b> Retention will, but until then an outbox grows for as long
-        as the agent runs.</li>
+    <li><b>Nothing calls <code>Prune</code>.</b> Retention exists as an operation; no scheduler
+        runs it, so an outbox still grows for as long as the agent does. That wiring belongs with
+        the rest of it in <code>main</code>.</li>
   </ul>
 </section>
 

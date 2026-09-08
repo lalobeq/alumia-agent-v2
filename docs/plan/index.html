@@ -27,31 +27,32 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>33 of 52 parts · Phase 3 of 7</span></div>
-    <div class="bar lg"><i style="width:63%"></i></div>
+    <div class="row"><b>Overall</b><span>34 of 52 parts · Phase 3 of 7</span></div>
+    <div class="bar lg"><i style="width:65%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 3 · part 34 — retention: prune delivered, never prune undelivered</h3>
+    <h3>Phase 3 · part 35 — the crash test</h3>
     <p>
-      <b>Events go in and come out again.</b> <code>Claim</code> hands back the oldest undelivered
-      first, so a backlog drains in the order it arrived; <code>MarkDelivered</code> records what
-      the server took.
+      <b>The outbox is complete as an object.</b> It opens durably, names events by their content,
+      appends a batch atomically, hands them out oldest first with no in-flight state, and prunes
+      what has been delivered.
     </p>
     <p>
-      The part's own title says "requeue what was not", and the answer turned out to be that
-      requeueing is <em>not an operation</em>. A claim that has to be released is a row that can
-      get stuck: mark rows in flight, die before delivering or releasing, and they are invisible to
-      the next run — a passing that never uploads with nothing reporting it. With no in-flight
-      state, a row that was never marked is simply still queued, and a crash costs a repeated
-      upload instead. The server tolerates that anyway, because delivery is at-least-once.
+      Retention is the same asymmetry as the acknowledgement, seen from the far end.
+      <code>delivered_at IS NOT NULL</code> is not a filter but the safety property: an event that
+      has not reached the server is the only copy of that passing there is, and no age makes it
+      prunable. Deleting by age alone would throw away precisely the events stranded by a week of
+      bad internet, which is how one comes to be old and undelivered in the first place.
     </p>
     <p>
-      Next is retention, which is the same asymmetry seen from the other end: delivered rows may be
-      pruned, undelivered ones may never be, whatever the disk looks like.
+      What is left is the gate, and it is a different kind of work. Everything so far has been
+      tested by calling functions; the crash test kills the process mid-write, repeatedly, and
+      checks that nothing committed was lost and nothing was duplicated — followed by a
+      deliberately broken build, to prove the crash test is capable of failing at all.
     </p>
   </div>
 </section>
@@ -133,9 +134,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">03</span><h3>Durable store</h3><span class="pct">4 / 7</span>
+      <span class="n">03</span><h3>Durable store</h3><span class="pct">5 / 7</span>
     </div>
-    <div class="bar"><i style="width:57%"></i></div>
+    <div class="bar"><i style="width:71%"></i></div>
     <p class="gate"><b>Gate:</b> <code>kill -9</code> mid-write; on restart nothing committed is
       lost and nothing is duplicated.</p>
     <ul class="parts">
@@ -143,7 +144,7 @@
       <li class="done"><span class="dot"></span>Event identity derived from content, not generated per parse</li>
       <li class="done"><span class="dot"></span>Append — the write that must complete before any acknowledgement</li>
       <li class="done"><span class="dot"></span>Claim a batch, mark delivered, requeue what was not</li>
-      <li><span class="dot"></span>Retention: prune delivered, never prune undelivered</li>
+      <li class="done"><span class="dot"></span>Retention: prune delivered, never prune undelivered</li>
       <li><span class="dot"></span>The crash test — kill it mid-write, repeatedly</li>
       <li><span class="dot"></span>A deliberately broken build, to prove the crash test can fail</li>
     </ul>
@@ -1295,6 +1296,36 @@
           one shape of thing: failures <em>inside</em> a transaction — preparing, executing,
           committing, scanning a row. Forcing those needs fault injection at the driver rather than
           a test, and the crash test in part 6 is where the behaviour is actually exercised.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          Retention, which is the acknowledgement's asymmetry seen from the far end.
+          <code>delivered_at IS NOT NULL</code> is the safety property rather than a filter: an
+          event that has not reached the server is the only copy of that passing in existence, and
+          no retention setting makes it prunable. Pruning by age alone would throw away exactly the
+          events stranded by a week of bad internet at the venue — which is how one comes to be
+          both old and undelivered.
+          <br><br>
+          The clock is delivery, not arrival. An agent offline for a month reconnects and uploads
+          everything it has been holding; measuring from <code>received_at</code> would erase all
+          of it immediately, at precisely the moment somebody wants to look at what happened.
+          Measuring from <code>delivered_at</code> keeps a backlog for the full retention after it
+          was placed rather than punishing it for having been late.
+          <br><br>
+          A non-positive retention is refused rather than obeyed. This is the one operation in the
+          package that destroys data, and zero is what an uninitialised field looks like.
+          <br><br>
+          Written down for whoever asks: <b>pruning does not shrink the file.</b> SQLite marks the
+          freed pages for reuse rather than returning them to the filesystem, so an operator
+          watching disk usage sees the outbox exactly as large as before and concludes retention is
+          broken. It is not — the space is reused by the next passings instead of added to.
+          Reclaiming it needs a VACUUM, which rewrites the whole database and holds a lock while it
+          does, and is not something to run during a race.
+          <br><br>
+          Three falsifications, all caught, and the one that matters was caught by the safety
+          property: pruning by age alone fails the test that keeps an ancient undelivered event.
         </td>
       </tr>
     </tbody>

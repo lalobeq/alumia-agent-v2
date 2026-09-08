@@ -78,10 +78,12 @@
 │       ├── identity.go        <i>an event is named by what it says</i>
 │       ├── append.go          <i>one transaction, or nothing at all</i>
 │       ├── deliver.go         <i>claim is a read; unmarked means still queued</i>
+│       ├── retention.go       <i>prune delivered, never prune undelivered</i>
 │       ├── store_test.go      <i>the pragmas, on every pooled connection</i>
 │       ├── identity_test.go   <i>order, collisions, and a golden identity</i>
 │       ├── append_test.go     <i>dedup, round trip, concurrent writers</i>
-│       └── deliver_test.go    <i>order, idempotence, 1500 ids at once</i>
+│       ├── deliver_test.go    <i>order, idempotence, 1500 ids at once</i>
+│       └── retention_test.go  <i>the asymmetry, and which clock is used</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -154,7 +156,8 @@
             on every pooled connection, names each event by its content so a resend is a no-op
             rather than a second row, and appends a batch in one transaction — because "returned
             nil" has to mean all of it. Events come back out oldest first, with no in-flight state — an
-            unmarked row is simply still queued. Retention and the crash test are what remain.</td>
+            unmarked row is simply still queued — and delivered ones are pruned by age while
+            undelivered ones never are. The crash test is what remains.</td>
       </tr>
     </tbody>
   </table>
