@@ -27,34 +27,31 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>36 of 52 parts · Phase 4 of 7</span></div>
-    <div class="bar lg"><i style="width:69%"></i></div>
+    <div class="row"><b>Overall</b><span>37 of 52 parts · Phase 4 of 7</span></div>
+    <div class="bar lg"><i style="width:71%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 4 · part 37 — the payload shape</h3>
+    <h3>Phase 4 · part 38 — batching, and flushing when the queue was empty</h3>
     <p>
-      <b>Phase 3 is done and its gate is passed.</b> The outbox opens under durable pragmas on
-      every pooled connection, names events by their content so a resend is a no-op, appends a
-      batch in one transaction, hands them out oldest first with no in-flight state to get stuck,
-      and prunes what has been delivered while never touching what has not. A writer killed
-      mid-write eight times over leaves an unbroken prefix ending on a batch boundary, and
-      <code>make check</code> proves that test is capable of failing.
+      <b>The payload is settled, and the question this phase was waiting on is answered.</b> The
+      server knows which event is live, so the relay carries no race identity at all — recorded in
+      Decisions rather than left as the open question it had been since 25 Aug.
     </p>
     <p>
-      Recorded with its limit, which is the sharpest one this project has met.
-      <code>synchronous=OFF</code> — no flush to disk at all — passes the entire crash test, every
-      round and every assertion, because a dying process does not lose the operating system's page
-      cache. The gate establishes atomicity, recovery and that replay duplicates nothing. It says
-      nothing about whether a commit reached the platter, and nothing here removes power from a
-      machine. Everything also ran on a Mac.
+      What does go out: the outbox's content-derived identity, so the server can tell one runner
+      crossing twice from one crossing sent twice — which it will have to, because delivery is
+      at-least-once. The location off the wire. The vendor's own record keys, unrenamed, because
+      expanding <code>an</code> means choosing between "antenna number" and "antenna mask" and
+      being wrong for whichever hardware the venue did not bring. And a received time in UTC, which
+      is honest about being when the agent took responsibility rather than when the runner crossed.
     </p>
     <p>
-      Phase 4 sends passings on. It starts with the payload shape — one struct, kept cheap to
-      change, because the server it has to satisfy does not exist yet either.
+      Next is sending it: batches, and the case that matters most for a live results board — when
+      the queue was empty, the next passing goes at once rather than waiting for a batch to fill.
     </p>
   </div>
 </section>
@@ -156,12 +153,12 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">0 / 7</span>
+      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">1 / 7</span>
     </div>
-    <div class="bar"><i style="width:0%"></i></div>
+    <div class="bar"><i style="width:14%"></i></div>
     <p class="gate"><b>Gate:</b> the whole loop watched in a browser, surviving each fault in turn.</p>
     <ul class="parts">
-      <li><span class="dot"></span>The payload shape, in one struct that is cheap to change</li>
+      <li class="done"><span class="dot"></span>The payload shape, in one struct that is cheap to change</li>
       <li><span class="dot"></span>Batching, flushing immediately when the queue was empty</li>
       <li><span class="dot"></span>Retry with bounded exponential backoff <em>and jitter</em></li>
       <li><span class="dot"></span>Poison payloads: quarantine the item, never the batch</li>
@@ -546,6 +543,29 @@
     </div>
 
     <div class="d">
+      <h3>The server knows which event is live; the relay carries no race identity</h3>
+      <p>
+        Nothing in the payload says which race a passing belongs to. The server maps a relay to a
+        venue and a venue to whatever event is running, and this agent stays a dumb pipe.
+      </p>
+      <p>
+        The alternative was a <code>race_id</code> in the config, and its failure is silent and
+        unrecoverable in the way that matters here: Sunday's passings land in Saturday's results
+        and nothing anywhere says so, because a passing tagged with the wrong race looks exactly
+        like one tagged correctly. Nobody notices until somebody reads the results, and by then the
+        runner has gone home. It would also have depended on a human editing a file correctly at
+        7am, which is the least reliable moment in the whole system.
+      </p>
+      <p>
+        The failure this way round is recoverable instead. A server with no live event set still
+        receives everything, timestamped and identified, and can attribute it afterwards. Data that
+        arrives unattributed can be fixed; data attributed wrongly cannot, because nothing marks it
+        as wrong.
+      </p>
+      <span class="stamp">8 Sep 2026</span>
+    </div>
+
+    <div class="d">
       <h3>Claiming a batch sets no state, so requeueing is not an operation</h3>
       <p>
         <code>Claim</code> is a read. There is no in-flight column, no lease, nothing to release.
@@ -604,7 +624,6 @@
   <h2>Open questions</h2>
   <p class="note">Not yet decided. Each moves up to Decisions, with its reasoning, when it is settled.</p>
   <ul class="q">
-    <li><b>Does the server know which event is currently live?</b> If it does, the relay stays a dumb pipe and needs no race identity at all. If it does not, a <code>race_id</code> has to go in the config — and with it the risk of relaying Sunday's passings into Saturday's results because nobody edited a file at 7am. Needed before Phase 4.</li>
     <li><b>What happens to a passing tagged with an unrecognised location?</b> Drop, store anyway, or reject the batch. One of these loses a runner's time.</li>
     <li><b>How many exporters will the venue actually configure?</b> One serving every location is supported and is the current assumption; worth confirming with whoever sets up T&amp;S.</li>
     <li><b>What evidence will the pre-event test on the real Windows machine produce?</b> "I ran it and it seemed fine" is explicitly not evidence. The list is worth writing now, not on the day.</li>
@@ -1405,6 +1424,35 @@
           socket nor a database file.
           <br><br>
           Phase 4 is current: sending the passings on.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          Phase 4 opens with the payload, and with the open question this plan has carried since
+          25 Aug now answered and moved into Decisions: the server knows which event is live, so
+          the relay carries no race identity.
+          <br><br>
+          The outbox's identity goes in the payload, and it is not decoration. Delivery is
+          at-least-once, so the server will see the same event twice — a retry, a reconnect, an
+          acknowledgement that failed to send after the store succeeded — and without a stable key
+          it could not tell one runner crossing twice from one crossing sent twice. Nothing else in
+          the payload distinguishes them.
+          <br><br>
+          The vendor's record keys go out unrenamed. Expanding them means deciding here what each
+          means, and <code>an</code> cannot be decided: it is an antenna number on Championship
+          hardware and an antenna mask on BibTag, so renaming it is wrong for whichever the venue
+          did not bring. Likewise the passing's own time is left raw — <code>t</code> has no date
+          and no zone, <code>d</code> has a two-digit year, and turning them into an instant needs
+          a timezone this agent does not know and a century it cannot guess.
+          <br><br>
+          The JSON contract is pinned by a test whose expected value is written out by hand rather
+          than captured from the encoder — the distinction drawn in Phase 1, and it applies with
+          more force here: this is a contract with a server that does not exist yet, so a value
+          taken from the code would only ever agree with the code, and the first person to read it
+          would be reading our own mistake back to us. It matched on the first run.
+          <br><br>
+          Six falsifications, all caught once one of them was rewritten to compile.
         </td>
       </tr>
     </tbody>

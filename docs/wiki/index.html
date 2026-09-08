@@ -19,6 +19,7 @@
     <a href="protocol-reference.html">V2 reference</a>
     <a href="pkg-listener.html">listener</a>
     <a href="pkg-store.html">store</a>
+    <a href="pkg-upload.html">upload</a>
     <a href="pkg-main.html">main</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
@@ -111,9 +112,11 @@
             Survives <code>kill -9</code> mid-write across eight rounds.</td>
       </tr>
       <tr>
-        <td class="k">uploader</td>
-        <td class="nowrap"><span class="tag planned">Planned</span></td>
-        <td>Phase 4. Batching, retries with backoff and jitter, at-least-once delivery.</td>
+        <td class="k">internal/upload</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>Phase 4. The payload shape: the outbox identity so the server can dedupe, the
+            vendor&rsquo;s record keys unrenamed, and no race identity — the server knows which
+            event is live. Batching, retries and quarantine are still ahead.</td>
       </tr>
       <tr>
         <td class="k">status page</td>
@@ -173,6 +176,12 @@
       <h3>Package: store</h3>
       <p>The durable outbox, and why WAL is not the same thing as durability.</p>
       <span class="dest">pkg-store.html</span>
+    </a>
+    <a class="card" href="pkg-upload.html">
+      <h3>Package: upload</h3>
+      <p>What goes to the server, what deliberately does not, and why the relay carries no race
+         identity.</p>
+      <span class="dest">pkg-upload.html</span>
     </a>
     <a class="card" href="pkg-main.html">
       <h3>Command: main</h3>

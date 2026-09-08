@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>internal/upload — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-protocol.html">protocol</a>
+    <a href="protocol-reference.html">V2 reference</a>
+    <a href="pkg-listener.html">listener</a>
+    <a href="pkg-store.html">store</a>
+    <a href="pkg-upload.html" class="here">upload</a>
+    <a href="pkg-main.html">main</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Package</p>
+  <h1>internal/upload</h1>
+  <p class="lede">
+    Sends stored passings to the web server. Everything it sends comes from the outbox and nowhere
+    else — the second half of the sentence this whole program is built around.
+  </p>
+  <div class="meta">
+    <span><b>Status</b> the payload shape; nothing sends yet</span>
+    <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/upload</span>
+    <span><b>Files</b> payload.go</span>
+    <span><b>Coverage</b> 100% of statements</span>
+  </div>
+</header>
+
+<section>
+  <h2>The payload</h2>
+  <div class="api">
+    <span class="sig">type <b>Payload</b> struct { AgentID string; Events []Event }</span>
+    <span class="sig">type <b>Event</b> struct { ID, Location, Type string; Record map[string]string; Received time.Time }</span>
+    <span class="sig">func <b>NewPayload</b>(agentID string, events []store.Event) (Payload, error)</span>
+    <span class="sig">func (p Payload) <b>IDs</b>() []string</span>
+  </div>
+
+  <pre><code>{"agent_id":"venue-42","events":[{
+  "id":"1160247485337afec14c82ca4097d7282e291e00875a8f825f2b47b09800e46c",
+  "location":"10KM",
+  "type":"Passing",
+  "record":{"c":"0000041","ct":"UH","t":"13:11:30.904","d":"120606", … },
+  "received_at":"2026-09-08T13:11:31Z"}]}</code></pre>
+
+  <div class="callout rule">
+    <span class="label">No race identity, because the relay is a dumb pipe</span>
+    <p>
+      The server knows which event is live. Nothing here says which race a passing belongs to, and
+      that was a decision rather than an omission — see the
+      <a href="../plan/index.html">build plan</a>.
+    </p>
+    <p>
+      A <code>race_id</code> in the config fails silently and unrecoverably: Sunday's passings land
+      in Saturday's results and nothing anywhere says so, because a passing tagged with the wrong
+      race looks exactly like one tagged correctly. Nobody notices until somebody reads the
+      results, by which time the runner has gone home. A server with no live event set still
+      receives everything, timestamped, and can attribute it afterwards.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">The identity is what makes at-least-once safe on the far end</span>
+    <p>
+      The server <em>will</em> see the same event twice — a retry, a reconnect, an acknowledgement
+      that failed to send after the store succeeded. Without the outbox's content-derived id it
+      could not tell one runner crossing twice from one crossing sent twice, because nothing else
+      in the payload distinguishes them.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · renaming the vendor's keys would be wrong for somebody</span>
+    <p>
+      <code>c</code>, <code>ct</code>, <code>t</code> and the rest go out exactly as they arrive.
+      Expanding them means deciding here what each one means, and at least one cannot be decided:
+      <code>an</code> is an antenna <em>number</em> on Championship hardware and an antenna
+      <em>mask</em> on BibTag. Renaming it picks one and is wrong for the other.
+    </p>
+    <p>
+      The keys are documented on the <a href="protocol-reference.html">V2 reference</a>, which is
+      what the server reads.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · the passing's own time is not a timestamp</span>
+    <p>
+      <code>t</code> is a time of day with no date and no zone; <code>d</code> is a date with a
+      two-digit year. Turning them into a real instant needs a timezone this agent does not know
+      and a century it cannot guess, so it does not try — both go out raw.
+    </p>
+    <p>
+      <code>received_at</code> is a different thing and is honest about it: when the agent took
+      responsibility, in UTC, not when the runner crossed.
+    </p>
+  </div>
+
+  <p class="note">
+    The JSON contract is pinned by a test whose expected value is <b>written out by hand</b>, not
+    captured from the encoder. It is a contract with a server that does not exist yet, so a value
+    taken from the code would only ever agree with the code — and the first person to read it would
+    be reading our own mistake back to us.
+  </p>
+</section>
+
+<section>
+  <h2>What this package still lacks</h2>
+  <ul class="plain">
+    <li><b>Anything that sends.</b> <span class="tag planned">parts 2&ndash;3</span> Batching,
+        flushing immediately when the queue was empty, and retry with bounded backoff and jitter.</li>
+    <li><b>Quarantine.</b> <span class="tag planned">part 4</span> A stored record that will not
+        parse currently fails the whole batch. Poisoning one item must not stop the rest.</li>
+    <li><b>A server to talk to.</b> <span class="tag planned">parts 5&ndash;7</span> The
+        <code>devserver</code> ingestion double and live board, a <code>fakefeed</code> scripted
+        race, and breaking it while it runs.</li>
+    <li><b>No version field, on purpose.</b> The server does not exist, so a negotiation nobody has
+        specified would be invention. The struct is small and cheap to change instead.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/pkg-upload.html</code> · source: <code>internal/upload/payload.go</code> ·
+  see also <a href="pkg-store.html">store</a> and the
+  <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>

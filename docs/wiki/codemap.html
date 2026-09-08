@@ -19,6 +19,7 @@
     <a href="protocol-reference.html">V2 reference</a>
     <a href="pkg-listener.html">listener</a>
     <a href="pkg-store.html">store</a>
+    <a href="pkg-upload.html">upload</a>
     <a href="pkg-main.html">main</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
@@ -32,7 +33,7 @@
   <p class="kicker">Code map</p>
   <h1>Every file, and what it is for</h1>
   <p class="lede">
-    The repository as it stands, plus the directories the remaining phases will add. Five packages
+    The repository as it stands, plus the directories the remaining phases will add. Six packages
     exist, each with its tests. Everything else here is either documentation, vendor material, or a
     marker for work that has not started.
   </p>
@@ -73,20 +74,23 @@
 │   │       ├── spec-v2.txt    <i>the vendor's V2 examples, verbatim</i>
 │   │       ├── spec-v1.txt    <i>V1 examples — what must not frame</i>
 │   │       └── <b>fuzz/</b>          <i>inputs a fuzzer crashed on — regression seeds</i>
-│   └── <b>store/</b>
-│       ├── store.go           <i>open, WAL, synchronous FULL, the schema</i>
-│       ├── identity.go        <i>an event is named by what it says</i>
-│       ├── append.go          <i>one transaction, or nothing at all</i>
-│       ├── deliver.go         <i>claim is a read; unmarked means still queued</i>
-│       ├── retention.go       <i>prune delivered, never prune undelivered</i>
-│       ├── store_test.go      <i>the pragmas, on every pooled connection</i>
-│       ├── identity_test.go   <i>order, collisions, and a golden identity</i>
-│       ├── append_test.go     <i>dedup, round trip, concurrent writers</i>
-│       ├── deliver_test.go    <i>order, idempotence, 1500 ids at once</i>
-│       ├── retention_test.go  <i>the asymmetry, and which clock is used</i>
-│       ├── crash_test.go      <i>kill the writer, check the survivors</i>
-│       ├── crash_writer_test.go   <i>the real writer the child uses</i>
-│       └── crash_canary_test.go   <i>a broken one, to prove the test can fail</i>
+│   ├── <b>store/</b>
+│   │   ├── store.go           <i>open, WAL, synchronous FULL, the schema</i>
+│   │   ├── identity.go        <i>an event is named by what it says</i>
+│   │   ├── append.go          <i>one transaction, or nothing at all</i>
+│   │   ├── deliver.go         <i>claim is a read; unmarked means still queued</i>
+│   │   ├── retention.go       <i>prune delivered, never prune undelivered</i>
+│   │   ├── store_test.go      <i>the pragmas, on every pooled connection</i>
+│   │   ├── identity_test.go   <i>order, collisions, and a golden identity</i>
+│   │   ├── append_test.go     <i>dedup, round trip, concurrent writers</i>
+│   │   ├── deliver_test.go    <i>order, idempotence, 1500 ids at once</i>
+│   │   ├── retention_test.go  <i>the asymmetry, and which clock is used</i>
+│   │   ├── crash_test.go      <i>kill the writer, check the survivors</i>
+│   │   ├── crash_writer_test.go   <i>the real writer the child uses</i>
+│   │   └── crash_canary_test.go   <i>a broken one, to prove the test can fail</i>
+│   └── <b>upload/</b>
+│       ├── payload.go          <i>what goes to the server, and what deliberately does not</i>
+│       └── payload_test.go     <i>a JSON contract written by hand</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -161,11 +165,19 @@
             undelivered ones never. A killed writer is recovered from in eight rounds of a crash
             test, which <code>make check</code> proves can fail.</td>
       </tr>
+      <tr>
+        <td class="k"><a href="pkg-upload.html">internal/upload/</a></td>
+        <td class="k">upload</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>What goes to the web server. Today: the payload shape — the outbox's content-derived
+            identity so the server can dedupe, the vendor's own record keys unrenamed, and no race
+            identity at all, because the server knows which event is live. Nothing sends yet.</td>
+      </tr>
     </tbody>
   </table>
   </div>
   <p class="note">
-    Five packages, each with its tests beside it. The vendor's own worked examples live in
+    Six packages, each with its tests beside it. The vendor's own worked examples live in
     <code>internal/protocol/testdata/</code> rather than in the test file: they are copied verbatim
     and tagged with the page they came from, so a failing test leads back to a page of the manual
     rather than to a line someone typed.
@@ -182,11 +194,6 @@
   <table>
     <thead><tr><th>Likely path</th><th>Phase</th><th>Responsibility</th></tr></thead>
     <tbody>
-      <tr>
-        <td class="k">internal/upload</td><td class="nowrap">4</td>
-        <td>Batching, the HTTPS client, retry with backoff and jitter, per-event quarantine on
-            rejection.</td>
-      </tr>
       <tr>
         <td class="k">internal/status</td><td class="nowrap">extra</td>
         <td>The loopback HTTP server and the page a human reads to see the thing is working.</td>
@@ -354,6 +361,7 @@ make build
   Deep dives: <a href="pkg-config.html">config</a>, <a href="pkg-protocol.html">protocol</a>,
   <a href="pkg-listener.html">listener</a>
   <a href="pkg-store.html">store</a>
+  <a href="pkg-upload.html">upload</a>
   <a href="pkg-main.html">main</a> ·
   vendor format: <a href="protocol-reference.html">V2 reference</a>.
 </footer>
