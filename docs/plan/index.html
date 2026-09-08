@@ -27,34 +27,33 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>26 of 52 parts · Phase 2 of 7</span></div>
-    <div class="bar lg"><i style="width:50%"></i></div>
+    <div class="row"><b>Overall</b><span>27 of 52 parts · Phase 2 of 7</span></div>
+    <div class="bar lg"><i style="width:52%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 2 · part 27 — a fake exporter that misbehaves on demand</h3>
+    <h3>Phase 2 · part 28 — the fault drills</h3>
     <p>
-      <b>The agent holds a conversation.</b> It answers a <code>Pong</code> with the token that
-      selects version 2, answers pings, and hands every Passing and Marker to a sink — and
-      acknowledges one <em>if and only if</em> that sink reports the data durable. That single
-      branch is the program's one rule, in code for the first time.
+      <b>Something now dials in and talks to the agent for real.</b> The fake exporter opens a
+      connection, completes the handshake, sends passings and markers and pings, and checks every
+      answer — the first time the listener and the codec have run together rather than beside each
+      other.
     </p>
     <p>
-      Declining to acknowledge turned out to be safer than it sounds. The sender holds ten
-      unacknowledged messages and then waits, so silence stalls it rather than losing anything —
-      the passings stay where they already are. What it cannot fix is the other order: stored, and
-      then the reply fails to send. The sender does not know, sends again, and the batch is stored
-      twice. That duplicate is unavoidable here and is exactly why the store derives identity from
-      content, in Phase&nbsp;3.
+      It reads <em>literal bytes</em> and never touches the codec, which is the point rather than a
+      detail. A fake that framed our answers with our own framer would agree with us by
+      construction: get the terminator wrong and both sides get it wrong together. And its
+      comparison returns an error rather than calling <code>Fatal</code>, so a test can point it at
+      a server answering wrongly and require it to notice — a fake whose assertion always succeeds
+      is worse than no fake, because it makes a green suite mean nothing.
     </p>
     <p>
-      Everything so far has been tested against a peer that behaves. The gate is a list of ways to
-      be broken — abrupt close, half-open socket, garbage, truncation, two clients at once — so what
-      comes next is an exporter built to do those things on demand. A fake that cannot misbehave is
-      a fake that flatters.
+      What remains is the gate itself: abrupt close, half-open socket, garbage, truncation, two
+      clients at once, all under the race detector. The fake can already do each of those; the
+      drills are the part that requires the agent to survive them.
     </p>
   </div>
 </section>
@@ -116,9 +115,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">4 / 7</span>
+      <span class="n">02</span><h3>Listener and fake client</h3><span class="pct">5 / 7</span>
     </div>
-    <div class="bar"><i style="width:57%"></i></div>
+    <div class="bar"><i style="width:71%"></i></div>
     <p class="gate"><b>Gate:</b> survives abrupt close, half-open socket, garbage, truncation and
       two clients at once — under the race detector.</p>
     <ul class="parts">
@@ -126,7 +125,7 @@
       <li class="done"><span class="dot"></span>Connection handler with bounded reads — a client must not be able to exhaust memory</li>
       <li class="done"><span class="dot"></span>Idle watchdog keyed to <em>silence</em>, not to message length</li>
       <li class="done"><span class="dot"></span>The acknowledgement path — and why it is not optional</li>
-      <li><span class="dot"></span>A fake T&amp;S exporter that dials in and misbehaves on demand</li>
+      <li class="done"><span class="dot"></span>A fake T&amp;S exporter that dials in and misbehaves on demand</li>
       <li><span class="dot"></span>Fault drills: abrupt close, half-open, garbage, truncation, two clients</li>
       <li><span class="dot"></span>Clean under <code>-race</code></li>
     </ul>
@@ -1042,6 +1041,34 @@
           is the standard library's business; what belongs here is that one is <em>set</em> and that
           a write timeout ends the connection naming the direction, and that is tested against a
           fake peer instead.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          The fake exporter, and the first time the listener and the codec have run together rather
+          than beside each other. It dials in, completes the handshake, sends passings, markers and
+          pings, and checks every answer.
+          <br><br>
+          It reads <b>literal bytes</b> and never touches <code>internal/protocol</code>. That is
+          the whole design rather than an implementation detail: a fake that framed our answers
+          with our own framer would agree with us by construction — get the terminator wrong and
+          both sides get it wrong together, and the test passes. Its comparison also returns an
+          error rather than calling <code>Fatal</code>, so a test can point it at a server
+          answering wrongly and require it to notice. A fake whose assertion always succeeds is
+          worse than no fake, because it makes a green suite mean nothing.
+          <br><br>
+          That test caught a flaw in itself first. The wrong answer it used was <em>shorter</em>
+          than the right one, so the read failed before the comparison ever ran and the test passed
+          without exercising what it claimed to. The wrong answer is now the same length —
+          <code>Version1.9</code> against <code>Version2.1</code> — so only the comparison can tell
+          them apart.
+          <br><br>
+          An abrupt close is <code>SetLinger(0)</code> and then close, which sends a reset. A plain
+          close sends FIN, an orderly shutdown, which is what a well-behaved peer does when it has
+          finished — a drill using that would be testing politeness. No test distinguishes the two,
+          and that is the finding rather than a gap: the agent loses that one connection and
+          carries on either way, which is what surviving both means.
         </td>
       </tr>
     </tbody>

@@ -37,7 +37,7 @@
     nothing about sockets.
   </p>
   <div class="meta">
-    <span><b>Status</b> binds, accepts, reads, answers; the sink is a parameter until Phase 3</span>
+    <span><b>Status</b> a working conversation, driven end to end by a fake exporter</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/listener</span>
     <span><b>Files</b> listener.go, conn.go, idle.go</span>
     <span><b>Coverage</b> 99.1% of statements</span>
@@ -55,8 +55,9 @@
   <div class="api">
     <span class="sig">type <b>Handler</b> func(ctx context.Context, conn net.Conn)</span>
     <p class="role">One accepted connection and the context governing it. The connection is closed
-      after the handler returns either way, so a handler never has to. Part&nbsp;2 writes the real
-      one; today it is a parameter, which is what keeps this package free of the protocol.</p>
+      after the handler returns either way, so a handler never has to. It is a function rather
+      than a fixed behaviour, which is what lets the accept loop be tested without the protocol
+      and the protocol without a socket.</p>
   </div>
 
   <div class="api">
@@ -97,10 +98,9 @@
 <section>
   <h2>Reading a connection</h2>
   <p>
-    <code>conn.go</code>. The read loop, and the first place this package meets
-    <a href="pkg-protocol.html">the codec</a>. It reads and never writes: a conversation needs
-    replies, and those arrive in part&nbsp;4 with the acknowledgements, where the rule about what
-    may be acknowledged and when can be stated and tested in one place.
+    <code>conn.go</code>. The read loop, and the place this package meets
+    <a href="pkg-protocol.html">the codec</a>. What it does with each message is below, under the
+    acknowledgement path.
   </p>
 
   <div class="api">
@@ -296,6 +296,51 @@
 </section>
 
 <section>
+  <h2>The fake exporter</h2>
+  <p>
+    <code>exporter_test.go</code>. A stand-in for Timing &amp; Scoring that dials in, speaks V2,
+    and can be told to misbehave — the first thing in this project to drive the real listener and
+    the real handler together.
+  </p>
+
+  <div class="callout rule">
+    <span class="label">It reads literal bytes, never the codec</span>
+    <p>
+      A fake that framed our answers with our own framer would agree with us by construction: get
+      the terminator wrong and both sides get it wrong together, and the test passes. Comparing
+      bytes is the only way it can disagree with us.
+    </p>
+    <p>
+      For the same reason the comparison is a function that returns an error rather than one that
+      calls <code>Fatal</code> — so a test can point the fake at a server answering wrongly and
+      require it to notice. A fake whose assertion always succeeds is worse than no fake, because
+      it makes a green suite mean nothing.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · an abrupt close is not <code>Close()</code></span>
+    <p>
+      A plain close sends FIN: an orderly shutdown, which is what a well-behaved peer does when it
+      has finished. A crashed exporter or a pulled cable sends RST, which is
+      <code>SetLinger(0)</code> and then close. They are different paths in the kernel and
+      different errors on this side, so a drill using the polite one would be testing politeness.
+    </p>
+    <p>
+      No test distinguishes the two, and that is the finding rather than a gap: the agent loses
+      that one connection and carries on either way, which is what surviving both means. The
+      reset is kept because it is the real case, not because a test needs it.
+    </p>
+  </div>
+
+  <p class="note">
+    That the fake can assert on <em>silence</em> matters as much as what it can assert on arrival.
+    Declining to acknowledge is the response to a failed store, and nothing arriving is the only
+    way it is visible from the far end.
+  </p>
+</section>
+
+<section>
   <h2>Tests</h2>
   <p>
     <code>listener_test.go</code>, on real sockets bound to port <code>0</code>. Every shutdown
@@ -359,8 +404,6 @@
         messages holds its slot indefinitely and should — but nothing distinguishes that from a
         sender doing it to keep everyone else out. The connection cap is the only defence, and it
         is a blunt one.</li>
-    <li><b>A fake exporter that misbehaves on demand.</b> <span class="tag planned">part 5</span>
-        Everything here dials with <code>net.Dial</code> and behaves.</li>
     <li><b>The fault drills.</b> <span class="tag planned">part 6</span> Abrupt close, half-open
         socket, garbage, truncation, two clients at once — which is the gate.</li>
   </ul>
