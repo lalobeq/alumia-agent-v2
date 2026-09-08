@@ -7,7 +7,8 @@ disk, acknowledges it, and forwards it to a web server over HTTPS.
 **The one rule:** nothing is acknowledged before it is on disk, and nothing is sent from
 anywhere but the disk. A passing cannot be asked for again — the runner has already gone past.
 
-- Module `github.com/lalobeq/alumia-agent-v2`, Go 1.26. One dependency: `BurntSushi/toml`.
+- Module `github.com/lalobeq/alumia-agent-v2`, Go 1.26. Two direct dependencies:
+  `BurntSushi/toml` and `modernc.org/sqlite` (pure Go, so `make cross` stays one command).
 - **Ships to windows/amd64. Developed on macOS.** A green build here is evidence about the
   compiler, not about Windows.
 
@@ -66,8 +67,10 @@ wiki keeps the resulting behaviour.
 
 ```
 cmd/alumia-relay-agent/main.go   run and validate subcommands, flags, exit codes
-internal/config/config.go        types, Defaults, Load, Validate, Secret, Redacted
-internal/config/*_test.go        tests for everything above, and for the example
+internal/config/                 types, Defaults, Load, Validate, Secret, Redacted
+internal/protocol/               the MYLAPS V2 wire format, both directions, no I/O
+internal/listener/               sockets, the read loop, the idle watchdog, the acks
+internal/store/                  the durable outbox — SQLite, WAL, synchronous FULL
 .github/workflows/ci.yml         two jobs: make check, and the .exe executed on Windows
 Makefile                         the checks, and exactly what CI runs
 alumia.example.toml              example config — deliberately incomplete

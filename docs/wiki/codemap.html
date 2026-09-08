@@ -18,6 +18,7 @@
     <a href="pkg-protocol.html">protocol</a>
     <a href="protocol-reference.html">V2 reference</a>
     <a href="pkg-listener.html">listener</a>
+    <a href="pkg-store.html">store</a>
     <a href="pkg-main.html">main</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
@@ -31,7 +32,7 @@
   <p class="kicker">Code map</p>
   <h1>Every file, and what it is for</h1>
   <p class="lede">
-    The repository as it stands, plus the directories the remaining phases will add. Four packages
+    The repository as it stands, plus the directories the remaining phases will add. Five packages
     exist, each with its tests. Everything else here is either documentation, vendor material, or a
     marker for work that has not started.
   </p>
@@ -42,8 +43,8 @@
   <pre><code><b>alumia-agent-v2/</b>
 ├── <b>cmd/</b>
 │   └── <b>alumia-relay-agent/</b>
-│       ├── main.go            <i>run and validate subcommands</i>
-│       └── main_test.go       <i>every exit path, in process</i>
+│   │   ├── main.go            <i>run and validate subcommands</i>
+│   │   └── main_test.go       <i>every exit path, in process</i>
 ├── <b>internal/</b>
 │   ├── <b>config/</b>
 │   │   ├── config.go          <i>types, defaults, Load, Validate, Secret, Redacted</i>
@@ -57,21 +58,24 @@
 │   │   ├── idle_test.go       <i>silence, slow arrivals, a peer that stops reading</i>
 │   │   ├── exporter_test.go   <i>a fake T&amp;S that dials in and misbehaves</i>
 │   │   └── drills_test.go     <i>the gate: every way to be broken</i>
-│   └── <b>protocol/</b>
-│       ├── framing.go         <i>message boundaries in a byte stream</i>
-│       ├── parse.go           <i>envelope, and records read by key name</i>
-│       ├── encode.go          <i>the acknowledgements, and Message.Records</i>
-│       ├── severity.go        <i>what a failure costs: nothing, a message, the link</i>
-│       ├── framing_test.go    <i>the vendor corpus, truncation, the size bound</i>
-│       ├── parse_test.go      <i>both layers, and the 200-permutation shuffle</i>
-│       ├── encode_test.go     <i>every reply against the vendor's own string</i>
-│       ├── severity_test.go   <i>every error path, and what each one costs</i>
-│       ├── spec_test.go       <i>all 24 worked examples, field by field</i>
-│       ├── fuzz_test.go       <i>four targets, seeded from the corpus</i>
-│       └── <b>testdata/</b>
-│           ├── spec-v2.txt    <i>the vendor's V2 examples, verbatim</i>
-│           ├── spec-v1.txt    <i>V1 examples — what must not frame</i>
-│           └── <b>fuzz/</b>          <i>inputs a fuzzer crashed on — regression seeds</i>
+│   ├── <b>protocol/</b>
+│   │   ├── framing.go         <i>message boundaries in a byte stream</i>
+│   │   ├── parse.go           <i>envelope, and records read by key name</i>
+│   │   ├── encode.go          <i>the acknowledgements, and Message.Records</i>
+│   │   ├── severity.go        <i>what a failure costs: nothing, a message, the link</i>
+│   │   ├── framing_test.go    <i>the vendor corpus, truncation, the size bound</i>
+│   │   ├── parse_test.go      <i>both layers, and the 200-permutation shuffle</i>
+│   │   ├── encode_test.go     <i>every reply against the vendor's own string</i>
+│   │   ├── severity_test.go   <i>every error path, and what each one costs</i>
+│   │   ├── spec_test.go       <i>all 24 worked examples, field by field</i>
+│   │   ├── fuzz_test.go       <i>four targets, seeded from the corpus</i>
+│   │   └── <b>testdata/</b>
+│   │       ├── spec-v2.txt    <i>the vendor's V2 examples, verbatim</i>
+│   │       ├── spec-v1.txt    <i>V1 examples — what must not frame</i>
+│   │       └── <b>fuzz/</b>          <i>inputs a fuzzer crashed on — regression seeds</i>
+│   └── <b>store/</b>
+│   │   ├── store.go            <i>open, WAL, synchronous FULL, the schema</i>
+│   │   └── store_test.go      <i>the pragmas, on every pooled connection</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -136,11 +140,20 @@
             exporter drives the whole conversation end to end, and the drills put it through every
             fault in the Phase&nbsp;2 gate.</td>
       </tr>
+      <tr>
+        <td class="k"><a href="pkg-store.html">internal/store/</a></td>
+        <td class="k">store</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>The durable outbox. Today: opening it, creating the directory and schema, and the
+            pragmas that decide durability — set in the connection string so they hold on every
+            pooled connection rather than on whichever one served the call. Append, identity,
+            delivery and retention are the rest of Phase&nbsp;3.</td>
+      </tr>
     </tbody>
   </table>
   </div>
   <p class="note">
-    Four packages, each with its tests beside it. The vendor's own worked examples live in
+    Five packages, each with its tests beside it. The vendor's own worked examples live in
     <code>internal/protocol/testdata/</code> rather than in the test file: they are copied verbatim
     and tagged with the page they came from, so a failing test leads back to a page of the manual
     rather than to a line someone typed.
@@ -157,11 +170,6 @@
   <table>
     <thead><tr><th>Likely path</th><th>Phase</th><th>Responsibility</th></tr></thead>
     <tbody>
-      <tr>
-        <td class="k">internal/store</td><td class="nowrap">3</td>
-        <td>The durable outbox: append, mark sent, quarantine, prune by retention, and the
-            content-derived identity that makes a repeat harmless.</td>
-      </tr>
       <tr>
         <td class="k">internal/upload</td><td class="nowrap">4</td>
         <td>Batching, the HTTPS client, retry with backoff and jitter, per-event quarantine on
@@ -189,14 +197,16 @@
     <tbody>
       <tr>
         <td class="k">go.mod</td><td class="nowrap">yes</td>
-        <td>Module <code>github.com/lalobeq/alumia-agent-v2</code>, Go 1.26, one dependency:
-            <code>github.com/BurntSushi/toml</code>. The <code>go</code> directive is a hard
+        <td>Module <code>github.com/lalobeq/alumia-agent-v2</code>, Go 1.26. Two direct dependencies:
+            <code>github.com/BurntSushi/toml</code> and <code>modernc.org/sqlite</code>, the second
+            pure Go so that <code>make cross</code> stays one command — about twenty modules once
+            its own dependencies are counted. The <code>go</code> directive is a hard
             minimum, so it is pinned at minor version — <code>go 1.26.1</code> would exclude
             anyone on an earlier patch for no reason.</td>
       </tr>
       <tr>
         <td class="k">go.sum</td><td class="nowrap">yes</td>
-        <td>Checksums for the one dependency.</td>
+        <td>Checksums for the dependency tree.</td>
       </tr>
       <tr>
         <td class="k">.gitignore</td><td class="nowrap">yes</td>
@@ -331,6 +341,7 @@ make build
   <code>docs/wiki/codemap.html</code> ·
   Deep dives: <a href="pkg-config.html">config</a>, <a href="pkg-protocol.html">protocol</a>,
   <a href="pkg-listener.html">listener</a>
+  <a href="pkg-store.html">store</a>
   <a href="pkg-main.html">main</a> ·
   vendor format: <a href="protocol-reference.html">V2 reference</a>.
 </footer>

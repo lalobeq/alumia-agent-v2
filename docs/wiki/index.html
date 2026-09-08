@@ -18,6 +18,7 @@
     <a href="pkg-protocol.html">protocol</a>
     <a href="protocol-reference.html">V2 reference</a>
     <a href="pkg-listener.html">listener</a>
+    <a href="pkg-store.html">store</a>
     <a href="pkg-main.html">main</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
@@ -103,9 +104,11 @@
             it through abrupt close, half-open, garbage, truncation and two clients at once.</td>
       </tr>
       <tr>
-        <td class="k">store</td>
-        <td class="nowrap"><span class="tag planned">Planned</span></td>
-        <td>Phase 3. The durable outbox. Survives <code>kill -9</code> mid-write.</td>
+        <td class="k">internal/store</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>Phase 3. The durable outbox. Today it opens, creates its schema, and pins the pragmas
+            that decide durability. Append, identity, delivery and retention are still ahead, and
+            the gate is surviving <code>kill -9</code> mid-write.</td>
       </tr>
       <tr>
         <td class="k">uploader</td>
@@ -165,6 +168,11 @@
       <p>Sockets and goroutines: binding, accepting, and getting a cancellation to a goroutine
          blocked on a socket that has gone quiet.</p>
       <span class="dest">pkg-listener.html</span>
+    </a>
+    <a class="card" href="pkg-store.html">
+      <h3>Package: store</h3>
+      <p>The durable outbox, and why WAL is not the same thing as durability.</p>
+      <span class="dest">pkg-store.html</span>
     </a>
     <a class="card" href="pkg-main.html">
       <h3>Command: main</h3>

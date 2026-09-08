@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>internal/store — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-protocol.html">protocol</a>
+    <a href="protocol-reference.html">V2 reference</a>
+    <a href="pkg-listener.html">listener</a>
+    <a href="pkg-store.html" class="here">store</a>
+    <a href="pkg-main.html">main</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Package</p>
+  <h1>internal/store</h1>
+  <p class="lede">
+    The durable outbox. Nothing is acknowledged to Timing &amp; Scoring before it is committed
+    here, and nothing is uploaded from anywhere else. Until this package existed the
+    <a href="pkg-listener.html">acknowledgement path</a> was already wired to a sink, and
+    &ldquo;durable&rdquo; was a promise nothing was keeping.
+  </p>
+  <div class="meta">
+    <span><b>Status</b> opens and creates; append and delivery are parts 2&ndash;5</span>
+    <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/store</span>
+    <span><b>Files</b> store.go</span>
+    <span><b>Coverage</b> 95.8% of statements</span>
+  </div>
+</header>
+
+<section>
+  <h2>Why this SQLite</h2>
+  <p>
+    <code>modernc.org/sqlite</code> — a pure-Go translation of SQLite rather than
+    <code>mattn/go-sqlite3</code>, which is cgo.
+  </p>
+  <p>
+    Cgo would have broken <code>make cross</code>. The agent is built for windows/amd64 on a Mac
+    with no C toolchain, and the Phase&nbsp;0 gate depends on CI executing <em>that</em>
+    cross-compiled artifact — a binary nobody builds on Windows. The project had already refused
+    cgo once for this reason, when a native status window was considered and rejected.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>What it costs</th><th></th></tr></thead>
+    <tbody>
+      <tr><td>Direct dependencies</td><td>1 &rarr; 2, about twenty modules once theirs are counted</td></tr>
+      <tr><td>Windows binary</td><td>3.4M today, roughly 9.4M once <code>main</code> links it —
+          measured on a probe, and <b>not yet paid</b>: nothing imports the store yet</td></tr>
+      <tr><td>Cross-compilation</td><td>unchanged, still one command — verified before choosing</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">
+    The caveat worth keeping in view: this is a machine translation of the C source, so its crash
+    behaviour on Windows is less proven than the original&rsquo;s — and Windows is where this ships.
+    The crash test in part&nbsp;6 runs on a Mac, so it will not exercise that difference.
+  </p>
+</section>
+
+<section>
+  <h2>Opening</h2>
+
+  <div class="api">
+    <span class="sig">func <b>Open</b>(path string) (*Store, error)</span>
+    <p class="role">Creates the outbox if it is not there and opens it if it is. Every statement in
+      the schema is idempotent, because the agent restarts far more often than it is installed.</p>
+    <p class="role">The directory is created first: <a href="pkg-config.html">config</a> resolves
+      <code>store.path</code> to an absolute path but cannot know whether it exists, and SQLite
+      will not make one.</p>
+    <p class="role"><code>sql.Open</code> does not connect, so applying the schema is what actually
+      opens the file — and therefore what reports a path that is a directory, unwritable, or an
+      ordinary file that is not a database at all.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (s *Store) <b>Path</b>() string</span>
+    <span class="sig">func (s *Store) <b>Close</b>() error</span>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · <code>sql.DB</code> is a pool, and <code>synchronous</code> is per connection</span>
+    <p>
+      Executing <code>PRAGMA synchronous=FULL</code> after opening applies to whichever pooled
+      connection happened to serve that call. Every other connection silently keeps the default,
+      and which one a given append lands on is not something the caller decides.
+    </p>
+    <p>
+      So the pragmas go in the connection string, where they are applied to each connection as it
+      is opened. A test pins four connections at once and checks all of them, which is the only
+      arrangement in which the difference is visible at all.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">WAL is not durability</span>
+    <p>
+      <code>journal_mode=WAL</code> changes <em>how</em> SQLite writes, not whether it reaches the
+      disk. That is <code>synchronous</code>, and under <code>NORMAL</code> a commit returns before
+      the data is flushed: safe against this process being killed, since the operating system still
+      holds it, and <b>not</b> safe against the machine losing power.
+    </p>
+    <p>
+      FULL is already the default — measured, not assumed, so no test can distinguish setting it
+      from leaving it alone. It is set explicitly anyway, because the pressure is all one way:
+      guidance on WAL routinely recommends dropping to NORMAL for speed, and writing the choice
+      down is what stops someone making it later on a quiet afternoon.
+    </p>
+    <p>
+      Worth noticing that the Phase&nbsp;3 gate is <code>kill -9</code>, which
+      <code>NORMAL</code> would survive. The gate is weaker than the threat: at a venue the
+      realistic failure is somebody catching the power lead, not the process being killed.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>The schema</h2>
+  <pre><code>CREATE TABLE IF NOT EXISTS events (
+	id           TEXT    PRIMARY KEY,
+	location     TEXT    NOT NULL,
+	function     TEXT    NOT NULL,
+	record       TEXT    NOT NULL,
+	received_at  INTEGER NOT NULL,
+	delivered_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS events_undelivered
+	ON events (received_at)
+	WHERE delivered_at IS NULL;</code></pre>
+  <p>
+    One row per record rather than per message: a Passing carries up to a hundred of them, and a
+    passing is the unit that must not be lost. <code>delivered_at</code> is <code>NULL</code> until
+    the uploader has placed it, which makes the partial index the queue — the only rows it holds
+    are the ones still owed to the server.
+  </p>
+  <p class="note">
+    <code>id</code> is a <code>TEXT PRIMARY KEY</code> here and nothing yet decides what goes in
+    it. Deriving it from the record&rsquo;s content rather than generating one per parse is
+    <span class="tag planned">part 2</span>, and it is what makes a passing stored twice harmless —
+    which the <a href="pkg-listener.html">acknowledgement path</a> already needs, since a store
+    that succeeds followed by a reply that fails leaves the sender resending.
+  </p>
+</section>
+
+<section>
+  <h2>What this package still lacks</h2>
+  <ul class="plain">
+    <li><b>Content-derived identity.</b> <span class="tag planned">part 2</span> The column exists;
+        nothing fills it.</li>
+    <li><b>Append.</b> <span class="tag planned">part 3</span> The write that must complete before
+        any acknowledgement — and the reason the listener&rsquo;s sink is still a parameter.</li>
+    <li><b>Claim, mark delivered, requeue.</b> <span class="tag planned">part 4</span></li>
+    <li><b>Retention.</b> <span class="tag planned">part 5</span> Prune delivered, never prune
+        undelivered.</li>
+    <li><b>The crash test.</b> <span class="tag planned">parts 6&ndash;7</span> Which is the gate,
+        and which includes a deliberately broken build to prove the crash test can fail.</li>
+    <li><b>Nothing bounds the file.</b> Retention will, but until then an outbox grows for as long
+        as the agent runs.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/pkg-store.html</code> · source: <code>internal/store/store.go</code> ·
+  see also <a href="architecture.html">Architecture</a> and the
+  <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>

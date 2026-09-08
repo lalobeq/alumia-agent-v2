@@ -27,33 +27,36 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>29 of 52 parts · Phase 3 of 7</span></div>
-    <div class="bar lg"><i style="width:56%"></i></div>
+    <div class="row"><b>Overall</b><span>30 of 52 parts · Phase 3 of 7</span></div>
+    <div class="bar lg"><i style="width:58%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 3 · part 30 — the SQLite schema, WAL mode, fsync on commit</h3>
+    <h3>Phase 3 · part 31 — identity derived from content</h3>
     <p>
-      <b>Phase 2 is done and its gate is passed.</b> The agent binds, accepts under a connection
-      cap, reads under a deadline keyed to silence, holds a real V2 conversation, and survives a
-      reset mid-message, a half-open socket, four kilobytes of noise, structured nonsense,
-      truncation, and two exporters at once — each drill ending by proving it is still serving
-      rather than merely un-crashed. Clean under the race detector across twenty runs of the drills
-      and five of the package.
+      <b>The outbox exists.</b> It opens, creates its directory and schema, and pins the settings
+      that decide durability — in the connection string rather than by executing PRAGMA afterwards,
+      because <code>database/sql</code> hands out a pool and <code>synchronous</code> is per
+      connection. Set it once and it applies to whichever connection served that call; every other
+      one keeps the default, and nothing says so.
     </p>
     <p>
-      What the gate does <em>not</em> say: the race detector reports the races it observes on the
-      paths a test actually took, which is not the same as their absence. And every one of those
-      runs was on a Mac. Windows evidence is still only what CI produces at the Phase&nbsp;0 gate.
+      Two things were corrected by measuring rather than reasoning. <b>WAL does not lower
+      <code>synchronous</code></b> — FULL is the default in both journal modes, so setting it pins
+      a safe value rather than fixing a dangerous one, and no test can tell it from its absence.
+      It is set anyway, because guidance on WAL routinely recommends dropping to NORMAL for speed
+      and that is the wrong trade here. And a <code>Ping</code> written to report a bad path early
+      turned out to be redundant: applying the schema already opens the file, which a falsification
+      proved by not noticing the Ping's removal.
     </p>
     <p>
-      Phase 3 is the part the sentence at the top of this page is about. Until now the sink has
-      been a parameter and "durable" a promise nothing was keeping; the acknowledgement is already
-      wired to it, so what arrives now is the disk behind that promise. It begins with the schema,
-      write-ahead logging, and an fsync that actually happens before a commit returns.
+      Next is what goes in the <code>id</code> column. Deriving it from the record's content rather
+      than generating one per parse is what makes a passing stored twice harmless — and the
+      <a href="../wiki/pkg-listener.html">acknowledgement path</a> already needs that, because a
+      store that succeeds followed by a reply that fails leaves the sender resending.
     </p>
   </div>
 </section>
@@ -135,13 +138,13 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">03</span><h3>Durable store</h3><span class="pct">0 / 7</span>
+      <span class="n">03</span><h3>Durable store</h3><span class="pct">1 / 7</span>
     </div>
-    <div class="bar"><i style="width:0%"></i></div>
+    <div class="bar"><i style="width:14%"></i></div>
     <p class="gate"><b>Gate:</b> <code>kill -9</code> mid-write; on restart nothing committed is
       lost and nothing is duplicated.</p>
     <ul class="parts">
-      <li><span class="dot"></span>SQLite schema, WAL mode, fsync on commit</li>
+      <li class="done"><span class="dot"></span>SQLite schema, WAL mode, fsync on commit</li>
       <li><span class="dot"></span>Event identity derived from content, not generated per parse</li>
       <li><span class="dot"></span>Append — the write that must complete before any acknowledgement</li>
       <li><span class="dot"></span>Claim a batch, mark delivered, requeue what was not</li>
@@ -513,6 +516,32 @@
         The reverse order cannot be fixed here. If the sink succeeds and the reply fails to send,
         the passings are on disk and the sender does not know; it resends, and they are stored
         twice. That is the case content-derived identity exists for, in Phase&nbsp;3.
+      </p>
+      <span class="stamp">7 Sep 2026</span>
+    </div>
+
+    <div class="d">
+      <h3>The outbox is SQLite, through a pure-Go driver</h3>
+      <p>
+        <code>modernc.org/sqlite</code> rather than <code>mattn/go-sqlite3</code>, which is cgo.
+        Cgo would break <code>make cross</code>: the agent is built for windows/amd64 on a Mac with
+        no C toolchain, and the Phase&nbsp;0 gate depends on CI executing that cross-compiled
+        artifact — a binary nobody builds on Windows. The project had already refused cgo once for
+        this reason, on 25 Aug, when a native status window was considered.
+      </p>
+      <p>
+        Writing the outbox by hand was the alternative and was rejected. The gate is
+        <code>kill -9</code> mid-write with nothing lost and nothing duplicated, which is the worst
+        place in this program to be clever: fsync ordering, torn records, directory fsync on file
+        creation and partial-record recovery are all easy to get subtly wrong, and the only person
+        who would ever have tested it is the person who wrote it.
+      </p>
+      <p>
+        Measured before choosing rather than assumed: it cross-compiles in one command, one direct
+        dependency becomes two and about twenty modules, and the Windows binary goes from 3.4M to
+        roughly 9.4M — a cost not yet paid, since nothing imports the store. The caveat kept in
+        view is that this is a machine translation of the C source, so its crash behaviour on
+        Windows is less proven than the original&rsquo;s, and the crash test will run on a Mac.
       </p>
       <span class="stamp">7 Sep 2026</span>
     </div>
@@ -1113,6 +1142,38 @@
           <br><br>
           Phase 3 is current: the disk behind the promise the acknowledgement path is already
           making.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          The outbox opens. Directory, schema, and the settings that decide durability — put in the
+          connection string rather than executed afterwards, because <code>database/sql</code>
+          hands out a pool and <code>synchronous</code> is per connection: set it once and it
+          applies to whichever connection served that call while every other one keeps the default.
+          A test pins four connections at the same time and checks all of them, which is the only
+          arrangement in which that difference is visible.
+          <br><br>
+          <b>Two claims corrected by measuring instead of reasoning.</b> The first was written into
+          the code as its justification: that WAL's default <code>synchronous</code> is NORMAL and
+          this pragma was fixing it. It is not — FULL is the default in both journal modes, which a
+          falsification exposed by removing the pragma and finding the test still green. It is set
+          anyway, because the pressure is all one way: WAL guidance routinely recommends dropping
+          to NORMAL for speed, and under NORMAL a commit returns before reaching the disk. But the
+          comment now says it pins a safe default rather than correcting a dangerous one, and the
+          test says it cannot prove the pragma does anything.
+          <br><br>
+          The second: a <code>Ping</code> added to report a bad path at open rather than at the
+          first passing. Removing it changed nothing, because applying the schema already opens the
+          file. It is gone.
+          <br><br>
+          Worth noting against the gate. <code>kill -9</code> is survived by NORMAL as well as
+          FULL, because the operating system still holds the data after the process dies. The gate
+          is weaker than the threat it stands for: at a venue the realistic failure is somebody
+          catching the power lead.
+          <br><br>
+          <code>make check</code> caught the incomplete <code>go.sum</code> immediately after the
+          dependency went in, which is what the <code>tidy</code> rule is there for.
         </td>
       </tr>
     </tbody>
