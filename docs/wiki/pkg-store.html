@@ -38,7 +38,7 @@
     &ldquo;durable&rdquo; was a promise nothing was keeping.
   </p>
   <div class="meta">
-    <span><b>Status</b> stores, delivers and prunes; the crash test remains</span>
+    <span><b>Status</b> complete but for a deliberately broken build</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/store</span>
     <span><b>Files</b> store.go, identity.go, append.go, deliver.go, retention.go</span>
     <span><b>Coverage</b> 91.0% of statements</span>
@@ -380,14 +380,62 @@ CREATE INDEX IF NOT EXISTS events_undelivered
 </section>
 
 <section>
+  <h2>The crash test</h2>
+  <p>
+    <code>crash_test.go</code>. A child process — this same test binary, re-executed — appends
+    events in batches of ten and is killed at a random moment. Eight rounds, each reopening the
+    outbox the killed process left behind.
+  </p>
+
+  <div class="callout rule">
+    <span class="label">Nothing is reported, and that is the design</span>
+    <p>
+      The obvious approach is to have the child announce each commit. But kill it between
+      committing and announcing and the parent believes a stored row is missing — so the channel
+      would have to be durable to be trusted, and building a durable channel in order to test
+      durability is circular.
+    </p>
+    <p>
+      Instead the events are appended in strict sequence, so commit order is append order and
+      <b>whatever survives must be a prefix</b>. A gap — event 5 present, event 3 absent — is a
+      committed transaction that vanished. The property needs no channel at all.
+    </p>
+    <p>
+      Batches of ten rather than one, because a transaction wrapping a single insert is
+      indistinguishable from no transaction. The survivors must end on a batch boundary; a partial
+      batch is a transaction that committed halfway.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · <code>kill -9</code> does not test durability</span>
+    <p>
+      Setting <code>synchronous=OFF</code> and running the whole crash test passes. Every round,
+      every assertion. The process dying does not lose the operating system&rsquo;s page cache, so
+      whether SQLite flushed to the platter makes no difference to what survives.
+    </p>
+    <p>
+      What this test does establish is real: transactions are atomic, a killed writer leaves a
+      recoverable outbox, and replaying after a crash duplicates nothing. What it does <b>not</b>
+      establish is the setting that decides whether a commit reached the disk. That needs power
+      removed from the machine, and nothing here does it — so the pragma is argued for rather than
+      demonstrated, and this is written down so nobody mistakes a green gate for proof of it.
+    </p>
+  </div>
+</section>
+
+<section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
     <li><b>Three error paths in <code>Append</code> are untested.</b> Preparing, executing and
         committing can all fail after a transaction has begun, and forcing that needs fault
         injection at the driver. The crash test in <span class="tag planned">part 6</span> is where
         that behaviour is actually exercised.</li>
-    <li><b>The crash test.</b> <span class="tag planned">parts 6&ndash;7</span> Which is the gate,
-        and which includes a deliberately broken build to prove the crash test can fail.</li>
+    <li><b>A deliberately broken build.</b> <span class="tag planned">part 7</span> To prove the
+        crash test is capable of failing rather than merely capable of passing.</li>
+    <li><b>Durability is untested and untestable here.</b> Only a power cut distinguishes
+        <code>synchronous=FULL</code> from <code>OFF</code>, and no test in this project removes
+        power from a machine.</li>
     <li><b>Nothing calls <code>Prune</code>.</b> Retention exists as an operation; no scheduler
         runs it, so an outbox still grows for as long as the agent does. That wiring belongs with
         the rest of it in <code>main</code>.</li>

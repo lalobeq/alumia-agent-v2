@@ -27,32 +27,34 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>34 of 52 parts · Phase 3 of 7</span></div>
-    <div class="bar lg"><i style="width:65%"></i></div>
+    <div class="row"><b>Overall</b><span>35 of 52 parts · Phase 3 of 7</span></div>
+    <div class="bar lg"><i style="width:67%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 3 · part 35 — the crash test</h3>
+    <h3>Phase 3 · part 36 — a deliberately broken build</h3>
     <p>
-      <b>The outbox is complete as an object.</b> It opens durably, names events by their content,
-      appends a batch atomically, hands them out oldest first with no in-flight state, and prunes
-      what has been delivered.
+      <b>The crash test runs.</b> A child process appends events in batches of ten and is killed at
+      a random moment, eight times over, each round reopening the outbox the killed process left
+      behind. Roughly four thousand events survive by the end, and every round they form an
+      unbroken prefix ending on a batch boundary.
     </p>
     <p>
-      Retention is the same asymmetry as the acknowledgement, seen from the far end.
-      <code>delivered_at IS NOT NULL</code> is not a filter but the safety property: an event that
-      has not reached the server is the only copy of that passing there is, and no age makes it
-      prunable. Deleting by age alone would throw away precisely the events stranded by a week of
-      bad internet, which is how one comes to be old and undelivered in the first place.
+      Nothing is reported by the child, deliberately. A progress channel would have to be durable
+      to be believed — kill it between committing and announcing and the parent thinks a stored row
+      is missing — and building a durable channel in order to test durability is circular. Strict
+      sequence makes the property structural instead: whatever survives must be a prefix, and a gap
+      is a committed transaction that vanished.
     </p>
     <p>
-      What is left is the gate, and it is a different kind of work. Everything so far has been
-      tested by calling functions; the crash test kills the process mid-write, repeatedly, and
-      checks that nothing committed was lost and nothing was duplicated — followed by a
-      deliberately broken build, to prove the crash test is capable of failing at all.
+      <b>And the gate is weaker than it looks.</b> Setting <code>synchronous=OFF</code> and running
+      the whole crash test passes — every round, every assertion — because a dying process does not
+      lose the operating system's page cache. <code>kill -9</code> tests atomicity and recovery,
+      both real; it does not test whether a commit reached the disk. That needs power removed from
+      a machine, which nothing here does.
     </p>
   </div>
 </section>
@@ -134,9 +136,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">03</span><h3>Durable store</h3><span class="pct">5 / 7</span>
+      <span class="n">03</span><h3>Durable store</h3><span class="pct">6 / 7</span>
     </div>
-    <div class="bar"><i style="width:71%"></i></div>
+    <div class="bar"><i style="width:86%"></i></div>
     <p class="gate"><b>Gate:</b> <code>kill -9</code> mid-write; on restart nothing committed is
       lost and nothing is duplicated.</p>
     <ul class="parts">
@@ -145,7 +147,7 @@
       <li class="done"><span class="dot"></span>Append — the write that must complete before any acknowledgement</li>
       <li class="done"><span class="dot"></span>Claim a batch, mark delivered, requeue what was not</li>
       <li class="done"><span class="dot"></span>Retention: prune delivered, never prune undelivered</li>
-      <li><span class="dot"></span>The crash test — kill it mid-write, repeatedly</li>
+      <li class="done"><span class="dot"></span>The crash test — kill it mid-write, repeatedly</li>
       <li><span class="dot"></span>A deliberately broken build, to prove the crash test can fail</li>
     </ul>
     <p class="teaches">Teaches: crash safety; write-ahead logging; content-derived identity.</p>
@@ -1326,6 +1328,35 @@
           <br><br>
           Three falsifications, all caught, and the one that matters was caught by the safety
           property: pruning by age alone fails the test that keeps an ancient undelivered event.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          The crash test. A child process — the test binary re-executed — appends events in
+          batches of ten and is killed at a random moment, eight rounds, each reopening the outbox
+          the killed process left behind. About four thousand events survive by the end.
+          <br><br>
+          The child reports nothing, and that is the design rather than an omission. A progress
+          channel would have to be durable to be trusted: kill the child between committing and
+          announcing and the parent would believe a stored row was missing. Building a durable
+          channel in order to test durability is circular. Appending in strict sequence makes the
+          property structural instead — commit order is append order, so <b>whatever survives must
+          be a prefix</b>, and a gap is a committed transaction that vanished.
+          <br><br>
+          Batches of ten rather than one, after noticing that a transaction wrapping a single
+          insert is indistinguishable from no transaction at all. The survivors must end on a batch
+          boundary; committing each record separately produced 852 events and failed immediately.
+          <br><br>
+          <b>The gate does not test what it appears to.</b> Setting
+          <code>synchronous=OFF</code> — no flush to disk whatsoever — and running the entire crash
+          test passes, every round and every assertion. A dying process does not lose the operating
+          system's page cache, so whether SQLite reached the platter makes no difference to what
+          survives a <code>kill -9</code>. What this gate establishes is atomicity, recovery from a
+          killed writer, and that replay duplicates nothing. What it cannot establish is the
+          setting that decides durability, which needs power removed from a machine. The pragma is
+          argued for rather than demonstrated, and that is now written on the store page so a green
+          gate is not mistaken for proof of it.
         </td>
       </tr>
     </tbody>

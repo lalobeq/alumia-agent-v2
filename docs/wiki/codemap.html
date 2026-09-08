@@ -83,7 +83,8 @@
 │       ├── identity_test.go   <i>order, collisions, and a golden identity</i>
 │       ├── append_test.go     <i>dedup, round trip, concurrent writers</i>
 │       ├── deliver_test.go    <i>order, idempotence, 1500 ids at once</i>
-│       └── retention_test.go  <i>the asymmetry, and which clock is used</i>
+│       ├── retention_test.go  <i>the asymmetry, and which clock is used</i>
+│       └── crash_test.go      <i>kill the writer, check the survivors</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
