@@ -1,0 +1,249 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
+)
+
+// appendN stores n events, each in its own batch so their received_at values
+// differ and the ordering is observable.
+func appendN(t *testing.T, s *Store, n int) []string {
+	t.Helper()
+	ctx := context.Background()
+	ids := make([]string, 0, n)
+	for i := range n {
+		rec := protocol.Record{"c": fmt.Sprintf("%07d", i), "t": "13:11:30.904"}
+		if err := s.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{rec}); err != nil {
+			t.Fatalf("Append %d: %v", i, err)
+		}
+		ids = append(ids, EventID("10KM", protocol.FuncPassing, rec))
+		time.Sleep(time.Millisecond) // so received_at is distinguishable
+	}
+	return ids
+}
+
+func pending(t *testing.T, s *Store) int {
+	t.Helper()
+	n, err := s.Pending(context.Background())
+	if err != nil {
+		t.Fatalf("Pending: %v", err)
+	}
+	return n
+}
+
+func TestClaimReturnsOldestFirst(t *testing.T) {
+	s := open(t)
+	want := appendN(t, s, 5)
+
+	got, err := s.Claim(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	if len(got) != 5 {
+		t.Fatalf("claimed %d events, want 5", len(got))
+	}
+	for i, e := range got {
+		if e.ID != want[i] {
+			t.Errorf("position %d is %s, want %s — a backlog must drain in order",
+				i, e.ID[:8], want[i][:8])
+		}
+	}
+
+	first := got[0]
+	if first.Location != "10KM" || first.Function != protocol.FuncPassing {
+		t.Errorf("got %q/%q, want 10KM/%s", first.Location, first.Function, protocol.FuncPassing)
+	}
+	if first.Received.IsZero() {
+		t.Error("Received was not set")
+	}
+	if _, err := protocol.ParseRecord(first.Record); err != nil {
+		t.Errorf("the claimed record does not parse: %v", err)
+	}
+}
+
+func TestClaimRespectsTheLimit(t *testing.T) {
+	s := open(t)
+	appendN(t, s, 5)
+
+	got, err := s.Claim(context.Background(), 2)
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	if len(got) != 2 {
+		t.Errorf("claimed %d events, want 2", len(got))
+	}
+
+	none, err := s.Claim(context.Background(), 0)
+	if err != nil {
+		t.Fatalf("Claim(0): %v", err)
+	}
+	if len(none) != 0 {
+		t.Errorf("Claim(0) returned %d events", len(none))
+	}
+}
+
+func TestMarkDeliveredRemovesFromTheQueue(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	ids := appendN(t, s, 5)
+
+	if got := pending(t, s); got != 5 {
+		t.Fatalf("pending = %d, want 5", got)
+	}
+	if err := s.MarkDelivered(ctx, ids[:3]); err != nil {
+		t.Fatalf("MarkDelivered: %v", err)
+	}
+	if got := pending(t, s); got != 2 {
+		t.Errorf("pending = %d after delivering 3 of 5, want 2", got)
+	}
+
+	got, err := s.Claim(ctx, 10)
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("claimed %d, want the 2 undelivered", len(got))
+	}
+	for _, e := range got {
+		if e.ID == ids[0] || e.ID == ids[1] || e.ID == ids[2] {
+			t.Errorf("claimed %s, which was already delivered", e.ID[:8])
+		}
+	}
+
+	// Nothing was ever stored twice, delivered or not.
+	if got := count(t, s); got != 5 {
+		t.Errorf("total rows = %d, want 5", got)
+	}
+}
+
+// The heart of this part. Requeueing is not an operation: an event that was
+// never marked is still undelivered, so the next claim returns it. A crash
+// between claiming and delivering therefore costs a repeated upload rather than
+// a row stuck in flight for ever.
+func TestUnmarkedEventsComeBack(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	appendN(t, s, 4)
+
+	first, err := s.Claim(ctx, 4)
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	if len(first) != 4 {
+		t.Fatalf("claimed %d, want 4", len(first))
+	}
+
+	// The upload placed two of them and then the process died.
+	if err := s.MarkDelivered(ctx, []string{first[0].ID, first[1].ID}); err != nil {
+		t.Fatalf("MarkDelivered: %v", err)
+	}
+
+	second, err := s.Claim(ctx, 4)
+	if err != nil {
+		t.Fatalf("second Claim: %v", err)
+	}
+	if len(second) != 2 {
+		t.Fatalf("claimed %d after a partial delivery, want the 2 that were not placed", len(second))
+	}
+	if second[0].ID != first[2].ID || second[1].ID != first[3].ID {
+		t.Error("the events that came back are not the ones left undelivered")
+	}
+}
+
+// Delivered means the first time it was placed. Marking again must not move the
+// timestamp, or a repeat upload would rewrite history.
+func TestMarkDeliveredIsIdempotent(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	ids := appendN(t, s, 1)
+
+	if err := s.MarkDelivered(ctx, ids); err != nil {
+		t.Fatalf("MarkDelivered: %v", err)
+	}
+	var firstAt int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT delivered_at FROM events WHERE id = ?`, ids[0]).Scan(&firstAt); err != nil {
+		t.Fatalf("reading delivered_at: %v", err)
+	}
+
+	time.Sleep(5 * time.Millisecond)
+	if err := s.MarkDelivered(ctx, ids); err != nil {
+		t.Fatalf("second MarkDelivered: %v", err)
+	}
+
+	var secondAt int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT delivered_at FROM events WHERE id = ?`, ids[0]).Scan(&secondAt); err != nil {
+		t.Fatalf("reading delivered_at again: %v", err)
+	}
+	if secondAt != firstAt {
+		t.Errorf("delivered_at moved from %d to %d on a repeat", firstAt, secondAt)
+	}
+	if got := pending(t, s); got != 0 {
+		t.Errorf("pending = %d, want 0", got)
+	}
+}
+
+// SQLite caps host parameters at 999 by default, so an IN clause would fail
+// exactly when the agent is furthest behind and the batch is biggest.
+func TestMarkDeliveredHandlesMoreThanTheParameterLimit(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	const n = 1500
+	recs := make([]protocol.Record, 0, n)
+	ids := make([]string, 0, n)
+	for i := range n {
+		r := protocol.Record{"c": fmt.Sprintf("%07d", i)}
+		recs = append(recs, r)
+		ids = append(ids, EventID("10KM", protocol.FuncPassing, r))
+	}
+	if err := s.Append(ctx, "10KM", protocol.FuncPassing, recs); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := s.MarkDelivered(ctx, ids); err != nil {
+		t.Fatalf("MarkDelivered with %d ids: %v", n, err)
+	}
+	if got := pending(t, s); got != 0 {
+		t.Errorf("pending = %d after delivering all %d", got, n)
+	}
+}
+
+func TestClaimAndMarkOnAnEmptyStore(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	got, err := s.Claim(ctx, 10)
+	if err != nil {
+		t.Fatalf("Claim on an empty store: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("claimed %d events from nothing", len(got))
+	}
+	if err := s.MarkDelivered(ctx, nil); err != nil {
+		t.Errorf("MarkDelivered with no ids: %v", err)
+	}
+}
+
+func TestDeliveryFailsOnAClosedStore(t *testing.T) {
+	s := open(t)
+	appendN(t, s, 1)
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	ctx := context.Background()
+	if _, err := s.Claim(ctx, 10); err == nil {
+		t.Error("Claim on a closed store returned nil")
+	}
+	if err := s.MarkDelivered(ctx, []string{"x"}); err == nil {
+		t.Error("MarkDelivered on a closed store returned nil")
+	}
+	if _, err := s.Pending(ctx); err == nil {
+		t.Error("Pending on a closed store returned nil")
+	}
+}
