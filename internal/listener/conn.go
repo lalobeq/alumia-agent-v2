@@ -3,6 +3,8 @@ package listener
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -11,60 +13,178 @@ import (
 	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 )
 
-// Deliver is given every message read from a connection, in the order it
-// arrived. It does not report failure, because nothing yet depends on whether
-// it succeeded: the acknowledgement path arrives in part 4, and that is what
-// will need to know.
-type Deliver func(ctx context.Context, m protocol.Message)
+// Batch is one Passing or Marker, ready to be made durable.
+type Batch struct {
+	Location string // the SourceName off the wire, not anything configured
+	Function string // protocol.FuncPassing or protocol.FuncMarker
+	Records  []protocol.Record
+}
 
-// Handle returns a Handler that reads framed messages off a connection and
-// gives each one to deliver.
+// Sink is handed every Passing and Marker that arrives.
 //
-// idle bounds how long a connection may stay silent. It is measured against
-// silence rather than against message size, because a peer that has gone away
-// leaves a socket that looks perfectly healthy from this end, forever.
+// Returning nil is a promise that the batch is durable, and it is the only
+// thing that produces an acknowledgement. Nothing else in this package sends
+// one for a passing, so the promise cannot be made by accident.
 //
-// It reads and never writes. A conversation needs replies — an AckPong is what
-// selects protocol version 2, and without it Timing & Scoring sends nothing
-// this agent can read — and those belong with the acknowledgements in part 4,
-// where the rule about what may be acknowledged and when can be stated and
-// tested in one place.
-func Handle(deliver Deliver, idle time.Duration, log *slog.Logger) Handler {
+// Returning an error is not a loss. Timing & Scoring holds up to ten
+// unacknowledged messages and then waits, so declining to answer stalls the
+// sender and leaves the passings with it, which is where they are safest until
+// this succeeds.
+type Sink func(ctx context.Context, b Batch) error
+
+// Handle returns a Handler that reads framed messages off a connection,
+// answers the ones this agent implements, and gives every Passing and Marker
+// to sink.
+//
+// idle bounds both directions: how long a connection may stay silent, and how
+// long a reply may take to go out. A peer that has stopped reading blocks a
+// write exactly as thoroughly as a peer that has stopped writing blocks a read.
+//
+// Reading and replying happen on the one goroutine, in that order. There is no
+// writer goroutine, so there is no lock and no question about what order two
+// replies reach the wire in.
+func Handle(sink Sink, enc *protocol.Encoder, idle time.Duration, log *slog.Logger) Handler {
 	if log == nil {
 		log = slog.Default()
 	}
 
 	return func(ctx context.Context, conn net.Conn) {
-		peer := conn.RemoteAddr().String()
+		s := &session{
+			conn: conn,
+			enc:  enc,
+			sink: sink,
+			idle: idle,
+			log:  log,
+			peer: conn.RemoteAddr().String(),
+		}
 
 		// The scanner carries the memory bound: one message at a time, capped,
 		// with a buffer that starts small and grows only if a large Passing
 		// actually arrives. idleConn carries the time bound.
-		s := protocol.NewScanner(&idleConn{Conn: conn, idle: idle})
+		sc := protocol.NewScanner(&idleConn{Conn: conn, idle: idle})
 
-		for s.Scan() {
-			m, err := protocol.ParseMessage(s.Text())
-			if err == nil {
-				deliver(ctx, m)
+		for sc.Scan() {
+			m, err := protocol.ParseMessage(sc.Text())
+			if err != nil {
+				// The return is unreachable today: ParseMessage only ever
+				// reports malformed, so survivable is always true here. It
+				// stays because honouring the taxonomy at every call site is
+				// the point of having one.
+				if !survivable(log, s.peer, err) {
+					return
+				}
 				continue
 			}
-			// The return is unreachable today: ParseMessage only ever reports
-			// malformed, so survivable is always true here. It stays because
-			// honouring the taxonomy at every call site is the point of having
-			// one — a parse error that later becomes fatal would otherwise be
-			// read past. No test can distinguish this from `continue`.
-			if !survivable(log, peer, err) {
+			if !s.dispatch(ctx, m) {
 				return
 			}
 		}
 
-		// Scan returning false is not by itself an end of stream: a message over
-		// the bound and a peer that vanished mid-message both look like this,
-		// and only Err tells them apart from a clean close.
-		if err := s.Err(); err != nil {
-			survivable(log, peer, err)
+		// Scan returning false is not by itself an end of stream: a message
+		// over the bound, a peer that vanished mid-message and a connection
+		// that went quiet all look like this, and only Err tells them apart
+		// from a clean close.
+		if err := sc.Err(); err != nil {
+			survivable(log, s.peer, err)
 		}
 	}
+}
+
+// session is one connection's worth of state. It exists so the reply path has
+// somewhere to live that is not a stack of closures.
+type session struct {
+	conn net.Conn
+	enc  *protocol.Encoder
+	sink Sink
+	idle time.Duration
+	log  *slog.Logger
+	peer string
+}
+
+// dispatch handles one message and reports whether the connection survives it.
+func (s *session) dispatch(ctx context.Context, m protocol.Message) bool {
+	switch m.Function {
+	case protocol.FuncPong:
+		// The reply that selects protocol version 2. Answering without it
+		// leaves the link in V1, where chip records are fixed-width and
+		// nothing that follows can be read.
+		return s.reply(s.enc.AckPong())
+
+	case protocol.FuncPing:
+		return s.reply(s.enc.AckPing())
+
+	case protocol.FuncPassing, protocol.FuncMarker:
+		return s.store(ctx, m)
+
+	default:
+		// Valid V2 this agent has no handler for. The specification says a
+		// server should ignore what it does not recognise, so a vendor
+		// addition must not take the connection down.
+		s.log.Debug("ignoring a function this agent does not implement",
+			"peer", s.peer, "function", m.Function)
+		return true
+	}
+}
+
+// store is the one place an acknowledgement for data is produced, and the
+// ordering in it is the whole program.
+func (s *session) store(ctx context.Context, m protocol.Message) bool {
+	recs, number, err := m.Records()
+	if err != nil {
+		return survivable(s.log, s.peer, err)
+	}
+
+	if err := s.sink(ctx, Batch{Location: m.Source, Function: m.Function, Records: recs}); err != nil {
+		// No acknowledgement, deliberately. An acknowledgement says the data is
+		// on disk, and it is not. Silence is not a loss: the sender holds ten
+		// unacknowledged messages and then waits, so the passings stay with it
+		// until this starts working again. Reading continues, because the disk
+		// may come back and because the peer has done nothing wrong.
+		s.log.Error("not acknowledging: these passings are not stored",
+			"peer", s.peer, "location", m.Source, "function", m.Function,
+			"records", len(recs), "err", err)
+		return true
+	}
+
+	ack, err := s.acknowledgement(m.Function, number)
+	if err != nil {
+		// Stored but unacknowledgeable, because the message number carries a
+		// character the wire format gives meaning to. The sender will send it
+		// again; see the note on reply below for why that is survivable.
+		s.log.Error("stored, but the message number cannot be acknowledged",
+			"peer", s.peer, "number", number, "err", err)
+		return true
+	}
+	return s.reply(ack)
+}
+
+func (s *session) acknowledgement(function, number string) (string, error) {
+	if function == protocol.FuncMarker {
+		return s.enc.AckMarker(number)
+	}
+	return s.enc.AckPassing(number)
+}
+
+// reply writes one message, under a deadline of its own.
+//
+// A failed write ends the connection: the peer is not listening, and nothing
+// further can be said to it. When the failure comes after a successful store,
+// the passings are on disk and the sender does not know it — so it will send
+// them again on the next connection, and they will be stored twice. That
+// duplicate is not avoidable here. It is why the store derives an event's
+// identity from its content rather than generating one per parse, which is
+// Phase 3.
+func (s *session) reply(msg string) bool {
+	if err := s.conn.SetWriteDeadline(time.Now().Add(s.idle)); err != nil {
+		return survivable(s.log, s.peer, err)
+	}
+	if _, err := io.WriteString(s.conn, msg); err != nil {
+		// Wrapped so the log says which direction stalled. A write deadline
+		// and a read deadline are the same error, and a peer that stopped
+		// reading is a different fault from one that stopped sending.
+		return survivable(s.log, s.peer, fmt.Errorf("writing a reply: %w", err))
+	}
+	return true
 }
 
 // survivable logs err at a level matching what it costs, and reports whether
@@ -90,7 +210,10 @@ func survivable(log *slog.Logger, peer string, err error) bool {
 	// is reading the log at the venue. This is also the expected way a
 	// connection ends when Timing & Scoring is simply shut down.
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		log.Info("closing a connection that went silent", "peer", peer)
+		// The error is carried too, because a read deadline and a write
+		// deadline are the same error and mean opposite things: a peer that
+		// stopped sending, or one that stopped reading what it is sent.
+		log.Info("closing a connection that stopped responding", "peer", peer, "err", err)
 		return false
 	}
 

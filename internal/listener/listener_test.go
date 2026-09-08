@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -394,4 +395,65 @@ func TestShutdownDoesNotWaitOutABackoff(t *testing.T) {
 	if waited := time.Since(start); waited > 400*time.Millisecond {
 		t.Errorf("shutdown took %v — it sat out the backoff instead of cancelling it", waited)
 	}
+}
+
+// The per-message cap bounds what one connection holds. Nothing bounds how many
+// connections there are except MaxConnections.
+func TestConnectionsAreCappedAtTheLimit(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan struct{}, MaxConnections+1)
+
+	s, err := Bind(sources("127.0.0.1:0"), func(context.Context, net.Conn) {
+		entered <- struct{}{}
+		<-release
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("Bind: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := serveInBackground(s, ctx)
+	addr := s.Addrs()[0]
+
+	held := make([]net.Conn, 0, MaxConnections)
+	defer func() {
+		for _, c := range held {
+			c.Close()
+		}
+	}()
+
+	for range MaxConnections {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatalf("dialling: %v", err)
+		}
+		held = append(held, c)
+	}
+	for range MaxConnections {
+		select {
+		case <-entered:
+		case <-time.After(settle):
+			t.Fatalf("only %d of %d handlers started", len(entered), MaxConnections)
+		}
+	}
+
+	// The next one is accepted by the kernel and then closed by us, so the read
+	// returns rather than blocking: being refused is information the peer can
+	// act on, where being left waiting is not.
+	extra, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatalf("dialling past the limit: %v", err)
+	}
+	defer extra.Close()
+
+	extra.SetReadDeadline(time.Now().Add(settle))
+	if n, err := extra.Read(make([]byte, 1)); err == nil {
+		t.Errorf("the connection past the limit read %d bytes, want it closed", n)
+	} else if !errors.Is(err, io.EOF) && !strings.Contains(err.Error(), "reset") {
+		t.Errorf("connection past the limit failed with %v, want EOF or a reset", err)
+	}
+
+	close(release)
+	cancel()
+	mustFinish(t, done, "Serve")
 }
