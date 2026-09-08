@@ -38,10 +38,10 @@
     &ldquo;durable&rdquo; was a promise nothing was keeping.
   </p>
   <div class="meta">
-    <span><b>Status</b> opens and creates; append and delivery are parts 2&ndash;5</span>
+    <span><b>Status</b> opens, and knows what an event is called; append is part 3</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/store</span>
-    <span><b>Files</b> store.go</span>
-    <span><b>Coverage</b> 95.8% of statements</span>
+    <span><b>Files</b> store.go, identity.go</span>
+    <span><b>Coverage</b> 97.1% of statements</span>
   </div>
 </header>
 
@@ -153,18 +153,85 @@ CREATE INDEX IF NOT EXISTS events_undelivered
   </p>
   <p class="note">
     <code>id</code> is a <code>TEXT PRIMARY KEY</code> here and nothing yet decides what goes in
-    it. Deriving it from the record&rsquo;s content rather than generating one per parse is
-    <span class="tag planned">part 2</span>, and it is what makes a passing stored twice harmless —
+    it. What goes in it is derived from the record&rsquo;s content rather than
+    generated per parse — see below — which is what makes a passing stored twice harmless, and
     which the <a href="pkg-listener.html">acknowledgement path</a> already needs, since a store
     that succeeds followed by a reply that fails leaves the sender resending.
   </p>
 </section>
 
 <section>
+  <h2>Identity</h2>
+  <div class="api">
+    <span class="sig">func <b>EventID</b>(location, function string, r protocol.Record) string</span>
+    <p class="role">An event is named by what it says, not by when it arrived. SHA-256 over the
+      location, the function and the record&rsquo;s pairs, hex encoded.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">This is what makes a repeat harmless</span>
+    <p>
+      Timing &amp; Scoring resends anything unacknowledged every twenty seconds, and the
+      <a href="pkg-listener.html">acknowledgement path</a> has a case it cannot avoid: the store
+      succeeds, the reply fails to send, and the sender tries again. A generated identity would
+      turn one runner crossing one mat into two rows.
+    </p>
+    <p>
+      Which is worse than losing it. A missing passing is visible — somebody notices a runner has
+      no time. A doubled one is not.
+    </p>
+  </div>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>In the identity</th><th>Deliberately out</th></tr></thead>
+    <tbody>
+      <tr><td>The location, because the same chip at Start and at Finish is two crossings</td>
+          <td>The message number — a resend may carry a different one</td></tr>
+      <tr><td>The function, because a Passing and a Marker with the same fields are different things</td>
+          <td>The time of arrival</td></tr>
+      <tr><td>Every key and value in the record, sorted by key</td>
+          <td>Which connection it came in on</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">
+    Anything that varies between one transmission and the next has to stay out, or the resend gets
+    a different identity and the whole mechanism does nothing.
+  </p>
+
+  <div class="callout trap">
+    <span class="label">Trap · the encoding has to be injective</span>
+    <p>
+      Concatenating fields is not. <code>{"ab": "c"}</code> and <code>{"a": "bc"}</code> both come
+      out as <code>abc</code>, so two different events share an identity and the second is
+      discarded as a duplicate — a passing dropped on the floor by the mechanism meant to protect
+      it.
+    </p>
+    <p>
+      Every field is therefore length-prefixed before it is hashed, which makes the encoding
+      injective by construction rather than by luck. The same collision exists across the boundary
+      between the function and the first key, which is a third case the test covers.
+    </p>
+  </div>
+
+  <p class="note">
+    Keys are sorted because the specification declines to guarantee pair order — the same fact the
+    <a href="pkg-protocol.html">shuffle test</a> exists for. Two hundred permutations of the
+    manual&rsquo;s own passing produce one identity.
+  </p>
+  <p class="note">
+    The algorithm is a compatibility contract. Change it and every row already on disk carries an
+    identity the new code will never produce, so a restart re-stores the whole outbox as new and
+    the duplicates this prevents arrive all at once. A golden constant pins it — taken from the
+    implementation, so it detects a change and proves nothing about correctness; the tests above it
+    are what do that.
+  </p>
+</section>
+
+<section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
-    <li><b>Content-derived identity.</b> <span class="tag planned">part 2</span> The column exists;
-        nothing fills it.</li>
     <li><b>Append.</b> <span class="tag planned">part 3</span> The write that must complete before
         any acknowledgement — and the reason the listener&rsquo;s sink is still a parameter.</li>
     <li><b>Claim, mark delivered, requeue.</b> <span class="tag planned">part 4</span></li>

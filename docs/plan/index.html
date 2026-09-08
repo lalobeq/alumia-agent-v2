@@ -27,36 +27,33 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>30 of 52 parts · Phase 3 of 7</span></div>
-    <div class="bar lg"><i style="width:58%"></i></div>
+    <div class="row"><b>Overall</b><span>31 of 52 parts · Phase 3 of 7</span></div>
+    <div class="bar lg"><i style="width:60%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 3 · part 31 — identity derived from content</h3>
+    <h3>Phase 3 · part 32 — append, the write that must complete first</h3>
     <p>
-      <b>The outbox exists.</b> It opens, creates its directory and schema, and pins the settings
-      that decide durability — in the connection string rather than by executing PRAGMA afterwards,
-      because <code>database/sql</code> hands out a pool and <code>synchronous</code> is per
-      connection. Set it once and it applies to whichever connection served that call; every other
-      one keeps the default, and nothing says so.
+      <b>An event is now named by what it says rather than by when it arrived.</b> SHA-256 over the
+      location, the function and the record's pairs sorted by key. The same passing arriving twice
+      lands on the same identity, so the second store is a no-op instead of a second row — which is
+      what the <a href="../wiki/pkg-listener.html">acknowledgement path</a> has needed since it was
+      written, because a store that succeeds followed by a reply that fails leaves the sender
+      resending.
     </p>
     <p>
-      Two things were corrected by measuring rather than reasoning. <b>WAL does not lower
-      <code>synchronous</code></b> — FULL is the default in both journal modes, so setting it pins
-      a safe value rather than fixing a dangerous one, and no test can tell it from its absence.
-      It is set anyway, because guidance on WAL routinely recommends dropping to NORMAL for speed
-      and that is the wrong trade here. And a <code>Ping</code> written to report a bad path early
-      turned out to be redundant: applying the schema already opens the file, which a falsification
-      proved by not noticing the Ping's removal.
+      Two things are deliberately outside the hash and one thing is deliberately inside it.
+      Anything that varies between transmissions — the message number, the arrival time — would
+      give the resend a different identity and defeat the whole mechanism. The location is in,
+      because the same chip at Start and at Finish is two crossings rather than one repeated.
     </p>
     <p>
-      Next is what goes in the <code>id</code> column. Deriving it from the record's content rather
-      than generating one per parse is what makes a passing stored twice harmless — and the
-      <a href="../wiki/pkg-listener.html">acknowledgement path</a> already needs that, because a
-      store that succeeds followed by a reply that fails leaves the sender resending.
+      Next is the append itself: the write that must complete before any acknowledgement is sent.
+      It is the one line the sentence at the top of this page is about, and after it the
+      listener's sink stops being a parameter.
     </p>
   </div>
 </section>
@@ -138,14 +135,14 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">03</span><h3>Durable store</h3><span class="pct">1 / 7</span>
+      <span class="n">03</span><h3>Durable store</h3><span class="pct">2 / 7</span>
     </div>
-    <div class="bar"><i style="width:14%"></i></div>
+    <div class="bar"><i style="width:29%"></i></div>
     <p class="gate"><b>Gate:</b> <code>kill -9</code> mid-write; on restart nothing committed is
       lost and nothing is duplicated.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>SQLite schema, WAL mode, fsync on commit</li>
-      <li><span class="dot"></span>Event identity derived from content, not generated per parse</li>
+      <li class="done"><span class="dot"></span>Event identity derived from content, not generated per parse</li>
       <li><span class="dot"></span>Append — the write that must complete before any acknowledgement</li>
       <li><span class="dot"></span>Claim a batch, mark delivered, requeue what was not</li>
       <li><span class="dot"></span>Retention: prune delivered, never prune undelivered</li>
@@ -542,6 +539,34 @@
         roughly 9.4M — a cost not yet paid, since nothing imports the store. The caveat kept in
         view is that this is a machine translation of the C source, so its crash behaviour on
         Windows is less proven than the original&rsquo;s, and the crash test will run on a Mac.
+      </p>
+      <span class="stamp">7 Sep 2026</span>
+    </div>
+
+    <div class="d">
+      <h3>An event is identified by its content, never by when it arrived</h3>
+      <p>
+        SHA-256 over the location, the function and the record&rsquo;s pairs sorted by key. Timing
+        &amp; Scoring resends anything unacknowledged every twenty seconds, and the acknowledgement
+        path has a case it cannot avoid — the store succeeds, the reply fails to send, the sender
+        tries again. A generated identity would turn one runner crossing one mat into two rows.
+      </p>
+      <p>
+        That is worse than losing it, which is why this is worth the trouble. A missing passing is
+        visible: somebody notices a runner has no time. A doubled one is not.
+      </p>
+      <p>
+        Anything that varies between transmissions stays out — the message number, the time of
+        arrival, the connection. Keys are sorted because the specification declines to guarantee
+        pair order. And every field is length-prefixed before hashing, because concatenation is not
+        injective: <code>{"ab": "c"}</code> and <code>{"a": "bc"}</code> would otherwise share an
+        identity, and the second would be discarded as a duplicate by the mechanism meant to
+        protect it.
+      </p>
+      <p>
+        The algorithm is a compatibility contract rather than an implementation detail. Change it
+        and every row already stored carries an identity the new code will never produce, so a
+        restart re-stores the whole outbox as new. It needs a migration, not a new constant.
       </p>
       <span class="stamp">7 Sep 2026</span>
     </div>
@@ -1174,6 +1199,29 @@
           <br><br>
           <code>make check</code> caught the incomplete <code>go.sum</code> immediately after the
           dependency went in, which is what the <code>tidy</code> rule is there for.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          Content-derived identity, recorded as a decision above. Two things went wrong in the
+          testing and both are worth keeping.
+          <br><br>
+          The golden-identity test takes its constant from the implementation, which is exactly the
+          shortcut argued against in Phase&nbsp;1 — a value captured from the code under test
+          detects a change and proves nothing about correctness. It stays, because that is
+          precisely its job: the algorithm is a compatibility contract and a change to it needs a
+          migration. But the comment now says so, rather than leaving it looking like the vendor
+          corpus, which is a different kind of thing entirely.
+          <br><br>
+          The injectivity test was passing for the wrong reason. It compared
+          <code>{n: "A=B"}</code> against <code>{"n=A": "B"}</code>, which describes a collision in
+          an encoding this code does not use — nothing here joins pairs with an equals sign.
+          Falsifying it by removing the length prefix showed only half the test failing. The cases
+          are now ones that genuinely collide under plain concatenation:
+          <code>{"ab": "c"}</code> against <code>{"a": "bc"}</code>, the same across location and
+          function, and the same again across the boundary between the function and the first key.
+          All three fail without the prefix.
         </td>
       </tr>
     </tbody>

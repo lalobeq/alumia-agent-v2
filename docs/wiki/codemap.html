@@ -74,8 +74,10 @@
 │   │       ├── spec-v1.txt    <i>V1 examples — what must not frame</i>
 │   │       └── <b>fuzz/</b>          <i>inputs a fuzzer crashed on — regression seeds</i>
 │   └── <b>store/</b>
-│   │   ├── store.go            <i>open, WAL, synchronous FULL, the schema</i>
-│   │   └── store_test.go      <i>the pragmas, on every pooled connection</i>
+│       ├── store.go           <i>open, WAL, synchronous FULL, the schema</i>
+│       ├── identity.go        <i>an event is named by what it says</i>
+│       ├── store_test.go      <i>the pragmas, on every pooled connection</i>
+│       └── identity_test.go   <i>order, collisions, and a golden identity</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
