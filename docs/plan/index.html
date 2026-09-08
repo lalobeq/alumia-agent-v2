@@ -27,33 +27,31 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>31 of 52 parts · Phase 3 of 7</span></div>
-    <div class="bar lg"><i style="width:60%"></i></div>
+    <div class="row"><b>Overall</b><span>32 of 52 parts · Phase 3 of 7</span></div>
+    <div class="bar lg"><i style="width:62%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 3 · part 32 — append, the write that must complete first</h3>
+    <h3>Phase 3 · part 33 — claim a batch, mark delivered, requeue what was not</h3>
     <p>
-      <b>An event is now named by what it says rather than by when it arrived.</b> SHA-256 over the
-      location, the function and the record's pairs sorted by key. The same passing arriving twice
-      lands on the same identity, so the second store is a no-op instead of a second row — which is
-      what the <a href="../wiki/pkg-listener.html">acknowledgement path</a> has needed since it was
-      written, because a store that succeeds followed by a reply that fails leaves the sender
-      resending.
+      <b>The disk behind the promise now exists.</b> <code>Append</code> writes a batch in one
+      transaction and returns nil only once every record in it is committed. That is the whole
+      point: a Passing carries up to a hundred records, and storing sixty while reporting success
+      would send an acknowledgement for forty passings that are not there — which Timing &amp;
+      Scoring would then never send again.
     </p>
     <p>
-      Two things are deliberately outside the hash and one thing is deliberately inside it.
-      Anything that varies between transmissions — the message number, the arrival time — would
-      give the resend a different identity and defeat the whole mechanism. The location is in,
-      because the same chip at Start and at Finish is two crossings rather than one repeated.
+      Content identity makes a <em>repeat</em> harmless and does nothing whatever for a partial
+      success reported as a complete one. The two mechanisms cover different failures and neither
+      substitutes for the other.
     </p>
     <p>
-      Next is the append itself: the write that must complete before any acknowledgement is sent.
-      It is the one line the sentence at the top of this page is about, and after it the
-      listener's sink stops being a parameter.
+      Next is the other end of the outbox: claiming a batch to upload, marking what was placed, and
+      requeueing what was not. The listener's sink is still a parameter until <code>main</code>
+      wires these together, which is where "durable" stops being a promise nothing is keeping.
     </p>
   </div>
 </section>
@@ -135,15 +133,15 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">03</span><h3>Durable store</h3><span class="pct">2 / 7</span>
+      <span class="n">03</span><h3>Durable store</h3><span class="pct">3 / 7</span>
     </div>
-    <div class="bar"><i style="width:29%"></i></div>
+    <div class="bar"><i style="width:43%"></i></div>
     <p class="gate"><b>Gate:</b> <code>kill -9</code> mid-write; on restart nothing committed is
       lost and nothing is duplicated.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>SQLite schema, WAL mode, fsync on commit</li>
       <li class="done"><span class="dot"></span>Event identity derived from content, not generated per parse</li>
-      <li><span class="dot"></span>Append — the write that must complete before any acknowledgement</li>
+      <li class="done"><span class="dot"></span>Append — the write that must complete before any acknowledgement</li>
       <li><span class="dot"></span>Claim a batch, mark delivered, requeue what was not</li>
       <li><span class="dot"></span>Retention: prune delivered, never prune undelivered</li>
       <li><span class="dot"></span>The crash test — kill it mid-write, repeatedly</li>
@@ -1222,6 +1220,35 @@
           <code>{"ab": "c"}</code> against <code>{"a": "bc"}</code>, the same across location and
           function, and the same again across the boundary between the function and the first key.
           All three fail without the prefix.
+        </td>
+      </tr>
+      <tr>
+        <td>7 Sep 2026</td>
+        <td>
+          Append, and the reason it is one transaction rather than a loop of inserts. A Passing
+          carries up to a hundred records; storing sixty and returning nil would send an
+          acknowledgement for forty passings that are not on disk, and Timing &amp; Scoring would
+          never send them again because as far as it knows they arrived. <b>"Returned nil" has to
+          mean all of it.</b> Content-derived identity makes a repeat harmless and does nothing at
+          all for a partial success reported as a complete one — two mechanisms, two different
+          failures, neither substituting for the other.
+          <br><br>
+          <code>ON CONFLICT(id) DO NOTHING</code> rather than <code>INSERT OR IGNORE</code>. A
+          repeat has to be a successful no-op, since a resend is routine, but OR IGNORE swallows
+          every constraint violation — a <code>NOT NULL</code> that started failing would look
+          exactly like a duplicate and disappear without a word.
+          <br><br>
+          The signature takes the parts rather than a <code>listener.Batch</code>, so the store
+          does not import the listener. That dependency would run the wrong way: sockets are built
+          on storage, not the reverse. Both packages know <code>protocol</code>, and
+          <code>main</code> writes the adapter between them.
+          <br><br>
+          One falsification was not the break it claimed to be. Adding the record's index to the
+          identity is still deterministic across calls, so the dedup test passed and a different
+          test caught it; the real break needed a timestamp in the identity, and then the dedup
+          test failed as intended. Three error paths in Append remain untested — preparing,
+          executing and committing can all fail after a transaction has begun, and forcing that
+          needs fault injection at the driver rather than a test.
         </td>
       </tr>
     </tbody>

@@ -106,9 +106,9 @@
       <tr>
         <td class="k">internal/store</td>
         <td class="nowrap"><span class="tag wip">In progress</span></td>
-        <td>Phase 3. The durable outbox. Today it opens, creates its schema, and pins the pragmas
-            that decide durability. Append, identity, delivery and retention are still ahead, and
-            the gate is surviving <code>kill -9</code> mid-write.</td>
+        <td>Phase 3. The durable outbox. It opens under durable pragmas, names events by their
+            content so a resend cannot duplicate, and appends a batch atomically. Delivery and
+            retention are still ahead, and the gate is surviving <code>kill -9</code> mid-write.</td>
       </tr>
       <tr>
         <td class="k">uploader</td>

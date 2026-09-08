@@ -38,10 +38,10 @@
     &ldquo;durable&rdquo; was a promise nothing was keeping.
   </p>
   <div class="meta">
-    <span><b>Status</b> opens, and knows what an event is called; append is part 3</span>
+    <span><b>Status</b> opens, names and stores; delivery and retention are parts 4&ndash;5</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/store</span>
-    <span><b>Files</b> store.go, identity.go</span>
-    <span><b>Coverage</b> 97.1% of statements</span>
+    <span><b>Files</b> store.go, identity.go, append.go</span>
+    <span><b>Coverage</b> 93.5% of statements</span>
   </div>
 </header>
 
@@ -230,10 +230,61 @@ CREATE INDEX IF NOT EXISTS events_undelivered
 </section>
 
 <section>
+  <h2>Append</h2>
+  <div class="api">
+    <span class="sig">func (s *Store) <b>Append</b>(ctx context.Context, location, function string, recs []protocol.Record) error</span>
+    <span class="sig">func (s *Store) <b>Count</b>(ctx context.Context) (int, error)</span>
+    <p class="role">Writes a batch and returns nil only once every record in it is committed.</p>
+    <p class="role">It takes the parts rather than a <code>listener.Batch</code> so this package
+      does not import the listener: the dependency would run the wrong way, since sockets are
+      built on storage and not the reverse. Both know <code>protocol</code>, and
+      <code>main</code> writes the adapter.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Why it is one transaction</span>
+    <p>
+      A Passing carries up to a hundred records. Storing sixty of them and reporting success would
+      send an acknowledgement for forty passings that are not there — and Timing &amp; Scoring
+      would never send them again, because as far as it knows they arrived.
+    </p>
+    <p>
+      Content-derived identity makes a <em>repeat</em> harmless. It does nothing at all for a
+      partial success reported as a complete one, which is why "returned nil" has to mean "all of
+      it" and not "most of it".
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · <code>INSERT OR IGNORE</code> is too blunt</span>
+    <p>
+      A repeat must be a successful no-op, since a resend is routine rather than exceptional. But
+      <code>OR IGNORE</code> swallows <em>every</em> constraint violation, so a <code>NOT NULL</code>
+      that started failing would look exactly like a duplicate and vanish without a word.
+    </p>
+    <p>
+      <code>ON CONFLICT(id) DO NOTHING</code> ignores the one conflict that is expected and
+      nothing else.
+    </p>
+  </div>
+
+  <p class="note">
+    The stored record is sorted <code>key=value</code> pairs joined by <code>|</code> — readable, so
+    what is on disk is recognisably what came off the wire, and stable, so a resend stores byte for
+    byte what the first arrival did. It parses back with
+    <a href="pkg-protocol.html"><code>ParseRecord</code></a>: a value may contain <code>=</code>,
+    which survives because the parser cuts at the first one, and cannot contain <code>|</code>,
+    because that is what it was split on.
+  </p>
+</section>
+
+<section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
-    <li><b>Append.</b> <span class="tag planned">part 3</span> The write that must complete before
-        any acknowledgement — and the reason the listener&rsquo;s sink is still a parameter.</li>
+    <li><b>Three error paths in <code>Append</code> are untested.</b> Preparing, executing and
+        committing can all fail after a transaction has begun, and forcing that needs fault
+        injection at the driver. The crash test in <span class="tag planned">part 6</span> is where
+        that behaviour is actually exercised.</li>
     <li><b>Claim, mark delivered, requeue.</b> <span class="tag planned">part 4</span></li>
     <li><b>Retention.</b> <span class="tag planned">part 5</span> Prune delivered, never prune
         undelivered.</li>
