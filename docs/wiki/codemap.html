@@ -84,7 +84,9 @@
 │       ├── append_test.go     <i>dedup, round trip, concurrent writers</i>
 │       ├── deliver_test.go    <i>order, idempotence, 1500 ids at once</i>
 │       ├── retention_test.go  <i>the asymmetry, and which clock is used</i>
-│       └── crash_test.go      <i>kill the writer, check the survivors</i>
+│       ├── crash_test.go      <i>kill the writer, check the survivors</i>
+│       ├── crash_writer_test.go   <i>the real writer the child uses</i>
+│       └── crash_canary_test.go   <i>a broken one, to prove the test can fail</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -153,12 +155,11 @@
         <td class="k"><a href="pkg-store.html">internal/store/</a></td>
         <td class="k">store</td>
         <td class="nowrap"><span class="tag wip">In progress</span></td>
-        <td>The durable outbox. It opens under pragmas set in the connection string so they hold
-            on every pooled connection, names each event by its content so a resend is a no-op
-            rather than a second row, and appends a batch in one transaction — because "returned
-            nil" has to mean all of it. Events come back out oldest first, with no in-flight state — an
-            unmarked row is simply still queued — and delivered ones are pruned by age while
-            undelivered ones never are. The crash test is what remains.</td>
+        <td>The durable outbox, complete. Durable pragmas on every pooled connection; events
+            named by their content so a resend is a no-op; batches appended in one transaction;
+            claimed oldest first with no in-flight state to get stuck; delivered rows pruned and
+            undelivered ones never. A killed writer is recovered from in eight rounds of a crash
+            test, which <code>make check</code> proves can fail.</td>
       </tr>
     </tbody>
   </table>

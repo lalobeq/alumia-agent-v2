@@ -38,7 +38,7 @@
     &ldquo;durable&rdquo; was a promise nothing was keeping.
   </p>
   <div class="meta">
-    <span><b>Status</b> complete but for a deliberately broken build</span>
+    <span><b>Status</b> complete — Phase 3&rsquo;s seven parts are done</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/store</span>
     <span><b>Files</b> store.go, identity.go, append.go, deliver.go, retention.go</span>
     <span><b>Coverage</b> 91.0% of statements</span>
@@ -425,14 +425,44 @@ CREATE INDEX IF NOT EXISTS events_undelivered
 </section>
 
 <section>
+  <h2>Proving the crash test can fail</h2>
+  <p>
+    A test that has only ever passed is not known to work. Green is also what the crash test would
+    show if its assertions were vacuous, if the child never wrote anything, or if it were checking
+    something adjacent to the property it describes.
+  </p>
+  <div class="api">
+    <span class="sig">make crash-canary  <i>&nbsp;// part of make check</i></span>
+    <p class="role">Runs the crash test against a deliberately broken store and requires it to
+      <b>fail</b>. If it passes, the assertions are not reaching the thing they describe, and the
+      target says so.</p>
+  </div>
+  <div class="callout rule">
+    <span class="label">The break is in the store, not in the test</span>
+    <p>
+      Under the <code>crashcanary</code> build tag the writer commits each record on its own
+      instead of the batch as one transaction. Every assertion is left exactly as it is; what fails
+      is the batch-boundary check finding a transaction that committed halfway.
+    </p>
+    <p>
+      A canary that weakened an assertion in order to fail would prove nothing. Neither would one
+      run by hand and then forgotten, which is why this is in <code>make check</code> rather than
+      in somebody&rsquo;s memory — it costs about half a second.
+    </p>
+  </div>
+  <p class="note">
+    The tagged files compile into nothing during an ordinary build or test run. Falsified in both
+    directions: with the canary writer made correct, the target objects rather than passing.
+  </p>
+</section>
+
+<section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
     <li><b>Three error paths in <code>Append</code> are untested.</b> Preparing, executing and
         committing can all fail after a transaction has begun, and forcing that needs fault
         injection at the driver. The crash test in <span class="tag planned">part 6</span> is where
         that behaviour is actually exercised.</li>
-    <li><b>A deliberately broken build.</b> <span class="tag planned">part 7</span> To prove the
-        crash test is capable of failing rather than merely capable of passing.</li>
     <li><b>Durability is untested and untestable here.</b> Only a power cut distinguishes
         <code>synchronous=FULL</code> from <code>OFF</code>, and no test in this project removes
         power from a machine.</li>

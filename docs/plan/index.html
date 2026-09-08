@@ -27,34 +27,36 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>35 of 52 parts · Phase 3 of 7</span></div>
-    <div class="bar lg"><i style="width:67%"></i></div>
+    <div class="row"><b>Overall</b><span>36 of 52 parts · Phase 3 of 7</span></div>
+    <div class="bar lg"><i style="width:69%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 3 · part 36 — a deliberately broken build</h3>
+    <h3>Phase 3 · all seven parts done — the gate is the question</h3>
     <p>
-      <b>The crash test runs.</b> A child process appends events in batches of ten and is killed at
-      a random moment, eight times over, each round reopening the outbox the killed process left
-      behind. Roughly four thousand events survive by the end, and every round they form an
-      unbroken prefix ending on a batch boundary.
+      <b>The outbox is finished.</b> Durable pragmas on every pooled connection, events named by
+      their content so a resend is a no-op, batches appended in one transaction, claimed oldest
+      first with no in-flight state to get stuck, delivered rows pruned and undelivered ones never.
+      A child process is killed mid-write eight times over and the survivors form an unbroken
+      prefix ending on a batch boundary every time.
     </p>
     <p>
-      Nothing is reported by the child, deliberately. A progress channel would have to be durable
-      to be believed — kill it between committing and announcing and the parent thinks a stored row
-      is missing — and building a durable channel in order to test durability is circular. Strict
-      sequence makes the property structural instead: whatever survives must be a prefix, and a gap
-      is a committed transaction that vanished.
+      And <code>make check</code> now proves that test can fail. Under a build tag the writer
+      commits each record on its own instead of the batch as a transaction, and the crash
+      assertions are required to go red; if they pass, the target says the assertions are not
+      reaching what they describe. The break is in the store, not in the test — a canary that
+      weakened an assertion would prove nothing.
     </p>
     <p>
-      <b>And the gate is weaker than it looks.</b> Setting <code>synchronous=OFF</code> and running
-      the whole crash test passes — every round, every assertion — because a dying process does not
-      lose the operating system's page cache. <code>kill -9</code> tests atomicity and recovery,
-      both real; it does not test whether a commit reached the disk. That needs power removed from
-      a machine, which nothing here does.
+      <b>The gate is weaker than it reads, and that is the finding of this phase.</b> Setting
+      <code>synchronous=OFF</code> — no flush to disk at all — passes the entire crash test, every
+      round and every assertion, because a dying process does not lose the operating system's page
+      cache. <code>kill -9</code> establishes atomicity, recovery and that replay duplicates
+      nothing. It says nothing whatever about whether a commit reached the platter, and nothing
+      here removes power from a machine.
     </p>
   </div>
 </section>
@@ -136,9 +138,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">03</span><h3>Durable store</h3><span class="pct">6 / 7</span>
+      <span class="n">03</span><h3>Durable store</h3><span class="pct">7 / 7</span>
     </div>
-    <div class="bar"><i style="width:86%"></i></div>
+    <div class="bar"><i style="width:100%"></i></div>
     <p class="gate"><b>Gate:</b> <code>kill -9</code> mid-write; on restart nothing committed is
       lost and nothing is duplicated.</p>
     <ul class="parts">
@@ -148,7 +150,7 @@
       <li class="done"><span class="dot"></span>Claim a batch, mark delivered, requeue what was not</li>
       <li class="done"><span class="dot"></span>Retention: prune delivered, never prune undelivered</li>
       <li class="done"><span class="dot"></span>The crash test — kill it mid-write, repeatedly</li>
-      <li><span class="dot"></span>A deliberately broken build, to prove the crash test can fail</li>
+      <li class="done"><span class="dot"></span>A deliberately broken build, to prove the crash test can fail</li>
     </ul>
     <p class="teaches">Teaches: crash safety; write-ahead logging; content-derived identity.</p>
   </div>
@@ -1357,6 +1359,28 @@
           setting that decides durability, which needs power removed from a machine. The pragma is
           argued for rather than demonstrated, and that is now written on the store page so a green
           gate is not mistaken for proof of it.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          A deliberately broken build, so the crash test is known to be capable of failing rather
+          than merely observed to pass. Under the <code>crashcanary</code> tag the writer commits
+          each record on its own instead of the batch as one transaction;
+          <code>make crash-canary</code> runs the crash test against it and requires it to fail,
+          reporting a problem if it passes.
+          <br><br>
+          The break is in the store, not in the test. Every assertion is left exactly as it is, and
+          what fails is the batch-boundary check finding a transaction that committed halfway. A
+          canary that weakened an assertion in order to fail would prove nothing at all.
+          <br><br>
+          It is part of <code>make check</code> rather than something to remember, because a proof
+          nobody runs stops being one — the same reasoning as the seed corpus running in check
+          while fuzzing does not. It costs about half a second. Falsified in both directions: with
+          the canary writer made correct, the target objects instead of passing.
+          <br><br>
+          The tagged files compile into nothing during an ordinary build, and <code>go vet</code>
+          is clean both with and without the tag.
         </td>
       </tr>
     </tbody>
