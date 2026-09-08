@@ -90,7 +90,9 @@
 │   │   └── crash_canary_test.go   <i>a broken one, to prove the test can fail</i>
 │   └── <b>upload/</b>
 │       ├── payload.go          <i>what goes to the server, and what deliberately does not</i>
-│       └── payload_test.go     <i>a JSON contract written by hand</i>
+│       ├── uploader.go         <i>claim, send, mark; wake beats waiting</i>
+│       ├── payload_test.go     <i>a JSON contract written by hand</i>
+│       └── uploader_test.go    <i>the wake, batching, a server that is down</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>

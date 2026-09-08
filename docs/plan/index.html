@@ -27,31 +27,32 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>37 of 52 parts · Phase 4 of 7</span></div>
-    <div class="bar lg"><i style="width:71%"></i></div>
+    <div class="row"><b>Overall</b><span>38 of 52 parts · Phase 4 of 7</span></div>
+    <div class="bar lg"><i style="width:73%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 4 · part 38 — batching, and flushing when the queue was empty</h3>
+    <h3>Phase 4 · part 39 — retry with bounded backoff and jitter</h3>
     <p>
-      <b>The payload is settled, and the question this phase was waiting on is answered.</b> The
-      server knows which event is live, so the relay carries no race identity at all — recorded in
-      Decisions rather than left as the open question it had been since 25 Aug.
+      <b>The outbox drains.</b> Claim, send, mark — in that order, repeatedly, until nothing is
+      left. Then wait for a wake or the batch interval, whichever comes first.
     </p>
     <p>
-      What does go out: the outbox's content-derived identity, so the server can tell one runner
-      crossing twice from one crossing sent twice — which it will have to, because delivery is
-      at-least-once. The location off the wire. The vendor's own record keys, unrenamed, because
-      expanding <code>an</code> means choosing between "antenna number" and "antenna mask" and
-      being wrong for whichever hardware the venue did not bring. And a received time in UTC, which
-      is honest about being when the agent took responsibility rather than when the runner crossed.
+      The wake is what the part's title is about. With only <code>batch_max_wait</code> a lone
+      passing waits a full interval before it reaches the board, and that is the first runner
+      across — exactly when somebody is watching. Waking on arrival puts the latency where it
+      belongs: low when the queue is short, with batching taking over when it is long. It must
+      never block its caller, though, because the caller is the goroutine that has just stored a
+      passing, and stalling it would push backpressure onto Timing &amp; Scoring for no reason.
     </p>
     <p>
-      Next is sending it: batches, and the case that matters most for a live results board — when
-      the queue was empty, the next passing goes at once rather than waiting for a batch to fill.
+      Next is what happens when the server is not there. Stopping the drain and falling back to the
+      interval is a crude backoff and is all there is today; part 3 makes it exponential, bounded,
+      and jittered — the last of those because a venue that loses its uplink for a minute should
+      not have every agent on the network retry in the same instant when it returns.
     </p>
   </div>
 </section>
@@ -153,13 +154,13 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">1 / 7</span>
+      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">2 / 7</span>
     </div>
-    <div class="bar"><i style="width:14%"></i></div>
+    <div class="bar"><i style="width:29%"></i></div>
     <p class="gate"><b>Gate:</b> the whole loop watched in a browser, surviving each fault in turn.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>The payload shape, in one struct that is cheap to change</li>
-      <li><span class="dot"></span>Batching, flushing immediately when the queue was empty</li>
+      <li class="done"><span class="dot"></span>Batching, flushing immediately when the queue was empty</li>
       <li><span class="dot"></span>Retry with bounded exponential backoff <em>and jitter</em></li>
       <li><span class="dot"></span>Poison payloads: quarantine the item, never the batch</li>
       <li><span class="dot"></span><code>devserver</code> — an ingestion double and a live board</li>
@@ -1453,6 +1454,33 @@
           would be reading our own mistake back to us. It matched on the first run.
           <br><br>
           Six falsifications, all caught once one of them was rewritten to compile.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          The drain loop. Claim, send, mark, repeat until the outbox is empty; then wait for a wake
+          or the batch interval, whichever comes first.
+          <br><br>
+          The wake exists because the interval alone puts the delay in the worst place. A lone
+          passing on a quiet course waits up to a full <code>batch_max_wait</code> before it
+          reaches the board — the first runner across, which is when somebody is actually watching.
+          Waking on arrival makes latency low when the queue is short and lets batching take over
+          when it is long. It is a buffered channel of one with a non-blocking send, because the
+          caller is the connection goroutine that has just stored a passing and blocking it would
+          push backpressure onto the sender for no reason at all.
+          <br><br>
+          A failed send stops the drain rather than repeating it: with the server unreachable every
+          send fails, and a loop that kept trying would burn a core. Nothing is marked, so
+          everything is still queued and the next drain returns the same events — not marking is
+          the whole of requeueing.
+          <br><br>
+          <b>One test was passing for the wrong reason.</b> The headline test sets the interval to
+          an hour and asserts a wake sends anyway — but <code>Run</code> drains once before it
+          waits for anything, so that first drain was racing the test's append and sometimes picked
+          the event up on its own. Removing the wake case entirely left the suite green. The test
+          now waits for the first drain to finish against an empty outbox before storing anything,
+          and asserts the drain sent nothing; with the wake removed it fails as it must.
         </td>
       </tr>
     </tbody>
