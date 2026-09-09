@@ -22,6 +22,10 @@ import (
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
+func slogTo(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
+}
+
 // received is what the web server got, so a test can wait for a passing to
 // arrive at the far end rather than guess how long the trip takes.
 type received struct {

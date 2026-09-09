@@ -56,12 +56,14 @@ func logger(cfg config.Config, w io.Writer) *slog.Logger {
 // reading carefully, because wiring is where a working part gets connected to
 // the wrong thing and nothing complains.
 type relay struct {
-	log   *slog.Logger
-	store *store.Store
-	srv   *listener.Server
-	up    *upload.Uploader
-	wake  chan struct{}
-	keep  time.Duration
+	log    *slog.Logger
+	store  *store.Store
+	srv    *listener.Server
+	up     *upload.Uploader
+	status *statusServer
+	health *health
+	wake   chan struct{}
+	keep   time.Duration
 }
 
 // assemble does everything that can fail, and starts nothing.
@@ -95,6 +97,8 @@ func assemble(cfg config.Config, log *slog.Logger) (r *relay, err error) {
 		}
 	}()
 
+	h := newHealth()
+
 	send, err := upload.NewHTTPSender(upload.HTTPConfig{
 		Endpoint: cfg.Upload.Endpoint,
 		// The one place the key is unwrapped. config.Secret redacts itself in
@@ -112,21 +116,33 @@ func assemble(cfg config.Config, log *slog.Logger) (r *relay, err error) {
 	}
 
 	wake := upload.NewWake()
-	up := upload.New(st, send, cfg.AgentID, cfg.Upload.BatchMaxEvents,
-		time.Duration(cfg.Upload.BatchMaxWait), log)
+	// Every observer is a wrapper. No package under internal/ knows the status
+	// page exists, and none of them reports to it: the sink is already ours, a
+	// Sender is an interface, and a Handler is a function. Watching the program
+	// is the assembly's job, because the assembly is the only thing that can
+	// see all of it at once.
+	up := upload.New(st, watchSender{inner: send, h: h}, cfg.AgentID,
+		cfg.Upload.BatchMaxEvents, time.Duration(cfg.Upload.BatchMaxWait), log)
 
-	srv, err := listener.Bind(cfg.Sources,
-		listener.Handle(sink(st, wake), enc, time.Duration(cfg.Feed.IdleTimeout), log),
-		log)
+	handler := listener.Handle(watchSink(sink(st, wake), h), enc,
+		time.Duration(cfg.Feed.IdleTimeout), log)
+
+	srv, err := listener.Bind(cfg.Sources, watchHandler(handler, h), log)
 	if err != nil {
 		return nil, err
 	}
 
+	// Last, and allowed to fail: see bindStatus.
+	status := bindStatus(statusConfig{Listen: cfg.Status.Listen, AgentID: cfg.AgentID}, h, log)
+
 	return &relay{
-		log: log, store: st, srv: srv, up: up, wake: wake,
+		log: log, store: st, srv: srv, up: up, status: status, health: h, wake: wake,
 		keep: time.Duration(cfg.Store.RetentionDays) * 24 * time.Hour,
 	}, nil
 }
+
+// StatusAddr is where the status page is being served, or empty if it is off.
+func (r *relay) StatusAddr() string { return r.status.Addr() }
 
 // retryAttempts is how many times one batch is posted before the drain gives up
 // and leaves it queued. It is a constant rather than a setting because the
@@ -185,7 +201,7 @@ func (r *relay) Addrs() []string { return r.srv.Addrs() }
 // the flush, and that it survives a restart is the reason it exists.
 func (r *relay) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(5)
 
 	go func() {
 		defer wg.Done()
@@ -198,6 +214,14 @@ func (r *relay) Run(ctx context.Context) error {
 	go func() {
 		defer wg.Done()
 		r.prune(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		pollCounts(ctx, r.store, r.health)
+	}()
+	go func() {
+		defer wg.Done()
+		r.status.Serve(ctx)
 	}()
 
 	wg.Wait()

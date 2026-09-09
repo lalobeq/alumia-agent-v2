@@ -67,10 +67,13 @@ func goodConfig(t *testing.T) string {
 name = "start-finish"
 listen = "127.0.0.1:%d"
 
+[status]
+listen = "127.0.0.1:%d"
+
 [upload]
 endpoint = "https://api.alumia.example/v1/passings"
 api_key = "sk-PRETEND"
-`, freePort(t))
+`, freePort(t), freePort(t))
 }
 
 // freePort returns a port nothing is listening on, by briefly listening on one.
@@ -297,8 +300,11 @@ func TestRunWaitsForASignalAndThenStops(t *testing.T) {
 			t.Errorf("stdout should contain %q, got:\n%s", want, out.String())
 		}
 	}
-	if errs.String() != "" {
-		t.Errorf("stderr should be empty, got %q", errs.String())
+	// Not "stderr is empty" — the agent logs to it, and did not before there
+	// was anything to log about. The claim worth keeping is that a run which
+	// was asked to stop reports nothing wrong.
+	if strings.Contains(errs.String(), "level=ERROR") {
+		t.Errorf("errors were logged during a clean run:\n%s", errs.String())
 	}
 }
 

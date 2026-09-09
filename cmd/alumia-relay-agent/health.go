@@ -1,0 +1,321 @@
+package main
+
+import (
+	"context"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/lalobeq/alumia-agent-v2/internal/listener"
+	"github.com/lalobeq/alumia-agent-v2/internal/store"
+	"github.com/lalobeq/alumia-agent-v2/internal/upload"
+)
+
+// The four words the status page can say, in the order they take precedence.
+//
+// They name the situation rather than its severity, so that whoever is standing
+// there can act without knowing how any of this is built. A colour would say
+// how worried to be and nothing about what to do.
+const (
+	// FAILING: passings are arriving and cannot be stored, so nothing is being
+	// acknowledged. Nothing is lost yet — Timing & Scoring is holding it all —
+	// but it will be, and this is the only state that means act now.
+	stateFailing = "FAILING"
+
+	// HOLDING: storing works and uploading does not. The backlog is on disk and
+	// safe. Somebody should find out why, and the race is unaffected.
+	stateHolding = "HOLDING"
+
+	// SILENT: passings have arrived before and none have for a while. The agent
+	// is fine; something upstream of it may not be.
+	stateSilent = "SILENT"
+
+	// OK: everything that should be moving is moving.
+	stateOK = "OK"
+)
+
+// silentAfter is how long a gap has to be before the page says SILENT.
+//
+// It is a guess, and a conservative one. A small race genuinely has quiet
+// stretches between mats, and a page that goes amber during a normal gap is a
+// page people stop reading by mid-morning. Five minutes is longer than any gap
+// that is not worth asking about, and short enough that a dead exporter is
+// noticed while there is still a race to fix it for.
+const silentAfter = 5 * time.Minute
+
+// countsEvery is how often the outbox numbers on the page are refreshed.
+//
+// The page never queries the store itself. Whoever loads it does so because
+// something looks wrong, and if the disk is what is wrong then a handler that
+// asks the disk a question is a page that hangs at exactly the moment it is
+// needed. A number two seconds old is worth more than a page that will not
+// load.
+const countsEvery = 2 * time.Second
+
+// health is everything the status page knows, and it learns all of it by being
+// wrapped around things rather than by anything reporting to it.
+//
+// No package under internal/ knows this type exists. The sink already sees
+// every store attempt; the Sender is an interface, so it can be wrapped; and
+// listener.Handler is a function, so connections can be counted by wrapping
+// that too. Observation belongs to the assembly, which is the only place that
+// can see the whole program at once.
+type health struct {
+	mu sync.Mutex
+
+	started time.Time
+	conns   int
+	peak    int
+
+	lastPassing  time.Time
+	passings     int
+	lastStoreErr time.Time
+	storeErr     string
+
+	lastUpload    time.Time
+	uploaded      int
+	lastUploadErr time.Time
+	uploadErr     string
+
+	pending     int
+	quarantined int
+	total       int
+	countsAt    time.Time
+	countsErr   string
+}
+
+func newHealth() *health { return &health{started: time.Now()} }
+
+func (h *health) connected() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.conns++
+	if h.conns > h.peak {
+		h.peak = h.conns
+	}
+}
+
+func (h *health) disconnected() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.conns--
+}
+
+// stored records that a batch reached the disk, which is the moment the agent
+// takes responsibility for it.
+func (h *health) stored(n int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lastPassing = time.Now()
+	h.passings += n
+	h.storeErr = ""
+}
+
+func (h *health) storeFailed(err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lastStoreErr = time.Now()
+	h.storeErr = err.Error()
+}
+
+func (h *health) sent(n int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lastUpload = time.Now()
+	h.uploaded += n
+	h.uploadErr = ""
+}
+
+func (h *health) sendFailed(err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lastUploadErr = time.Now()
+	h.uploadErr = err.Error()
+}
+
+func (h *health) counts(pending, quarantined, total int, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.countsAt = time.Now()
+	if err != nil {
+		h.countsErr = err.Error()
+		return
+	}
+	h.pending, h.quarantined, h.total = pending, quarantined, total
+	h.countsErr = ""
+}
+
+// statusView is one consistent reading, taken under the lock so the page cannot
+// show a word that disagrees with the numbers beside it.
+type statusView struct {
+	State   string `json:"state"`
+	Detail  string `json:"detail"`
+	AgentID string `json:"agent_id"`
+
+	Uptime      string `json:"uptime"`
+	Connections int    `json:"connections"`
+	Passings    int    `json:"passings_stored"`
+	Uploaded    int    `json:"events_uploaded"`
+	Pending     int    `json:"pending"`
+	Quarantined int    `json:"quarantined"`
+	Total       int    `json:"events_on_disk"`
+
+	LastPassing string `json:"last_passing"`
+	LastUpload  string `json:"last_upload"`
+	StoreError  string `json:"store_error,omitempty"`
+	UploadError string `json:"upload_error,omitempty"`
+	CountsError string `json:"counts_error,omitempty"`
+}
+
+// view decides the word.
+//
+// Order is precedence, and the order is the point: a machine that cannot store
+// is in trouble whether or not it can upload, and a quiet feed matters less
+// than either. Each test is about what has happened rather than what is
+// configured, because a page that reports its own configuration back is
+// answering a question nobody asked.
+func (h *health) view(agentID string, now time.Time) statusView {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	v := statusView{
+		AgentID:     agentID,
+		Uptime:      since(h.started, now),
+		Connections: h.conns,
+		Passings:    h.passings,
+		Uploaded:    h.uploaded,
+		Pending:     h.pending,
+		Quarantined: h.quarantined,
+		Total:       h.total,
+		LastPassing: ago(h.lastPassing, now),
+		LastUpload:  ago(h.lastUpload, now),
+		StoreError:  h.storeErr,
+		UploadError: h.uploadErr,
+		CountsError: h.countsErr,
+	}
+
+	switch {
+	case h.storeErr != "":
+		v.State = stateFailing
+		v.Detail = "passings are arriving and cannot be stored, so none is being " +
+			"acknowledged. Timing & Scoring is holding them: nothing is lost yet. " +
+			"Check the disk."
+
+	case h.uploadErr != "":
+		v.State = stateHolding
+		v.Detail = "passings are being stored but not sent on. They are safe on this " +
+			"machine and will go when the server can take them. The race is not affected."
+
+	case !h.lastPassing.IsZero() && now.Sub(h.lastPassing) > silentAfter:
+		v.State = stateSilent
+		v.Detail = "nothing has arrived for " + ago(h.lastPassing, now) +
+			". This agent is fine; check whether Timing & Scoring is still sending."
+
+	default:
+		v.State = stateOK
+		switch {
+		case h.lastPassing.IsZero() && h.conns == 0:
+			// Deliberately still OK. Before a race this is the normal state,
+			// and a word that goes red in the car park is a word nobody reads
+			// by nine o'clock. The detail carries the truth instead.
+			v.Detail = "listening. Nothing has connected yet."
+		case h.lastPassing.IsZero():
+			v.Detail = "connected, waiting for the first passing."
+		default:
+			v.Detail = "passings are arriving and reaching the server."
+		}
+	}
+	return v
+}
+
+func ago(t, now time.Time) string {
+	if t.IsZero() {
+		return "never"
+	}
+	// "just now" already says when. Appending "ago" to it produced "just now
+	// ago" on the page, which is the kind of thing no test notices and every
+	// reader does.
+	d := since(t, now)
+	if d == "just now" {
+		return d
+	}
+	return d + " ago"
+}
+
+// since rounds, because "3m12s" is read faster than "3m12.418s" and nothing on
+// this page is worth a millisecond.
+func since(t, now time.Time) string {
+	d := now.Sub(t).Round(time.Second)
+	if d < time.Second {
+		return "just now"
+	}
+	return d.String()
+}
+
+// watchSink counts what the store is asked to do. It is the sink from relay.go
+// with an observer around it, so the rule it enforces is unchanged and stated
+// in one place only.
+func watchSink(inner listener.Sink, h *health) listener.Sink {
+	return func(ctx context.Context, b listener.Batch) error {
+		if err := inner(ctx, b); err != nil {
+			h.storeFailed(err)
+			return err
+		}
+		h.stored(len(b.Records))
+		return nil
+	}
+}
+
+// watchHandler counts connections. listener.Handler is a function type, which
+// is what makes this possible without the listener package knowing anything.
+func watchHandler(inner listener.Handler, h *health) listener.Handler {
+	return func(ctx context.Context, conn net.Conn) {
+		h.connected()
+		defer h.disconnected()
+		inner(ctx, conn)
+	}
+}
+
+// watchSender counts uploads. upload.Sender is an interface for the drain
+// loop's tests; this is the second thing that earns.
+type watchSender struct {
+	inner upload.Sender
+	h     *health
+}
+
+func (w watchSender) Send(ctx context.Context, p upload.Payload) error {
+	if err := w.inner.Send(ctx, p); err != nil {
+		w.h.sendFailed(err)
+		return err
+	}
+	w.h.sent(len(p.Events))
+	return nil
+}
+
+// pollCounts keeps the outbox numbers fresh without the page ever asking the
+// disk a question.
+func pollCounts(ctx context.Context, st *store.Store, h *health) {
+	t := time.NewTicker(countsEvery)
+	defer t.Stop()
+
+	for {
+		h.counts(readCounts(ctx, st))
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func readCounts(ctx context.Context, st *store.Store) (pending, quarantined, total int, err error) {
+	if pending, err = st.Pending(ctx); err != nil {
+		return 0, 0, 0, err
+	}
+	if quarantined, err = st.Quarantined(ctx); err != nil {
+		return 0, 0, 0, err
+	}
+	total, err = st.Count(ctx)
+	return pending, quarantined, total, err
+}
