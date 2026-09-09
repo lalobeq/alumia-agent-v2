@@ -45,22 +45,96 @@ var pragmas = []string{
 	"busy_timeout(5000)",
 }
 
-// schema is applied on every open. Every statement is idempotent, so opening an
-// existing outbox is the same operation as creating one.
-const schema = `
-CREATE TABLE IF NOT EXISTS events (
-	id           TEXT    PRIMARY KEY,
-	location     TEXT    NOT NULL,
-	function     TEXT    NOT NULL,
-	record       TEXT    NOT NULL,
-	received_at  INTEGER NOT NULL,
-	delivered_at INTEGER
-);
+// migrations is the schema, one rung per version, and it is append-only.
+//
+// The obvious alternative — one CREATE TABLE IF NOT EXISTS constant, edited in
+// place — works only until the first change. IF NOT EXISTS against an existing
+// table does not compare the definition and does not add the missing columns;
+// it does nothing, silently. Adding a column to such a constant is correct on
+// every machine where the outbox was created after the edit and broken on
+// every machine where it was not, which is to say broken exactly on the timing
+// PC that has been running since March. The first symptom would be "no such
+// column" on every query, at a race, with passings arriving.
+//
+// So the database records how far it has come, in PRAGMA user_version, and open
+// applies whatever is missing. Rung 1 is the original schema and keeps its
+// IF NOT EXISTS so that an outbox created before any of this existed — where
+// user_version is 0 but the table is already there — steps over it harmlessly.
+//
+// Never edit a rung that has shipped. A machine that has already run it will
+// not run it again, so the edit reaches new outboxes only, and the two diverge
+// with nothing to say so.
+var migrations = []string{
+	// 1 — the original outbox.
+	`
+	CREATE TABLE IF NOT EXISTS events (
+		id           TEXT    PRIMARY KEY,
+		location     TEXT    NOT NULL,
+		function     TEXT    NOT NULL,
+		record       TEXT    NOT NULL,
+		received_at  INTEGER NOT NULL,
+		delivered_at INTEGER
+	);
 
-CREATE INDEX IF NOT EXISTS events_undelivered
-	ON events (received_at)
-	WHERE delivered_at IS NULL;
-`
+	CREATE INDEX IF NOT EXISTS events_undelivered
+		ON events (received_at)
+		WHERE delivered_at IS NULL;
+	`,
+
+	// 2 — quarantine. An event that can never be delivered has to leave the
+	// queue without leaving the database, so the index and every predicate that
+	// means "still owed" now exclude it as well.
+	`
+	ALTER TABLE events ADD COLUMN quarantined_at     INTEGER;
+	ALTER TABLE events ADD COLUMN quarantine_reason  TEXT;
+
+	DROP INDEX IF EXISTS events_undelivered;
+	CREATE INDEX events_undelivered
+		ON events (received_at)
+		WHERE delivered_at IS NULL AND quarantined_at IS NULL;
+	`,
+}
+
+// migrate brings the outbox up to len(migrations).
+//
+// Each rung runs inside its own transaction together with the version bump that
+// records it, so a rung either happened and is recorded or did neither. Half a
+// migration, recorded as complete, is the one outcome that cannot be recovered
+// from without a human.
+func migrate(db *sql.DB) error {
+	var at int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&at); err != nil {
+		return fmt.Errorf("reading the schema version: %w", err)
+	}
+	if at > len(migrations) {
+		// The outbox was written by a newer agent. Guessing what its schema
+		// means is how you corrupt it; someone downgraded, and they need to
+		// know rather than be quietly served.
+		return fmt.Errorf("outbox is at schema %d, this build knows %d", at, len(migrations))
+	}
+
+	for v := at; v < len(migrations); v++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return fmt.Errorf("starting migration %d: %w", v+1, err)
+		}
+		if _, err := tx.Exec(migrations[v]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("applying migration %d: %w", v+1, err)
+		}
+		// PRAGMA takes no host parameters, so this is formatted rather than
+		// bound. v is a loop counter over a package-level slice and can be
+		// nothing but an integer.
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", v+1)); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("recording migration %d: %w", v+1, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("committing migration %d: %w", v+1, err)
+		}
+	}
+	return nil
+}
 
 // Store is the outbox.
 type Store struct {
@@ -91,9 +165,9 @@ func Open(path string) (*Store, error) {
 	// until the first append — which is to say, until the first passing. This
 	// is the call that opens the file, which is why there is no Ping before it:
 	// the Ping was redundant, and a test proved it by not noticing its removal.
-	if _, err := db.Exec(schema); err != nil {
+	if err := migrate(db); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("store: applying the schema to %s: %w", path, err)
+		return nil, fmt.Errorf("store: %s: %w", path, err)
 	}
 
 	return &Store{db: db, path: path}, nil

@@ -123,9 +123,25 @@ func TestOpenIsIdempotent(t *testing.T) {
 	}
 	defer second.Close()
 
-	if _, err := second.db.Exec(schema); err != nil {
-		t.Errorf("re-applying the schema: %v", err)
+	// Not "the schema applies twice" — with a ladder that is the wrong claim.
+	// The claim is that a second open runs no rung at all, which is what makes
+	// a restart cheap and, more to the point, what stops rung 2 dropping and
+	// rebuilding the index on every start for the life of the machine.
+	if err := migrate(second.db); err != nil {
+		t.Errorf("re-running migrate on an open outbox: %v", err)
 	}
+	if got := version(t, second); got != len(migrations) {
+		t.Errorf("schema version %d, want %d", got, len(migrations))
+	}
+}
+
+func version(t *testing.T, s *Store) int {
+	t.Helper()
+	var v int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		t.Fatalf("reading user_version: %v", err)
+	}
+	return v
 }
 
 func TestSchemaShape(t *testing.T) {
@@ -134,6 +150,7 @@ func TestSchemaShape(t *testing.T) {
 	want := map[string]bool{
 		"id": false, "location": false, "function": false,
 		"record": false, "received_at": false, "delivered_at": false,
+		"quarantined_at": false, "quarantine_reason": false,
 	}
 
 	rows, err := s.db.Query(`SELECT name FROM pragma_table_info('events')`)

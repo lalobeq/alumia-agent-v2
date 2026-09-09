@@ -18,10 +18,15 @@ type Event struct {
 // Oldest first, so a backlog drains in the order it arrived rather than being
 // stranded behind a steady stream of new passings. received_at is shared by
 // every record in one message, so id breaks the tie and makes the order total.
+//
+// The quarantine clause is what makes quarantine work at all, and it has to
+// match the partial index in migration 2 exactly. If they disagree the query
+// stops using the index and starts scanning the whole table on every drain —
+// still correct, quietly slower every day the outbox grows, and nothing fails.
 const selectUndelivered = `
 SELECT id, location, function, record, received_at
 FROM events
-WHERE delivered_at IS NULL
+WHERE delivered_at IS NULL AND quarantined_at IS NULL
 ORDER BY received_at, id
 LIMIT ?`
 
@@ -111,12 +116,18 @@ func (s *Store) MarkDelivered(ctx context.Context, ids []string) error {
 	return nil
 }
 
-// Pending is how many events are still owed to the server. For the status page
-// in Phase 6, and for knowing whether a shutdown would strand anything.
+// Pending is how many events are still owed to the server and can still be
+// sent. For the status page in Phase 6, and for knowing whether a shutdown
+// would strand anything.
+//
+// Quarantined events are excluded and counted separately, because the two
+// numbers mean opposite things: pending will go down on its own, and
+// quarantined will not. Folding them together would make a permanent blockage
+// look like a queue that is about to clear.
 func (s *Store) Pending(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM events WHERE delivered_at IS NULL`).Scan(&n)
+		`SELECT count(*) FROM events WHERE delivered_at IS NULL AND quarantined_at IS NULL`).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: counting undelivered: %w", err)
 	}
