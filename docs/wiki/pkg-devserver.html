@@ -39,10 +39,10 @@
     reader that is not also its writer.
   </p>
   <div class="meta">
-    <span><b>Status</b> ingest works; the board and the fault API are next</span>
+    <span><b>Status</b> ingest and the live board; the fault API is next</span>
     <span><b>Build</b> <code>make devserver</code> &rarr; <code>bin/devserver</code></span>
-    <span><b>Files</b> main.go, wire.go, ingest.go, memory.go</span>
-    <span><b>Coverage</b> 81.7% of statements</span>
+    <span><b>Files</b> main.go, wire.go, ingest.go, memory.go, board.go, board.html</span>
+    <span><b>Coverage</b> 85.9% of statements</span>
   </div>
 </header>
 
@@ -202,6 +202,88 @@
 </section>
 
 <section>
+  <h2>The board</h2>
+  <div class="api">
+    <span class="sig">GET /            &mdash; the page</span>
+    <span class="sig">GET /events      &mdash; server-sent events, one snapshot per frame</span>
+    <span class="sig">GET /api/state   &mdash; the same snapshot, for curl and for tests</span>
+    <span class="sig">type <b>snapshot</b> struct { Stats stats `json:"stats"`; Events []event `json:"events"` }</span>
+    <p class="role">Counters and the last fifty passings, pushed to every open page whenever
+      anything is accepted or refused.</p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a watcher that can stall the watched</span>
+    <p>
+      Part 5a&rsquo;s rule was that a fault must not break the thing you are watching with. This is
+      the reverse of it and the more dangerous half: the goroutine that would block writing to a
+      browser which has stopped reading &mdash; a laptop closed halfway through a race &mdash; is
+      the goroutine receiving passings.
+    </p>
+    <p>
+      So <code>publish</code> never waits. Subscribers get a buffered channel, and a page that is
+      not keeping up loses updates rather than slowing the agent down.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Whole snapshots, because dropping has to be safe</span>
+    <p>
+      If the stream carried deltas, one dropped message would leave the board quietly and
+      permanently wrong for the rest of the race &mdash; showing a plausible number that is not the
+      truth, with nothing on screen to say so. Every frame carries the whole state instead, so a
+      drop costs nothing: the next one carries everything.
+    </p>
+    <p>
+      It is also why the buffer holds one and the newest wins. A queue would deliver stale states
+      in order, which is strictly worse than skipping them.
+    </p>
+  </div>
+
+  <p class="note">
+    The mechanism that makes <code>publish</code> non-blocking is the <b>discard</b>, not the
+    <code>default</code> on the send. Only <code>publish</code> sends and it holds the mutex, so
+    after discarding the pending snapshot there is always room and the send completes at once. The
+    <code>default</code> is unreachable until a second publisher exists. This is written down
+    because the first falsification of the property came back <em>not caught</em> &mdash; the break
+    removed the wrong half &mdash; and a comment naming the wrong mechanism is how the right one
+    gets deleted as redundant.
+  </p>
+
+  <p class="note">
+    The heartbeat carries a snapshot rather than a comment, so it does two jobs: a race has quiet
+    minutes, and to anything between the browser and this process a silent connection is
+    indistinguishable from a dead one and gets closed &mdash; while a client that fell behind is
+    repaired at the same interval.
+  </p>
+
+  <p class="note">
+    <b>No <code>WriteTimeout</code>, deliberately.</b> The stream stays open for the length of a
+    race, and a <code>WriteTimeout</code> would cut it at that interval: the page going dark on a
+    perfectly healthy server, reconnecting, and doing it again &mdash; which reads exactly like the
+    fault the drills exist to demonstrate.
+  </p>
+
+  <p class="note">
+    <code>EventSource</code> reconnects on its own when this process goes away and comes back,
+    which is the whole reason the board is an event stream rather than a poll. After a restart it
+    is empty, and that is honest rather than a bug: the store is in memory, and everything the
+    agent sent was marked delivered when the server took it. The agent is not a backup.
+  </p>
+
+  <p class="note">
+    The page escapes everything it renders. Record values arrive from timing hardware by way of a
+    wire format that has no escaping of its own, and the board is the first thing that puts them in
+    a document.
+  </p>
+
+  <p class="note">
+    The board needs no credential. Loopback is the boundary, and a second one to paste before you
+    can watch anything is the kind of friction that ends with somebody turning the first one off.
+  </p>
+</section>
+
+<section>
   <h2>The route lives in one place</h2>
   <div class="api">
     <span class="sig">const <b>ingestPath</b> = "/v1/passings"</span>
@@ -223,12 +305,13 @@
 <section>
   <h2>What this program still lacks</h2>
   <ul class="plain">
-    <li><b>The live board.</b> <span class="tag planned">part 5b</span> A page showing passings as
-        they arrive, with the received, stored and duplicate counters. Until it exists the counters
-        are only visible to a test.</li>
-    <li><b>Fault injection.</b> <span class="tag planned">part 5c</span> Toggles for 500s, refusals,
-        slow answers and silence, scoped to the ingest handler only &mdash; a fault that also broke
-        the board would make the recovery impossible to watch, which is the whole gate.</li>
+    <li><b>Fault injection.</b> <span class="tag planned">part 5c</span> Toggles for 500s,
+        refusals, slow answers and silence, scoped to the ingest handler only &mdash; a fault that
+        also broke the board would make the recovery impossible to watch, which is the whole
+        gate.</li>
+    <li><b>The board is read-only and has no history.</b> It shows the last fifty passings and the
+        running counters, and there is no way to look back at a passing that has scrolled off, or
+        to see when the counters moved.</li>
     <li><b>No per-item response.</b> A refusal names a status and a sentence, so the agent has to
         bisect to find which event caused it. Defining an accepted/rejected-ids response here would
         make that one request instead of log&#8322;(n) &mdash; and could not replace bisection,

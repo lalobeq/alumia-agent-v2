@@ -35,33 +35,30 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 4 · part 41 — <code>devserver</code>: the board is next, then the faults</h3>
+    <h3>Phase 4 · part 41 — <code>devserver</code>: the faults are what is left</h3>
     <p>
-      <b>There is now something at the other end.</b> <code>devserver</code> takes what the agent
-      sends over real HTTP, stores it, dedupes it by identity and counts what it saw. It writes the
-      wire contract out rather than importing the agent's, because a double that shares the
-      sender's struct agrees with it by construction — rename a field on both at once and every
-      test still passes, while the real server breaks. This is the contract's first independent
-      reader.
+      <b>The loop can be watched.</b> <code>devserver</code> takes what the agent sends over real
+      HTTP, dedupes it by identity, and streams the counters and the passings to a page. A passing
+      appears with no reload; killing the server turns the indicator red; restarting it reconnects
+      on its own, because the board is an event stream rather than a poll and the browser does that
+      for free. That is the instrument parts 6 and 7 need, since both are about killing things and
+      watching them come back.
     </p>
     <p>
-      It is deliberately stricter than the real server will be. A double that says 200 to
-      everything is a green light that means nothing: the token goes unchecked, dedupe is never
-      exercised, and a renamed field is swallowed in silence. And every status it returns is an
-      instruction rather than a description — the agent bisects and quarantines on one kind of
-      refusal and discards nothing on the other, so answering 400 to a bad credential tells it to
-      throw a race away. Falsifying exactly that quarantines three good passings over real HTTP,
-      which is the first time that catastrophe has been demonstrated rather than argued about.
+      The board is where the watcher could have broken the watched. The goroutine that would block
+      writing to a browser that stopped reading is the one receiving passings, so publishing never
+      waits — and because it may drop, every frame carries the whole state rather than a delta. A
+      dropped delta would leave the board quietly and permanently wrong for the rest of the race.
     </p>
     <p>
-      Writing it has already corrected part 4: 409 has moved off the quarantine list, because it is
-      what most frameworks answer to a duplicate key and this agent re-sends by design.
+      Writing the server has already corrected part 4 once: 409 moved off the quarantine list,
+      because it is what most frameworks answer to a duplicate key and this agent re-sends by
+      design.
     </p>
     <p>
-      Next is the board — passings arriving on a page, with the received, stored and duplicate
-      counters, since a duplicate that simply does not appear looks like nothing at all. Then the
-      faults, scoped to the ingest handler so that breaking it does not break the thing you are
-      watching with.
+      What is left of the part is the faults — 500s, refusals, slow answers, silence — scoped to
+      the ingest handler alone, so that breaking the thing under test does not break the thing you
+      are watching it with.
     </p>
   </div>
 </section>
