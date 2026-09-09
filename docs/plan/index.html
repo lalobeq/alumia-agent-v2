@@ -27,7 +27,7 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>45 of 53 parts · Phase 6 of 7</span></div>
+    <div class="row"><b>Overall</b><span>46 of 53 parts · Phase 6 of 7</span></div>
     <div class="bar lg"><i style="width:83%"></i></div>
   </div>
 </header>
@@ -35,27 +35,24 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 6 · part 46 — the health ping, so the website says the same word</h3>
+    <h3>Phase 6 · part 47 — a soak runner, injecting random faults on both sides</h3>
     <p>
-      <b>The agent can now be asked how it is.</b> One word on a loopback page — OK, HOLDING,
-      SILENT or FAILING — with a line under it saying what it means. The words name the situation
-      rather than its severity, because whoever is standing there needs to know what to do and not
-      how worried to be.
+      <b>The agent can be asked how it is, from the room or from anywhere.</b> The local page shows
+      one word; the health ping posts that same reading to the server on an interval, so a website
+      can say it too. Watched end to end: OK before the race, then connected, then HOLDING while
+      the server refused everything, then OK again — the whole arc, at the far end, without anybody
+      in the room.
     </p>
     <p>
-      HOLDING is the one worth having built the whole page for: passings are being stored and not
-      sent on, they are safe, <em>and the race is not affected</em>. Somebody who sees a red light
-      and no explanation stops a race that did not need stopping.
+      The ping carries the upload key only when the health endpoint is on the same host and port as
+      the upload endpoint. It is a bearer token for the passings service and
+      <code>status.endpoint</code> is a URL somebody types: a configuration mistake should cost a
+      failed ping, not a credential.
     </p>
     <p>
-      Nothing under <code>internal/</code> knows the page exists. The observers are three wrappers
-      in the assembly, and the page never asks the disk a question — because whoever loads it does
-      so when something looks wrong, and a handler that queries a wedged outbox hangs at exactly
-      that moment.
-    </p>
-    <p>
-      Next: the same word, pushed to the server on an interval, so the website can say it without
-      anybody being in the room.
+      Next is the runner that breaks both ends at random for as long as you leave it, which is what
+      the four-hour gate needs — and which is where a failure that only appears on the two hundredth
+      fault has a chance to.
     </p>
   </div>
 </section>
@@ -185,14 +182,14 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">1 / 5</span>
+      <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">2 / 5</span>
     </div>
-    <div class="bar"><i style="width:20%"></i></div>
+    <div class="bar"><i style="width:40%"></i></div>
     <p class="gate"><b>Gate:</b> four hours unattended with random faults on both sides; the final
       event sets match exactly — sets, not counts.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>The status page: one word, readable by whoever is standing there</li>
-      <li><span class="dot"></span>The optional health ping, so the website can say the same thing</li>
+      <li class="done"><span class="dot"></span>The optional health ping, so the website can say the same thing</li>
       <li><span class="dot"></span>A soak runner that injects random faults on both sides</li>
       <li><span class="dot"></span>Four hours, unattended, unwatched</li>
       <li><span class="dot"></span>Reconciliation by set difference, never by row count</li>
@@ -831,6 +828,29 @@
         assembly's, <code>upload.Sender</code> is an interface and <code>listener.Handler</code> is
         a function, so every observer is a wrapper written here — watching the program belongs to
         the only place that can see all of it at once.
+      </p>
+      <span class="stamp">9 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>The health ping carries the upload key only to the upload endpoint's own host</h3>
+      <p>
+        The agent has one credential, a bearer token for the passings service, and
+        <code>status.endpoint</code> is a URL somebody types. So the key is sent when the health
+        endpoint shares a host <em>and port</em> with <code>upload.endpoint</code>, and not
+        otherwise: a different port is a different service and may be run by somebody else.
+      </p>
+      <p>
+        Always sending it was the simpler rule and matches how an operator probably thinks — one
+        agent, one key. Refused because a health URL pasted from the wrong place would then hand a
+        token that can upload passings as this venue to whoever owns that host, with nothing in the
+        file saying so. Never sending it was the other option, and leaves the receiving end unable
+        to trust anything: a poor foundation for a page somebody uses to decide whether to drive to
+        a venue.
+      </p>
+      <p>
+        The cost is a rule an operator has to be told about, so it is logged at startup — a rule
+        nobody is told about looks like a bug the first time a health endpoint answers 401.
       </p>
       <span class="stamp">9 Sep 2026</span>
     </div>
@@ -1973,6 +1993,29 @@
           Eight falsifications, eight caught. One of the restore lines used <code>git checkout</code>
           and wiped an uncommitted change; reapplied, re-falsified through a file backup, and worth
           writing down because the falsification harness has now damaged the working tree once.
+        </td>
+      </tr>
+      <tr>
+        <td>9 Sep 2026</td>
+        <td>
+          The health ping, and two corrections that came out of running it rather than testing it.
+          <br><br>
+          <code>redactURL</code> contained dead code: blanking the query did nothing, because the
+          format string only ever used scheme, host and path. Falsifying that line changed no
+          behaviour and no test, which is how it was found. It is written as a rebuild that names
+          what it keeps now, and a test shows userinfo and fragments go with it — neither of which
+          had been thought about.
+          <br><br>
+          And a comment in health.go claimed more than the code did. Taking the reading under one
+          lock prevents tearing, not staleness: watching a real outage produced a ping saying
+          HOLDING with nothing pending, then one saying OK with twenty-five pending, because the
+          word comes from events as they happen and the counts from a poll up to two seconds old.
+          Corrected where it was written.
+          <br><br>
+          One demonstration failed to demonstrate anything, which was itself the finding: a 500
+          injected for six seconds never produced HOLDING, because the sender's retries absorbed
+          the outage entirely. There was no problem to report. A 401, refused immediately without
+          retrying, is what made the word travel.
         </td>
       </tr>
     </tbody>

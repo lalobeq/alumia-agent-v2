@@ -322,6 +322,64 @@ upload.Wake(wake)</code></pre>
 </section>
 
 <section>
+  <h2>The health ping</h2>
+  <div class="api">
+    <span class="sig">POST <i>status.endpoint</i> every <i>status.interval</i></span>
+    <span class="sig">func <b>newPinger</b>(cfg statusPingConfig, h *health, log *slog.Logger) *pinger</span>
+    <p class="role">The same reading the page shows, pushed to the server, so a website can say the
+      same word without anybody being in the room. Off unless
+      <code>status.endpoint</code> is set.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">The key travels only to the host it belongs to</span>
+    <p>
+      The agent has one credential: a bearer token for the passings service.
+      <code>status.endpoint</code> is a URL somebody types, so the key is sent only when that URL
+      is on the same host <em>and port</em> as <code>upload.endpoint</code> — a different port is a
+      different service, and may well be run by somebody else.
+    </p>
+    <p>
+      A configuration mistake should cost a failed ping rather than a credential. Which way it went
+      is logged at startup, because a rule nobody is told about looks like a bug the first time a
+      health endpoint answers 401.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a health report that reports on itself</span>
+    <p>
+      A failed ping changes nothing the page says. The likeliest reason it fails is that the
+      network to the server is down &mdash; which is exactly what makes <b>HOLDING</b> true &mdash;
+      so an agent whose health got worse because its health report failed would be describing its
+      own reporting rather than the race.
+    </p>
+    <p>
+      Failures log at Debug, too. A venue with bad internet would otherwise fill its log with the
+      fact that its internet is bad, drowning the lines that say a passing could not be stored.
+    </p>
+  </div>
+
+  <p class="note">
+    It sends the page's own <code>statusView</code> rather than computing one for the occasion. Two
+    answers to one question is one more than anybody can act on.
+  </p>
+  <p class="note">
+    <b>No retries.</b> The next tick is the retry, and a better one: retrying inside would stack
+    attempts behind a server that is slow rather than down, which is the failure this exists to
+    report. The first ping goes immediately, because before a race the interval somebody cares
+    about is the one they are waiting through to find out the agent came up.
+  </p>
+  <p class="note">
+    <code>redactURL</code> is written as a rebuild &mdash; scheme, host, path &mdash; rather than as
+    a redaction. It names what it keeps, so a query string, userinfo and a fragment all go without
+    anyone having listed them. An earlier version also blanked the query, which did nothing at all,
+    since the format never included it; falsifying that line changed no behaviour and no test,
+    which is how it was found.
+  </p>
+</section>
+
+<section>
   <h2>Where it is going</h2>
   <p class="note">
     <span class="tag planned">Planned</span> — the subcommand shape above exists; the rest of
