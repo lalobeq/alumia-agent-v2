@@ -2,7 +2,6 @@ package upload
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -25,9 +24,9 @@ func storedEvent() store.Event {
 // the code would only ever agree with the code — and the first person to read
 // it would be reading our mistake back to us.
 func TestPayloadJSONShape(t *testing.T) {
-	p, err := NewPayload("venue-42", []store.Event{storedEvent()})
-	if err != nil {
-		t.Fatalf("NewPayload: %v", err)
+	p, bad := NewPayload("venue-42", []store.Event{storedEvent()})
+	if len(bad) != 0 {
+		t.Fatalf("NewPayload rejected %d good events: %+v", len(bad), bad)
 	}
 
 	got, err := json.Marshal(p)
@@ -52,9 +51,9 @@ func TestPayloadJSONShape(t *testing.T) {
 // mean choosing between "antenna number" and "antenna mask", which depends on
 // hardware this agent cannot see, so it would be wrong for somebody.
 func TestVendorKeysAreNotRenamed(t *testing.T) {
-	p, err := NewPayload("venue-42", []store.Event{storedEvent()})
-	if err != nil {
-		t.Fatalf("NewPayload: %v", err)
+	p, bad := NewPayload("venue-42", []store.Event{storedEvent()})
+	if len(bad) != 0 {
+		t.Fatalf("NewPayload rejected %d good events: %+v", len(bad), bad)
 	}
 
 	rec := p.Events[0].Record
@@ -78,9 +77,9 @@ func TestEveryEventCarriesItsIdentity(t *testing.T) {
 	events[1].ID = "second"
 	events[1].Record = "c=0000042"
 
-	p, err := NewPayload("venue-42", events)
-	if err != nil {
-		t.Fatalf("NewPayload: %v", err)
+	p, bad := NewPayload("venue-42", events)
+	if len(bad) != 0 {
+		t.Fatalf("NewPayload rejected %d good events: %+v", len(bad), bad)
 	}
 
 	ids := p.IDs()
@@ -102,9 +101,9 @@ func TestReceivedIsUTC(t *testing.T) {
 	e.Received = time.Date(2026, 9, 8, 13, 11, 31, 0,
 		time.FixedZone("somewhere", 5*60*60))
 
-	p, err := NewPayload("venue-42", []store.Event{e})
-	if err != nil {
-		t.Fatalf("NewPayload: %v", err)
+	p, bad := NewPayload("venue-42", []store.Event{e})
+	if len(bad) != 0 {
+		t.Fatalf("NewPayload rejected %d good events: %+v", len(bad), bad)
 	}
 	got, err := json.Marshal(p.Events[0].Received)
 	if err != nil {
@@ -117,23 +116,36 @@ func TestReceivedIsUTC(t *testing.T) {
 }
 
 // A stored record that will not parse means the outbox is damaged. Sending a
-// passing with its fields missing would be worse than sending nothing, and
-// quarantining the one item so the rest can go is part 4.
-func TestAnUnparseableRecordIsAnError(t *testing.T) {
-	e := storedEvent()
-	e.Record = "c=1|garbage"
+// passing with its fields missing would be worse than sending nothing, so it
+// comes back as bad — and, crucially, on its own. Everything either side of it
+// is still in the payload.
+func TestAnUnparseableRecordIsSeparatedOut(t *testing.T) {
+	good1, poison, good2 := storedEvent(), storedEvent(), storedEvent()
+	good1.ID, poison.ID, good2.ID = "id-1", "id-2", "id-3"
+	poison.Record = "c=1|garbage"
 
-	if _, err := NewPayload("venue-42", []store.Event{e}); err == nil {
-		t.Fatal("NewPayload accepted a record that does not parse")
-	} else if !strings.Contains(err.Error(), e.ID) {
-		t.Errorf("the error does not name the event: %v", err)
+	p, bad := NewPayload("venue-42", []store.Event{good1, poison, good2})
+
+	if len(bad) != 1 {
+		t.Fatalf("separated out %d events, want 1: %+v", len(bad), bad)
+	}
+	if bad[0].ID != poison.ID {
+		t.Errorf("separated out %q, want the poison event %q", bad[0].ID, poison.ID)
+	}
+	if bad[0].Reason == "" {
+		t.Errorf("no reason recorded for %s", bad[0].ID)
+	}
+
+	// The whole point: one bad record does not take the batch with it.
+	if got := p.IDs(); len(got) != 2 || got[0] != good1.ID || got[1] != good2.ID {
+		t.Errorf("payload carries %v, want both good events and neither of them dropped", got)
 	}
 }
 
 func TestEmptyPayload(t *testing.T) {
-	p, err := NewPayload("venue-42", nil)
-	if err != nil {
-		t.Fatalf("NewPayload: %v", err)
+	p, bad := NewPayload("venue-42", nil)
+	if len(bad) != 0 {
+		t.Fatalf("NewPayload rejected %d good events: %+v", len(bad), bad)
 	}
 	if len(p.Events) != 0 || len(p.IDs()) != 0 {
 		t.Errorf("an empty payload is not empty: %+v", p)

@@ -10,13 +10,62 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"strings"
 	"time"
 )
 
-// ErrRejected means the server understood the request and refused it. Sending
-// it again will be refused again, so the drain loop must not treat it as a
-// transient failure — and part 4 quarantines on it.
+// ErrRejected means the server refused the request because of what was in it.
+// Sending it again will be refused again, so the drain loop does not retry —
+// it bisects, and quarantines the event that turns out to be the cause.
 var ErrRejected = errors.New("upload: rejected by the server")
+
+// ErrMisconfigured means the server refused the request because of who sent it
+// or where it was sent, which is a different thing entirely.
+//
+// Splitting this out of ErrRejected is what stops quarantine eating a race. The
+// drain narrows a refusal down to one event and quarantines it, and a wrong API
+// key answers 401 to every request including the single-event ones — so without
+// this distinction a bad credential would quarantine every passing in the
+// outbox, one per pass, each one perfectly good. These are never quarantined.
+// The events stay queued, which is right: nothing is lost, and the only thing
+// that fixes it is a person.
+var ErrMisconfigured = errors.New("upload: the server refused this agent")
+
+// rejectsContent decides which refusals are about the payload.
+//
+// The list is an allowlist rather than "4xx except the ones I thought of",
+// because the two mistakes are not equal. A content refusal wrongly treated as
+// configuration stops the uploader and shouts, and somebody looks at it. A
+// configuration refusal wrongly treated as content quarantines good passings.
+// Anything unrecognised gets the safe one.
+//
+// 413 is here and it is not a mistake: halving is exactly the right response to
+// a batch that is too big, and a single event the server still calls too large
+// is genuinely something it will never accept.
+func rejectsContent(code int) bool {
+	switch code {
+	case http.StatusBadRequest,
+		http.StatusConflict,
+		http.StatusRequestEntityTooLarge,
+		http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
+}
+
+// excerpt is what the server said, bounded and flattened onto one line.
+//
+// A quarantine reason of "400 Bad Request" tells whoever finds it nothing at
+// all, and the point of quarantine over dropping is that somebody can act on
+// it. The bound is because the answer may be a proxy's HTML rather than a
+// sentence; the flattening is because the reason ends up in a log line.
+func excerpt(r io.Reader) string {
+	b, err := io.ReadAll(io.LimitReader(r, 256))
+	if err != nil || len(b) == 0 {
+		return ""
+	}
+	return strings.Join(strings.Fields(string(b)), " ")
+}
 
 // HTTPConfig is what the sender needs. main maps config.Upload onto it, which
 // is the one place the API key is revealed.
@@ -80,7 +129,7 @@ func (h *HTTPSender) Send(ctx context.Context, p Payload) error {
 		// A refusal is not a failure to be waited out. The request is wrong and
 		// will be wrong on the thousandth attempt too; retrying a 401 for ever
 		// is how nobody ever finds out the API key is bad.
-		if errors.Is(err, ErrRejected) {
+		if errors.Is(err, ErrRejected) || errors.Is(err, ErrMisconfigured) {
 			return err
 		}
 		last = err
@@ -125,8 +174,13 @@ func (h *HTTPSender) attempt(ctx context.Context, body []byte) error {
 	case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode >= 500:
 		// The server is having a moment. These pass.
 		return fmt.Errorf("upload: server returned %s", resp.Status)
-	default:
+	case rejectsContent(resp.StatusCode):
+		if d := excerpt(resp.Body); d != "" {
+			return fmt.Errorf("%w: %s: %s", ErrRejected, resp.Status, d)
+		}
 		return fmt.Errorf("%w: %s", ErrRejected, resp.Status)
+	default:
+		return fmt.Errorf("%w: %s", ErrMisconfigured, resp.Status)
 	}
 }
 

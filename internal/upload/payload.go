@@ -3,7 +3,6 @@
 package upload
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
@@ -56,19 +55,35 @@ type Event struct {
 	Received time.Time `json:"received_at"`
 }
 
-// NewPayload turns stored events into one batch.
+// Bad is a stored event that cannot be turned into anything sendable, and why.
+type Bad struct {
+	ID     string
+	Reason string
+}
+
+// NewPayload turns stored events into one batch, and separates out the ones it
+// cannot.
 //
-// A stored record that will not parse is an error rather than something to skip
-// silently. Quarantining the item so the rest of the batch can go is part 4;
-// until then a batch is all or nothing, and failing loudly beats sending a
-// passing with its fields missing.
-func NewPayload(agentID string, events []store.Event) (Payload, error) {
+// It returns no error, which is the point. A record that will not parse is not
+// an exceptional condition to be propagated upward — it is a fact about one row
+// that the caller has to act on, and every other row in the batch is fine. The
+// previous shape returned an error for the whole batch, which meant one corrupt
+// row stopped every passing behind it for ever: the next drain claimed the same
+// rows in the same order and failed identically, and nothing ever left the
+// machine again.
+//
+// What it does not do is drop them. Deciding is the caller's, because the only
+// safe thing to do with a bad event is quarantine it, and this function has no
+// store to quarantine it in.
+func NewPayload(agentID string, events []store.Event) (Payload, []Bad) {
 	p := Payload{AgentID: agentID, Events: make([]Event, 0, len(events))}
+	var bad []Bad
 
 	for _, e := range events {
 		r, err := protocol.ParseRecord(e.Record)
 		if err != nil {
-			return Payload{}, fmt.Errorf("upload: event %s: %w", e.ID, err)
+			bad = append(bad, Bad{ID: e.ID, Reason: err.Error()})
+			continue
 		}
 		p.Events = append(p.Events, Event{
 			ID:       e.ID,
@@ -78,7 +93,7 @@ func NewPayload(agentID string, events []store.Event) (Payload, error) {
 			Received: e.Received.UTC(),
 		})
 	}
-	return p, nil
+	return p, bad
 }
 
 // IDs are the identities in this payload, in order, for marking them delivered

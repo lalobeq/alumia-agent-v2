@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -97,26 +98,88 @@ func TestTransientFailuresAreRetried(t *testing.T) {
 
 // A refusal will be a refusal on the thousandth attempt too. Retrying a 401 for
 // ever is how nobody ever finds out the API key is wrong.
-func TestRefusalsAreNotRetried(t *testing.T) {
-	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized,
-		http.StatusForbidden, http.StatusUnprocessableEntity} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+// Which refusals mean "this data" and which mean "this agent" is the
+// distinction that decides whether quarantine is safe, so it is checked one
+// status at a time rather than as "not 2xx".
+func TestRefusalsAreNotRetriedAndAreClassified(t *testing.T) {
+	cases := []struct {
+		status int
+		want   error
+	}{
+		{http.StatusBadRequest, ErrRejected},
+		{http.StatusConflict, ErrRejected},
+		{http.StatusUnprocessableEntity, ErrRejected},
+		// Halving is the right answer to a batch that is too big, so this is
+		// content even though it is not about any one event's fields.
+		{http.StatusRequestEntityTooLarge, ErrRejected},
+
+		// None of these are about the passings. Quarantining on them would
+		// throw away good data because somebody typed the URL wrong.
+		{http.StatusUnauthorized, ErrMisconfigured},
+		{http.StatusForbidden, ErrMisconfigured},
+		{http.StatusNotFound, ErrMisconfigured},
+		{http.StatusMethodNotAllowed, ErrMisconfigured},
+		{http.StatusUnsupportedMediaType, ErrMisconfigured},
+		// Unrecognised gets the safe answer, not the destructive one.
+		{http.StatusTeapot, ErrMisconfigured},
+	}
+
+	for _, c := range cases {
+		t.Run(http.StatusText(c.status), func(t *testing.T) {
 			var calls atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
-				w.WriteHeader(status)
+				w.WriteHeader(c.status)
 			}))
 			defer srv.Close()
 
 			h, _ := NewHTTPSender(testConfig(srv.URL), quietLog())
 			err := h.Send(context.Background(), onePayload())
-			if !errors.Is(err, ErrRejected) {
-				t.Fatalf("Send returned %v, want ErrRejected", err)
+			if !errors.Is(err, c.want) {
+				t.Fatalf("Send returned %v, want %v", err, c.want)
+			}
+			// The two must not be confusable, or the classification is
+			// decoration: errors.Is on the wrong one has to say no.
+			other := ErrRejected
+			if c.want == ErrRejected {
+				other = ErrMisconfigured
+			}
+			if errors.Is(err, other) {
+				t.Errorf("%v also matches %v", err, other)
 			}
 			if n := calls.Load(); n != 1 {
 				t.Errorf("server saw %d attempts, want 1 — a refusal must not be retried", n)
 			}
 		})
+	}
+}
+
+// A quarantine reason of "400 Bad Request" tells whoever finds it nothing, and
+// acting on a quarantined passing is the only thing that makes quarantine
+// better than a drop.
+func TestARefusalCarriesWhatTheServerSaid(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		// Over the limit, and with the newlines that would break a log line.
+		fmt.Fprintf(w, "event id-1:\n  field \"c\" is not a number\n%s", strings.Repeat("x", 400))
+	}))
+	defer srv.Close()
+
+	h, _ := NewHTTPSender(testConfig(srv.URL), quietLog())
+	err := h.Send(context.Background(), onePayload())
+	if err == nil {
+		t.Fatal("Send accepted a 400")
+	}
+	msg := err.Error()
+
+	if !strings.Contains(msg, `field "c" is not a number`) {
+		t.Errorf("the error does not say what the server objected to: %v", msg)
+	}
+	if strings.ContainsAny(msg, "\n\r") {
+		t.Errorf("the reason spans lines and will break a log: %q", msg)
+	}
+	if len(msg) > 512 {
+		t.Errorf("the reason is %d bytes; a server answering with HTML would fill the outbox", len(msg))
 	}
 }
 

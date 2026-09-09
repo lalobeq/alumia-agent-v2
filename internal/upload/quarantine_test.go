@@ -1,0 +1,359 @@
+package upload
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
+	"github.com/lalobeq/alumia-agent-v2/internal/store"
+)
+
+// pickySender refuses any payload containing one of the ids it dislikes, the
+// way a validator at the far end would: the answer is about the request, and
+// says nothing about which event in it caused the trouble.
+type pickySender struct {
+	fakeSender
+	poison map[string]bool
+	calls  int
+}
+
+func newPicky(ids ...string) *pickySender {
+	p := &pickySender{poison: map[string]bool{}}
+	p.sent = make(chan struct{}, 256)
+	for _, id := range ids {
+		p.poison[id] = true
+	}
+	return p
+}
+
+func (p *pickySender) Send(ctx context.Context, pay Payload) error {
+	p.mu.Lock()
+	p.calls++
+	for _, e := range pay.Events {
+		if p.poison[e.ID] {
+			p.mu.Unlock()
+			return fmt.Errorf("%w: 400 Bad Request", ErrRejected)
+		}
+	}
+	p.mu.Unlock()
+	return p.fakeSender.Send(ctx, pay)
+}
+
+func (p *pickySender) requests() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls
+}
+
+// storeN appends n events one at a time so their ids are known and their order
+// is fixed, and returns the ids in that order.
+func storeN(t *testing.T, s *store.Store, n int) []string {
+	t.Helper()
+	ids := make([]string, n)
+	for i := range n {
+		rec := protocol.Record{"c": fmt.Sprintf("%07d", i), "t": "13:11:30.904"}
+		if err := s.Append(context.Background(), "10KM", protocol.FuncPassing,
+			[]protocol.Record{rec}); err != nil {
+			t.Fatalf("Append %d: %v", i, err)
+		}
+		ids[i] = store.EventID("10KM", protocol.FuncPassing, rec)
+		// received_at has millisecond resolution and Claim breaks a tie on id,
+		// which is a hash — so without this the claim order is arbitrary and
+		// "the poison is ninth" means nothing.
+		time.Sleep(time.Millisecond)
+	}
+	return ids
+}
+
+func counts(t *testing.T, s *store.Store) (pending, quarantined int) {
+	t.Helper()
+	ctx := context.Background()
+	p, err := s.Pending(ctx)
+	if err != nil {
+		t.Fatalf("Pending: %v", err)
+	}
+	q, err := s.Quarantined(ctx)
+	if err != nil {
+		t.Fatalf("Quarantined: %v", err)
+	}
+	return p, q
+}
+
+// The headline. One event the server will never take, sixteen in the batch,
+// and the other fifteen have to arrive.
+func TestBisectionFindsThePoisonAndSendsTheRest(t *testing.T) {
+	s := openStore(t)
+	ids := storeN(t, s, 16)
+	send := newPicky(ids[9])
+	u := New(s, send, "venue-42", 16, settle, quietLog())
+
+	// Drains rather than one drain. A pass stops after quarantining, so the
+	// events that were behind the poison one go on the next one — which is the
+	// design, and asserting otherwise would be asserting against the guard.
+	total := 0
+	for pass := 1; pass <= 4; pass++ {
+		n, err := u.drain(context.Background())
+		if err != nil {
+			t.Fatalf("drain %d: %v", pass, err)
+		}
+		total += n
+		if p, _ := counts(t, s); p == 0 {
+			break
+		}
+	}
+
+	if total != 15 {
+		t.Errorf("delivered %d events, want the 15 that were not poison", total)
+	}
+	pending, quarantined := counts(t, s)
+	if quarantined != 1 {
+		t.Fatalf("quarantined %d events, want exactly the poison one", quarantined)
+	}
+	if pending != 0 {
+		t.Errorf("%d events still queued, want 0", pending)
+	}
+
+	list, err := s.Quarantines(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("Quarantines: %v", err)
+	}
+	if list[0].ID != ids[9] {
+		t.Errorf("quarantined %q, want the poison event %q", list[0].ID, ids[9])
+	}
+	if list[0].Reason == "" {
+		t.Errorf("no reason recorded")
+	}
+
+	// The poison never reached the server, and nothing else was quarantined to
+	// get there: 15 delivered plus 1 quarantined is all 16 accounted for.
+	for _, p := range send.batches() {
+		for _, e := range p.Events {
+			if e.ID == ids[9] {
+				t.Errorf("the server was told it had the poison event")
+			}
+		}
+	}
+
+	// Halving, not one at a time. Finding one bad event among 16 by asking
+	// about each in turn costs at least 16 requests; bisection costs about
+	// 2*log2(16), plus one more pass to clear what was behind it. The bound is
+	// loose on purpose — the claim is the shape of the growth, not a count.
+	if n := send.requests(); n > 12 {
+		t.Errorf("took %d requests to find one poison event in 16; that is a linear scan", n)
+	}
+}
+
+// Nothing sent, nothing quarantined, everything still owed. A wrong API key
+// must not be able to spend the race one passing at a time.
+func TestAMisconfiguredServerQuarantinesNothing(t *testing.T) {
+	s := openStore(t)
+	storeN(t, s, 8)
+	send := newSender()
+	send.breakIt(fmt.Errorf("%w: 401 Unauthorized", ErrMisconfigured))
+	u := New(s, send, "venue-42", 8, settle, quietLog())
+
+	if _, err := u.drain(context.Background()); err == nil {
+		t.Fatal("drain returned nil against a server refusing this agent")
+	}
+
+	pending, quarantined := counts(t, s)
+	if quarantined != 0 {
+		t.Errorf("quarantined %d events because the credential is wrong", quarantined)
+	}
+	if pending != 8 {
+		t.Errorf("%d events still queued, want all 8", pending)
+	}
+}
+
+// The blast-radius guard. A server that has started refusing everything looks
+// exactly like a batch of poison, and the difference between the two is only
+// visible over time — so the pass stops after one, leaving somebody a chance to
+// notice before the race is gone.
+func TestOnlyOneEventIsQuarantinedPerPass(t *testing.T) {
+	s := openStore(t)
+	ids := storeN(t, s, 8)
+	send := newPicky(ids...)
+	u := New(s, send, "venue-42", 8, settle, quietLog())
+
+	for pass := 1; pass <= 3; pass++ {
+		if _, err := u.drain(context.Background()); err != nil {
+			t.Fatalf("drain %d: %v", pass, err)
+		}
+		_, quarantined := counts(t, s)
+		if quarantined != pass {
+			t.Fatalf("after %d passes %d events are quarantined, want %d",
+				pass, quarantined, pass)
+		}
+	}
+}
+
+// A record the outbox cannot read is poison this agent can identify without
+// asking anybody. It is quarantined before the send, and the rest of the batch
+// goes.
+func TestAnUnreadableRecordIsQuarantinedNotSent(t *testing.T) {
+	s := openStore(t)
+	ids := storeN(t, s, 4)
+	corrupt(t, s, ids[1])
+
+	send := newSender()
+	u := New(s, send, "venue-42", 4, settle, quietLog())
+
+	sent, err := u.drain(context.Background())
+	if err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	if sent != 3 {
+		t.Errorf("delivered %d events, want the 3 that were readable", sent)
+	}
+
+	pending, quarantined := counts(t, s)
+	if quarantined != 1 || pending != 0 {
+		t.Errorf("pending %d, quarantined %d; want 0 and 1", pending, quarantined)
+	}
+	for _, p := range send.batches() {
+		for _, e := range p.Events {
+			if e.ID == ids[1] {
+				t.Errorf("the unreadable event was sent anyway")
+			}
+		}
+	}
+}
+
+// The whole loop, not one drain: the poison stops blocking and everything
+// behind it reaches the server on a later pass.
+func TestABacklogGetsPastAPoisonedEvent(t *testing.T) {
+	s := openStore(t)
+	ids := storeN(t, s, 6)
+	send := newPicky(ids[0]) // first in the queue, so it blocks all five behind it
+	u := New(s, send, "venue-42", 6, settle, quietLog())
+
+	for pass := 0; pass < 3; pass++ {
+		if _, err := u.drain(context.Background()); err != nil {
+			t.Fatalf("drain %d: %v", pass, err)
+		}
+	}
+
+	pending, quarantined := counts(t, s)
+	if pending != 0 {
+		t.Errorf("%d events still stuck behind the poison one", pending)
+	}
+	if quarantined != 1 {
+		t.Errorf("quarantined %d, want 1", quarantined)
+	}
+	if send.count() != 5 {
+		t.Errorf("the server received %d events, want the 5 good ones", send.count())
+	}
+}
+
+// corrupt rewrites one stored record so it will not parse, standing in for an
+// outbox damaged by something outside this program. It opens the file directly
+// rather than going through the store, because there is deliberately no
+// supported way to store something unreadable — which is the point.
+func corrupt(t *testing.T, s *store.Store, id string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+s.Path()+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("reopening the outbox: %v", err)
+	}
+	defer db.Close()
+	res, err := db.Exec(`UPDATE events SET record = ? WHERE id = ?`, "c=1|garbage", id)
+	if err != nil {
+		t.Fatalf("corrupting %s: %v", id, err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatalf("corrupting %s changed %d rows, want 1", id, n)
+	}
+}
+
+// The same cap, reached the other way. A parser that started refusing every
+// stored record must not be able to quarantine the backlog in one pass.
+func TestUnreadableRecordsAreAlsoOnePerPass(t *testing.T) {
+	s := openStore(t)
+	ids := storeN(t, s, 4)
+	for _, id := range ids {
+		corrupt(t, s, id)
+	}
+
+	send := newSender()
+	u := New(s, send, "venue-42", 4, settle, quietLog())
+
+	for pass := 1; pass <= 3; pass++ {
+		sent, err := u.drain(context.Background())
+		if err != nil {
+			t.Fatalf("drain %d: %v", pass, err)
+		}
+		if sent != 0 {
+			t.Errorf("pass %d sent %d unreadable events", pass, sent)
+		}
+		pending, quarantined := counts(t, s)
+		if quarantined != pass {
+			t.Fatalf("after %d passes %d are quarantined, want %d", pass, quarantined, pass)
+		}
+		if pending != 4-pass {
+			t.Errorf("after %d passes %d are still queued, want %d", pass, pending, 4-pass)
+		}
+	}
+
+	// Nothing was sent, and in particular no empty payload was sent: a batch
+	// whose every event is unreadable has nothing to post.
+	if len(send.batches()) != 0 {
+		t.Errorf("the server was called %d times with nothing to say", len(send.batches()))
+	}
+}
+
+// Delivered is recorded only after the server has them, so a failure here
+// leaves them queued and they are sent again — which the server absorbs,
+// because every event carries its identity. Losing them instead would be the
+// one unrecoverable outcome.
+func TestAFailureToRecordDeliveryLeavesThemQueued(t *testing.T) {
+	s := openStore(t)
+	storeN(t, s, 3)
+
+	// A batch bigger than the outbox, so the pass ends after this one batch.
+	// With a batch of exactly 3 the drain goes round again and fails on Claim
+	// against the now-closed store — and the test would pass on that error
+	// rather than on the one it is about.
+	send := newSender()
+	u := New(s, send, "venue-42", 10, settle, quietLog())
+
+	// The store dies between the server accepting the batch and the agent
+	// writing that down — a power cut, or a disk that has gone away.
+	closeAfterSend := &closingSender{fakeSender: send, store: s}
+	u.send = closeAfterSend
+
+	if _, err := u.drain(context.Background()); err == nil {
+		t.Fatal("drain reported success when it could not record the delivery")
+	}
+
+	// Reopened, because the assertion is about what is on disk.
+	reopened, err := store.Open(s.Path())
+	if err != nil {
+		t.Fatalf("reopening: %v", err)
+	}
+	defer reopened.Close()
+
+	pending, quarantined := counts(t, reopened)
+	if pending != 3 {
+		t.Errorf("%d events queued after a failed mark, want all 3", pending)
+	}
+	if quarantined != 0 {
+		t.Errorf("quarantined %d events over a storage failure", quarantined)
+	}
+}
+
+type closingSender struct {
+	*fakeSender
+	store *store.Store
+}
+
+func (c *closingSender) Send(ctx context.Context, p Payload) error {
+	if err := c.fakeSender.Send(ctx, p); err != nil {
+		return err
+	}
+	return c.store.Close()
+}
