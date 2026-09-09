@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cmd/fakefeed — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-protocol.html">protocol</a>
+    <a href="protocol-reference.html">V2 reference</a>
+    <a href="pkg-listener.html">listener</a>
+    <a href="pkg-store.html">store</a>
+    <a href="pkg-upload.html">upload</a>
+    <a href="pkg-main.html">main</a>
+    <a href="pkg-devserver.html">devserver</a>
+    <a href="pkg-fakefeed.html" class="here">fakefeed</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Command &mdash; development only</p>
+  <h1>cmd/fakefeed</h1>
+  <p class="lede">
+    Plays Timing &amp; Scoring at the agent: dials in, negotiates version 2, and sends a scripted
+    race, acknowledging nothing and expecting to be acknowledged for everything. The other half of
+    the local harness &mdash; <a href="pkg-devserver.html">devserver</a> is what the agent talks to,
+    this is what talks to the agent.
+  </p>
+  <div class="meta">
+    <span><b>Status</b> the race and the faults; nothing has run against a wired agent yet</span>
+    <span><b>Build</b> <code>make fakefeed</code> &middot; both halves: <code>make harness</code></span>
+    <span><b>Files</b> main.go, wire.go, race.go, feed.go, faults.go</span>
+    <span><b>Coverage</b> 76.6% of statements</span>
+  </div>
+</header>
+
+<section>
+  <h2>The window, and why it is the point</h2>
+  <div class="callout rule">
+    <span class="label">An acknowledgement only means something if silence costs the sender</span>
+    <p>
+      The agent&rsquo;s safety property is that nothing is acknowledged before it is on disk. That
+      is only <em>safe</em> because the sender stops when it is not answered: <code>conn.go</code>
+      puts it as &ldquo;the sender holds ten unacknowledged messages and then waits&rdquo;.
+    </p>
+    <p>
+      So this feed holds ten and waits. A feed that ignored acknowledgements would push into an
+      agent whose disk had gone, lose nothing visibly, and make the drill in part 7 look like a
+      success.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; the window and the resend are one mechanism</span>
+    <p>
+      An acknowledgement alone does not release the stall. The messages already sent are never
+      acknowledged retroactively &mdash; the agent no longer holds them &mdash; so nothing moves
+      until the resend timer sends them again.
+    </p>
+    <p>
+      The recovery test was first written with a one-hour resend interval and deadlocked, exactly as
+      the real system would. Resending is also what produces duplicates at the agent, which is what
+      the outbox&rsquo;s <a href="pkg-store.html">content-derived identity</a> exists for: without
+      it, dedupe is never exercised from the wire at all.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Why it writes the wire format out by hand</h2>
+  <div class="api">
+    <span class="sig">func <b>pong</b>(source string) string</span>
+    <span class="sig">func <b>passing</b>(location string, records []record, number string) string</span>
+    <span class="sig">func <b>parseAck</b>(s string) (function, number string, err error)</span>
+  </div>
+  <p>
+    The principle is <a href="pkg-devserver.html">devserver&rsquo;s</a>: a double that encodes with
+    the package the agent decodes with agrees by construction, and a mistake in the codec would be
+    invisible from both ends.
+  </p>
+  <p>
+    The reason that settles it on its own is the faults. They have to put bytes on the wire that are
+    not valid V2 at all, and <code>internal/protocol</code>&rsquo;s encoder refuses to produce
+    them &mdash; correctly, since that refusal is what stops the agent framing its own output
+    wrongly. An encoder that will not emit a broken message cannot be used to test what happens when
+    a peer sends one.
+  </p>
+  <p class="note">
+    The tests <em>do</em> import <code>internal/protocol</code>, in the one place that is the point:
+    what this feed sends is parsed by the codec written separately from the same document, and the
+    two agree. There is also the vendor&rsquo;s own worked example, transcribed by hand and compared
+    byte for byte.
+  </p>
+  <p class="note">
+    The reply scanner is written out here too, for the same reason: reading the agent&rsquo;s
+    framing with the agent&rsquo;s framing code would hide a bug in it from both sides.
+  </p>
+</section>
+
+<section>
+  <h2>The race</h2>
+  <div class="api">
+    <span class="sig">func <b>script</b>(runners int, mats []string, length time.Duration, seed uint64) []crossing</span>
+    <span class="sig">func <b>batches</b>(cs []crossing, window time.Duration, max int) [][]crossing</span>
+  </div>
+  <p>
+    Deterministic given a seed, which matters more than it looks: a drill that plays a different
+    race every run cannot be compared with the one before it, so &ldquo;the board shows 412&rdquo;
+    means nothing until you know the feed meant to send 412. The seed is printed at startup.
+  </p>
+  <p>
+    Runners have different paces, so the field bunches at the start and strings out by the finish.
+    The bunching is the interesting part &mdash; it is where batches fill up and where the window
+    matters. Crossings close together become one message, because a Passing carries up to a hundred
+    records and one message per crossing would never exercise the case
+    <a href="pkg-store.html"><code>Append</code></a> is a single transaction for.
+  </p>
+</section>
+
+<section>
+  <h2>The faults</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Flag</th><th>What this feed does</th><th>What it asks of the agent</th></tr></thead>
+    <tbody>
+      <tr><td><code>garbage</code></td><td>Sends something that is not V2 at all</td>
+          <td>Discard the message, keep the connection. Malformed is fatal to one message.</td></tr>
+      <tr><td><code>unknown</code></td><td>Sends a well-formed function it has no handler for</td>
+          <td>Ignore it entirely. Cost nothing &mdash; not the message, not the link.</td></tr>
+      <tr><td><code>split</code></td><td>Delivers one message in two writes, through the terminator</td>
+          <td>Frame on the accumulated buffer, not on each read.</td></tr>
+      <tr><td><code>duplicate</code></td><td>Sends the same passing twice, unprompted</td>
+          <td>Store one event, count one duplicate.</td></tr>
+      <tr><td><code>drop</code></td><td>Resets the connection mid-race, no goodbye</td>
+          <td>Survive it, and keep serving.</td></tr>
+      <tr><td><code>halfclose</code></td><td>Stops sending, keeps reading</td>
+          <td>Finish the acknowledgements it still owes.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">
+    They are named for what this program does, never for what the agent should do about it. Which of
+    the three severities the agent picks is the thing being watched, and naming a fault after the
+    expected answer is how you stop noticing the wrong one.
+  </p>
+  <p class="note">
+    Each fires once, and only after <code>-fault-after</code> messages. A fault that fired every
+    time would mean the drill was never about recovery.
+  </p>
+  <p class="note">
+    <b>Arguments are checked before anything is opened.</b> It was the other way round once, and
+    <code>-faults explode</code> came back as &ldquo;connection refused&rdquo; &mdash; the wrong
+    complaint, and only when the agent was down. A program that dials first tells you about your
+    typo last.
+  </p>
+</section>
+
+<section>
+  <h2>One goroutine owns the state</h2>
+  <p>
+    <code>Run</code> holds the outstanding set, the schedule and the counters, and touches them from
+    nowhere else. The reader is a separate goroutine because a socket read blocks and sending must
+    not wait on it, but it owns nothing: it turns bytes into acknowledgements and posts them to a
+    channel.
+  </p>
+  <p class="note">
+    The alternative &mdash; a map of outstanding messages guarded by a mutex and touched by both
+    &mdash; is the shape that produces a data race under load, which is exactly when a feed is worth
+    having.
+  </p>
+  <p class="note">
+    While the window is full the <code>due</code> channel is left nil, so the select simply waits
+    for an acknowledgement or a resend. The stall is the absence of a case, not a special path.
+  </p>
+</section>
+
+<section>
+  <h2>What this program still lacks</h2>
+  <ul class="plain">
+    <li><b>It has never run against the agent.</b> <span class="tag planned">part 7</span>
+        <code>cmdRun</code> is still a stub: nothing connects the listener to the store to the
+        uploader, so there is no agent to play a race at. Everything here is tested against a stub
+        that speaks the protocol, and against the codec.</li>
+    <li><b>It never reconnects.</b> After <code>drop</code> it exits and says so. Reconnecting is
+        the drill&rsquo;s job &mdash; run it again &mdash; but real Timing &amp; Scoring dials back
+        by itself, so this is a difference from the thing it imitates.</li>
+    <li><b>No Marker, no Ping, no V1.</b> It sends Passings and nothing else. A Marker takes a
+        different acknowledgement, and the agent handles both; only one is exercised from out
+        here.</li>
+    <li><b>Faults fire once and one at a time.</b> There is no way to script a sequence, so a drill
+        combining two failures has to be run twice.</li>
+    <li><b>The record values are plausible rather than real.</b> They follow the vendor&rsquo;s
+        worked example in shape and field order; no capture from real hardware has ever been
+        compared against them.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/pkg-fakefeed.html</code> &middot; source: <code>cmd/fakefeed/</code> &middot;
+  see also <a href="pkg-listener.html">listener</a> and the
+  <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>

@@ -27,41 +27,36 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>41 of 52 parts · Phase 4 of 7</span></div>
-    <div class="bar lg"><i style="width:79%"></i></div>
+    <div class="row"><b>Overall</b><span>42 of 52 parts · Phase 4 of 7</span></div>
+    <div class="bar lg"><i style="width:81%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 4 · part 42 — <code>fakefeed</code>: a scripted race, with faults on a flag</h3>
+    <h3>Phase 4 · part 43 — break it while it runs, and watch the board recover</h3>
     <p>
-      <b>There is a server, a board, and a way to break it.</b> <code>devserver</code> takes what
-      the agent sends over real HTTP, dedupes it by identity, streams the counters and the passings
-      to a page that reconnects by itself, and can be told to answer 500, 429, 401, 400, slowly, or
-      not at all — counted, or until cleared, from buttons on the board. Nothing but the ingest
-      endpoint consults a fault, so the board reads <b>live</b> while every upload is being
-      refused.
+      <b>Both ends of the harness exist.</b> <code>fakefeed</code> dials the agent as Timing &amp;
+      Scoring, negotiates version 2, and plays a deterministic race with six faults on a flag;
+      <code>devserver</code> takes what comes out the other side, dedupes it, and draws it, with six
+      faults of its own.
     </p>
     <p>
-      The <code>slow</code> fault is the one that earned its place. It delays and then handles the
-      request, so the agent times out and retries something already stored — and the duplicate that
-      produces is at-least-once delivery happening for real rather than being argued about. Driven
-      by hand: the client gave up at half a second, the server had it, and the retry was absorbed.
+      The feed holds ten unacknowledged messages and then waits, because that is what makes the
+      agent&rsquo;s one rule mean anything: never acknowledging before it is on disk is only safe if
+      silence costs the sender something. Writing the recovery test corrected a belief — an
+      acknowledgement alone does not clear the stall, since the agent cannot acknowledge messages it
+      no longer holds. Nothing moves until the resend timer fires. The window and the resend are one
+      mechanism.
     </p>
     <p>
-      Two defects the tests found in the <code>hang</code> fault were both worse than they looked.
-      It never terminated, leaking a connection and a goroutine and making a drill you could only
-      end by restarting the server. And returning from it would have written an empty 200, which
-      the agent reads as a delivery — so a fault meant to simulate a request going nowhere would
-      have made the agent discard a batch the server never stored, and the drill would have blamed
-      the agent for a defect in the harness.
-    </p>
-    <p>
-      Next is the other end. <code>fakefeed</code> plays a scripted race at the agent the way
-      Timing &amp; Scoring would, so both sides can be driven at once and part 7 has something to
-      break while it runs.
+      <b>Part 7 is blocked, and on something that is not a part anywhere.</b> "Break it while it
+      runs" needs an <em>it</em>: <code>cmdRun</code> is still a stub, and nothing connects the
+      listener to the store to the uploader to the sender. That wiring is where shutdown order, the
+      wake channel, the mapping from config onto the sender — the one place the API key is revealed
+      — and the unrecognised-location question all land, so it wants deciding rather than smuggling
+      into a drill.
     </p>
   </div>
 </section>
@@ -163,9 +158,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">5 / 7</span>
+      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">6 / 7</span>
     </div>
-    <div class="bar"><i style="width:71%"></i></div>
+    <div class="bar"><i style="width:86%"></i></div>
     <p class="gate"><b>Gate:</b> the whole loop watched in a browser, surviving each fault in turn.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>The payload shape, in one struct that is cheap to change</li>
@@ -173,7 +168,7 @@
       <li class="done"><span class="dot"></span>Retry with bounded exponential backoff <em>and jitter</em></li>
       <li class="done"><span class="dot"></span>Poison payloads: quarantine the item, never the batch</li>
       <li class="done"><span class="dot"></span><code>devserver</code> — an ingestion double and a live board</li>
-      <li><span class="dot"></span><code>fakefeed</code> — a scripted race, faults on a flag</li>
+      <li class="done"><span class="dot"></span><code>fakefeed</code> — a scripted race, faults on a flag</li>
       <li><span class="dot"></span>Break it while it runs, and watch the board recover</li>
     </ul>
     <p class="teaches">Teaches: retries, backoff, at-least-once delivery, poison payloads.</p>
@@ -1742,6 +1737,35 @@
           <br><br>
           Twenty falsifications across the two pieces, all caught after four were rewritten. The
           board and the drills were both watched in a browser rather than only asserted.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          <code>fakefeed</code>: the other end of the wire. It writes the wire format out by hand
+          rather than importing the codec, for devserver's reason and one that settles it alone —
+          the faults have to emit bytes that are not valid V2, and the agent's own encoder refuses
+          to produce them, correctly. The tests import the codec in the one place that is the point:
+          what this sends, that parses.
+          <br><br>
+          The window is the part worth understanding. The agent's whole safety property rests on the
+          sender stopping when it is not answered, so a feed that ignored acknowledgements would
+          make the part 7 drill look like a success while proving nothing.
+          <br><br>
+          Writing the recovery test corrected a belief. An acknowledgement alone does not release
+          the stall: the agent cannot retroactively acknowledge messages it no longer holds, so
+          nothing moves until the resend timer sends them again. The first version of that test,
+          with a one-hour resend interval, deadlocked exactly as the real system would.
+          <br><br>
+          Four defects. A flaky test at about one run in four under -race, caused by the duplicate
+          fault writing its extra message untracked, so Run could finish while it was still in
+          flight — a defect in the fault rather than the test. A falsification that came back not
+          caught because the fixture's random jitter meant nothing had been sent when the tick
+          arrived. A version check tested while the function check beside it was not. And arguments
+          validated after dialling, so a typo in --faults reported "connection refused".
+          <br><br>
+          Seventeen falsifications, all caught after four were rewritten. Nothing has yet run
+          against a wired agent, because there is not one.
         </td>
       </tr>
     </tbody>

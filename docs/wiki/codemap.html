@@ -22,6 +22,7 @@
     <a href="pkg-upload.html">upload</a>
     <a href="pkg-main.html">main</a>
     <a href="pkg-devserver.html">devserver</a>
+    <a href="pkg-fakefeed.html">fakefeed</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
     <a href="../plan/index.html" class="out">Build plan &rarr;</a>
@@ -112,6 +113,15 @@
 │   ├── board_test.go       <i>a subscriber that stops reading must not stall ingest</i>
 │   ├── fault_test.go       <i>a hang must never look like a delivery</i>
 │   └── loop_test.go        <i>the real agent against the real server</i>
+├── <b>cmd/fakefeed/</b>         <i>plays Timing &amp; Scoring at the agent — development only</i>
+│   ├── main.go             <i>flags, checked before anything is opened</i>
+│   ├── wire.go             <i>the format, written out so the faults can break it</i>
+│   ├── race.go             <i>a deterministic field, bunched at the start</i>
+│   ├── feed.go             <i>the window, the resends, one goroutine owning it all</i>
+│   ├── faults.go           <i>garbage, split, duplicate, drop, halfclose, unknown</i>
+│   ├── wire_test.go        <i>the vendor's example, and the agent's own codec</i>
+│   ├── feed_test.go        <i>the stall, and what it takes to clear it</i>
+│   └── faults_test.go      <i>each fault does what its name says</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -212,6 +222,17 @@
             that reconnects by itself when this process dies and comes back. Six faults can be
             injected from the board &mdash; 500, 429, slow, hang, 401, 400 &mdash; and none of them
             touches anything but the ingest endpoint.</td>
+      </tr>
+      <tr>
+        <td class="k"><a href="pkg-fakefeed.html">cmd/fakefeed/</a></td>
+        <td class="k">main</td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
+        <td>The other half of the harness: it dials the agent as Timing &amp; Scoring, negotiates
+            version 2, and plays a deterministic race. It holds ten unacknowledged messages and then
+            waits, which is the backpressure that makes "never acknowledge before it is on disk"
+            mean anything, and it resends what goes unanswered, which is what produces duplicates
+            for the outbox to absorb. Six faults on a flag. It has never run against a wired
+            agent.</td>
       </tr>
     </tbody>
   </table>
