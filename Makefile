@@ -16,8 +16,13 @@ EXE    := bin/$(BINARY).exe
 DEVPKG := ./cmd/devserver
 DEVBIN := bin/devserver
 
+# The other half of the harness: it plays Timing & Scoring at the agent. Also
+# development only, and also not part of cross.
+FEEDPKG := ./cmd/fakefeed
+FEEDBIN := bin/fakefeed
+
 .DEFAULT_GOAL := check
-.PHONY: help check fmt vet test tidy cross build devserver cover fuzz crash-canary clean
+.PHONY: help check fmt vet test tidy cross build devserver fakefeed harness cover fuzz crash-canary clean
 
 FUZZTIME ?= 30s
 FUZZPKG  := ./internal/protocol
@@ -32,6 +37,8 @@ help:
 	@echo "cross  compile for windows/amd64 — proves it builds, nothing more"
 	@echo "build  build for this machine, into $(BIN)"
 	@echo "devserver  build the ingestion double, into $(DEVBIN)"
+	@echo "fakefeed   build the scripted race, into $(FEEDBIN)"
+	@echo "harness    build both halves of the local harness"
 	@echo "cover  test coverage, per package"
 	@echo "fuzz   search for new crashes: make fuzz FUZZTIME=5m"
 	@echo "crash-canary  prove the crash test can fail — run by check"
@@ -79,6 +86,12 @@ build:
 devserver:
 	@mkdir -p bin
 	go build -o $(DEVBIN) $(DEVPKG)
+
+fakefeed:
+	@mkdir -p bin
+	go build -o $(FEEDBIN) $(FEEDPKG)
+
+harness: devserver fakefeed
 
 cover:
 	@mkdir -p bin
