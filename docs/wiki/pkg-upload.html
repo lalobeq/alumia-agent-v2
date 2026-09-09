@@ -21,6 +21,7 @@
     <a href="pkg-store.html">store</a>
     <a href="pkg-upload.html" class="here">upload</a>
     <a href="pkg-main.html">main</a>
+    <a href="pkg-devserver.html">devserver</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
     <a href="../plan/index.html" class="out">Build plan &rarr;</a>
@@ -37,10 +38,10 @@
     else — the second half of the sentence this whole program is built around.
   </p>
   <div class="meta">
-    <span><b>Status</b> batches, drains and sends; quarantine is part 4</span>
+    <span><b>Status</b> batches, drains, sends, and quarantines what cannot go</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/upload</span>
     <span><b>Files</b> payload.go, uploader.go, http.go</span>
-    <span><b>Coverage</b> 93.1% of statements</span>
+    <span><b>Coverage</b> 94.3% of statements</span>
   </div>
 </header>
 
@@ -335,10 +336,10 @@
       <tr><td>2xx</td><td>Done. The drain marks them delivered.</td></tr>
       <tr><td>429, or any 5xx</td><td>Retried. The server is having a moment and these pass.</td></tr>
       <tr><td>A network error</td><td>Retried. So is a timeout.</td></tr>
-      <tr><td>400, 409, 413, 422</td><td><code>ErrRejected</code>, immediately, with no retry. About
+      <tr><td>400, 413, 422</td><td><code>ErrRejected</code>, immediately, with no retry. About
         <em>these events</em>, so the drain bisects and quarantines.</td></tr>
-      <tr><td>401, 403, 404, anything else</td><td><code>ErrMisconfigured</code>, immediately, with no
-        retry. About <em>this agent</em>, so nothing is ever quarantined and the events stay
+      <tr><td>401, 403, 404, 409, anything else</td><td><code>ErrMisconfigured</code>, immediately,
+        with no retry. About <em>this agent</em>, so nothing is ever quarantined and the events stay
         queued.</td></tr>
     </tbody>
   </table>
@@ -401,10 +402,11 @@
         reason — worth defining when <code>devserver</code> exists
         (<span class="tag planned">part 5</span>). It cannot replace bisection: anything refusing
         the request before the handler runs answers with no such body.</li>
-    <li><b>The content/configuration split is a guess about a server that does not exist.</b> 413 is
-        treated as content and 404 as configuration, and both are judgements rather than facts. The
-        allowlist is deliberately conservative — an unrecognised status is never quarantined — but
-        the first real server may disagree with it.</li>
+    <li><b>The content/configuration split is a judgement, not a fact.</b> 413 is treated as
+        content and 404 as configuration. The allowlist is deliberately conservative — an
+        unrecognised status is never quarantined — and writing
+        <a href="pkg-devserver.html">devserver</a> has already moved 409 off it, which is the kind
+        of correction only a second implementation produces.</li>
     <li><b>A server to talk to.</b> <span class="tag planned">parts 5&ndash;7</span> The
         <code>devserver</code> ingestion double and live board, a <code>fakefeed</code> scripted
         race, and breaking it while it runs.</li>

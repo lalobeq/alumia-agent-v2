@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cmd/devserver — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-protocol.html">protocol</a>
+    <a href="protocol-reference.html">V2 reference</a>
+    <a href="pkg-listener.html">listener</a>
+    <a href="pkg-store.html">store</a>
+    <a href="pkg-upload.html">upload</a>
+    <a href="pkg-main.html">main</a>
+    <a href="pkg-devserver.html" class="here">devserver</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Command &mdash; development only</p>
+  <h1>cmd/devserver</h1>
+  <p class="lede">
+    The ingestion double. A real HTTP endpoint that takes what the agent sends, stores it and counts
+    it, so the whole loop can be watched rather than asserted &mdash; and so the JSON contract gets a
+    reader that is not also its writer.
+  </p>
+  <div class="meta">
+    <span><b>Status</b> ingest works; the board and the fault API are next</span>
+    <span><b>Build</b> <code>make devserver</code> &rarr; <code>bin/devserver</code></span>
+    <span><b>Files</b> main.go, wire.go, ingest.go, memory.go</span>
+    <span><b>Coverage</b> 81.7% of statements</span>
+  </div>
+</header>
+
+<section>
+  <h2>What it is not</h2>
+  <div class="callout trap">
+    <span class="label">Trap &middot; a development tool that can be reached</span>
+    <p>
+      One shared key, everything in memory, and an endpoint whose entire purpose will be to fail on
+      demand. Every one of those is fine on a developer's machine and none of them is fine anywhere
+      else, and &ldquo;we would never deploy it&rdquo; is not a control.
+    </p>
+    <p>
+      So <code>loopbackOnly</code> refuses any address something else could reach, and the trap
+      worth naming is the empty host: <code>":8099"</code> is not shorthand for localhost, it is
+      every interface the machine has. The agent already takes the same line about plain HTTP; this
+      is the same rule pointing the other way.
+    </p>
+  </div>
+  <p class="note">
+    It is not part of <code>make cross</code>. Nothing about it ships.
+  </p>
+</section>
+
+<section>
+  <h2>Why it does not import <code>internal/upload</code></h2>
+  <div class="callout rule">
+    <span class="label">A double that shares the sender's struct is a mirror, not a reader</span>
+    <p>
+      Nothing stops the import &mdash; it is the same module. But sharing the type means the two
+      sides agree by construction: rename a field on both at once and every test still passes,
+      while the real server, which does not share it, breaks.
+    </p>
+    <p>
+      The payload contract has until now been pinned by a single hand-written expected value in the
+      agent's own tests, chosen precisely because a value taken from the encoder would only ever
+      agree with the encoder. This is the contract's first independent reader, and it is only a
+      reader if it was written from the contract. So <code>wire.go</code> declares its own
+      <code>payload</code> and <code>event</code>.
+    </p>
+    <p>
+      The <em>tests</em> may import <code>internal/upload</code>. Driving the real
+      <code>HTTPSender</code>, the real <code>Uploader</code> and the real outbox against this
+      server is the only place the two halves meet, and that is what <code>loop_test.go</code> is
+      for.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Every status is an instruction</h2>
+  <p>
+    The <a href="pkg-upload.html">agent</a> sorts refusals into two kinds: about the data, in which
+    case it bisects the batch and quarantines the one event that caused it, and about the agent, in
+    which case it quarantines nothing and stops. A status returned here is therefore not a
+    description of what happened &mdash; it is a decision about what the agent will throw away.
+  </p>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Answer</th><th>When</th><th>What it tells the agent</th></tr></thead>
+    <tbody>
+      <tr><td><b>200</b></td><td>Stored, <em>and</em> a duplicate</td>
+          <td>Done. A re-send is a success.</td></tr>
+      <tr><td><b>400</b></td><td>Malformed JSON, unknown field, or an event that fails validation</td>
+          <td>One of these events is bad &mdash; go and find it. The body becomes the quarantine
+              reason.</td></tr>
+      <tr><td><b>401</b></td><td>Missing or wrong bearer token</td>
+          <td>You are misconfigured. Discard nothing.</td></tr>
+      <tr><td><b>413</b></td><td>Body over <code>maxBody</code></td>
+          <td>Too big. Halve the batch.</td></tr>
+      <tr><td><b>415</b></td><td>Content type is not JSON</td>
+          <td>You are misconfigured. Discard nothing.</td></tr>
+      <tr><td><b>405</b></td><td>Anything but POST</td>
+          <td>Answered by the mux, from the route pattern.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; answering 400 to a bad credential</span>
+    <p>
+      It looks harmless and it is the worst thing this server can do. The agent reads 400 as
+      &ldquo;one of these events is bad&rdquo;, bisects, finds every single-event batch refused too,
+      and concludes each passing in turn is poison. Falsifying it does exactly that: the end-to-end
+      test quarantines all three good passings over real HTTP.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; answering 409 to a duplicate</span>
+    <p>
+      A unique-key violation surfaced as an error is what most frameworks do by default, and the
+      agent re-sends on purpose &mdash; at-least-once delivery, plus the crash between sending and
+      marking that no design closes. A duplicate has to be 200.
+    </p>
+    <p>
+      Writing this file is what moved 409 off the agent's quarantine list, so that a server which
+      gets this wrong stops the queue rather than emptying it.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Deliberately stricter than the real server</h2>
+  <p>
+    A double that says 200 to everything is a green light that means nothing: the bearer token goes
+    unchecked so an auth bug ships, dedupe is never exercised so content-derived identity is never
+    proven end to end, and a renamed field is swallowed in silence. Everything below is something
+    the agent should never send, so refusing it is how the agent finds out that it did.
+  </p>
+  <ul class="plain">
+    <li><b>Bearer token required</b>, compared in constant time &mdash; theatre on a loopback
+        double, and there because this file is the shape the real server gets written from.</li>
+    <li><b><code>DisallowUnknownFields</code>.</b> Without it, a renamed field produces a payload
+        that decodes cleanly and reads as empty.</li>
+    <li><b>Ids must be 64 characters of lowercase hex.</b> Not pedantry: the identity algorithm is
+        a compatibility contract, and a server that accepted any string would take a silent switch
+        to another hash without a word &mdash; the first symptom being every passing in the race
+        arriving twice.</li>
+    <li><b><code>type</code> must be <code>Passing</code> or <code>Marker</code></b>, location and
+        record non-empty, <code>received_at</code> present.</li>
+    <li><b>A <code>Passing</code> needs a chip code.</b> The one rule here about the sport rather
+        than the wire, and so the natural source of a genuinely poisoned event for the fault drills
+        &mdash; no toggle to remember to set.</li>
+    <li><b>Bounded body.</b> A server that reads an unbounded one is a request away from being
+        killed by the OS, which the agent would read as transient and retry for ever.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>What it keeps</h2>
+  <div class="api">
+    <span class="sig">type <b>stats</b> struct { Received, Stored, Duplicates, Conflicts, Rejected int }</span>
+    <span class="sig">func (m *memory) <b>add</b>(e event) (stored, conflict bool)</span>
+    <span class="sig">func (m *memory) <b>latest</b>(n int) []event</span>
+    <p class="role">A map for identity and a slice for order. Not durable, on purpose: a durable
+      double invites being trusted.</p>
+  </div>
+  <p>
+    The duplicate count is the number that matters. Delivery is at-least-once <em>by design</em>, so
+    if the board only listed passings a duplicate would look like nothing at all &mdash; the second
+    copy simply would not appear &mdash; and the content-derived identity the whole design rests on
+    would go unproven end to end. Counting them is what turns &ldquo;it seems to work&rdquo; into
+    evidence.
+  </p>
+  <p class="note">
+    A <b>conflict</b> is the same id carrying different content. Under content-derived identity that
+    cannot happen honestly, so it means a collision or a bug upstream, and it is logged at error.
+    The first copy is kept &mdash; it is the one that has been believed for however long it has been
+    here, and replacing it would make the board disagree with itself between refreshes.
+  </p>
+  <p class="note">
+    Restarting it loses everything, and that is not one of the faults the agent is meant to survive.
+    The agent is not a backup: what this server holds has already been marked delivered.
+  </p>
+</section>
+
+<section>
+  <h2>The route lives in one place</h2>
+  <div class="api">
+    <span class="sig">const <b>ingestPath</b> = "/v1/passings"</span>
+    <span class="sig">func <b>newMux</b>(mem *memory, key string, log *slog.Logger) *http.ServeMux</span>
+  </div>
+  <p>
+    The tests use <code>newMux</code> rather than building their own. A test that builds its own mux
+    tests its own mux: the path would live in two places, and a typo in <code>main</code> would 404
+    at the demo with everything still green. Breaking the registration so it disagrees with
+    <code>ingestPath</code> now fails twelve tests.
+  </p>
+  <p class="note">
+    The method is in the route pattern, so the mux answers 405 and sets <code>Allow</code> before
+    the handler runs. The handler has no method check, because it would be unreachable &mdash; and
+    unreachable code that looks live is worse than none.
+  </p>
+</section>
+
+<section>
+  <h2>What this program still lacks</h2>
+  <ul class="plain">
+    <li><b>The live board.</b> <span class="tag planned">part 5b</span> A page showing passings as
+        they arrive, with the received, stored and duplicate counters. Until it exists the counters
+        are only visible to a test.</li>
+    <li><b>Fault injection.</b> <span class="tag planned">part 5c</span> Toggles for 500s, refusals,
+        slow answers and silence, scoped to the ingest handler only &mdash; a fault that also broke
+        the board would make the recovery impossible to watch, which is the whole gate.</li>
+    <li><b>No per-item response.</b> A refusal names a status and a sentence, so the agent has to
+        bisect to find which event caused it. Defining an accepted/rejected-ids response here would
+        make that one request instead of log&#8322;(n) &mdash; and could not replace bisection,
+        which has to survive a refusal that never reaches the handler.</li>
+    <li><b><code>run</code> and <code>main</code> are untested.</b> They bind a real port. The
+        routing, the loopback guard and the key handling are each tested on their own, and the
+        binary has only been exercised by hand.</li>
+    <li><b>Memory grows with the race.</b> Every id is kept for ever so that dedupe stays honest.
+        Fine for a double; it is one of the reasons this is not a server.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/pkg-devserver.html</code> &middot; source: <code>cmd/devserver/</code> &middot;
+  see also <a href="pkg-upload.html">upload</a> and the
+  <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>

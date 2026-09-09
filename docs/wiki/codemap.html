@@ -21,6 +21,7 @@
     <a href="pkg-store.html">store</a>
     <a href="pkg-upload.html">upload</a>
     <a href="pkg-main.html">main</a>
+    <a href="pkg-devserver.html">devserver</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
     <a href="../plan/index.html" class="out">Build plan &rarr;</a>
@@ -99,6 +100,13 @@
 │       ├── uploader_test.go    <i>the wake, batching, a server that is down</i>
 │       ├── http_test.go        <i>what is retried, what is refused, and jitter</i>
 │       └── quarantine_test.go <i>bisection, and the caps that keep it safe</i>
+├── <b>cmd/devserver/</b>        <i>the ingestion double — development only, loopback only</i>
+│   ├── main.go             <i>flags, the routing table, the loopback guard</i>
+│   ├── wire.go             <i>the contract, written out rather than imported</i>
+│   ├── ingest.go           <i>every status is an instruction to the agent</i>
+│   ├── memory.go           <i>a map for identity, a slice for order, and the counters</i>
+│   ├── ingest_test.go      <i>what it refuses, and with which status</i>
+│   └── loop_test.go        <i>the real agent against the real server</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -186,6 +194,16 @@
             batches under load; the sender retries what is worth retrying with jittered backoff; a
             refusal is bisected down to the one event that caused it, which is quarantined rather
             than dropped. Missing: a server to talk to, and a <code>main</code> to wire it up.</td>
+      </tr>
+      <tr>
+        <td class="k"><a href="pkg-devserver.html">cmd/devserver/</a></td>
+        <td class="k">main</td>
+        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td>The ingestion double, and development only — it refuses to listen off loopback. Takes
+            what the agent sends, stores it in memory, dedupes by id and counts the duplicates. It
+            writes out the wire contract rather than importing the agent's, so the two agree by
+            agreement rather than by construction. Every status it returns is chosen for what the
+            agent will do with it. Missing: the live board and the fault API.</td>
       </tr>
     </tbody>
   </table>

@@ -35,31 +35,33 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 4 · part 41 — <code>devserver</code>, an ingestion double and a live board</h3>
+    <h3>Phase 4 · part 41 — <code>devserver</code>: the board is next, then the faults</h3>
     <p>
-      <b>One bad passing can no longer stop a race.</b> A refusal from the server names the batch,
-      not the event, so the drain halves the batch and asks again — about ten questions to find one
-      bad passing among two hundred, instead of throwing away the other hundred and ninety-nine.
-      The event that is refused on its own is the cause, and it is quarantined: out of the queue,
-      still on disk, counted, listed, and releasable back into the queue when whatever caused it is
-      fixed at the other end.
+      <b>There is now something at the other end.</b> <code>devserver</code> takes what the agent
+      sends over real HTTP, stores it, dedupes it by identity and counts what it saw. It writes the
+      wire contract out rather than importing the agent's, because a double that shares the
+      sender's struct agrees with it by construction — rename a field on both at once and every
+      test still passes, while the real server breaks. This is the contract's first independent
+      reader.
     </p>
     <p>
-      Two guards make that safe to do at all. Refusals are split by what they are about — a 400 is
-      about these passings, a 401 is about this agent — because bisecting a wrong API key would
-      quarantine the whole race one perfectly good passing at a time. And at most one event leaves
-      the queue per pass, so a regression in the parser here or the validator there is a warning a
-      minute rather than a race gone in a second.
+      It is deliberately stricter than the real server will be. A double that says 200 to
+      everything is a green light that means nothing: the token goes unchecked, dedupe is never
+      exercised, and a renamed field is swallowed in silence. And every status it returns is an
+      instruction rather than a description — the agent bisects and quarantines on one kind of
+      refusal and discards nothing on the other, so answering 400 to a bad credential tells it to
+      throw a race away. Falsifying exactly that quarantines three good passings over real HTTP,
+      which is the first time that catastrophe has been demonstrated rather than argued about.
     </p>
     <p>
-      The outbox learned to change shape on the way: <code>PRAGMA user_version</code> and a ladder
-      of rungs, because <code>CREATE TABLE IF NOT EXISTS</code> is not a migration and would have
-      added the quarantine columns on every machine except the ones that already had data.
+      Writing it has already corrected part 4: 409 has moved off the quarantine list, because it is
+      what most frameworks answer to a duplicate key and this agent re-sends by design.
     </p>
     <p>
-      Next is somewhere to send it. <code>devserver</code> is the ingestion double — a real HTTP
-      endpoint that stores what it is given and draws the passings on a page — so that the loop
-      can be watched rather than asserted.
+      Next is the board — passings arriving on a page, with the received, stored and duplicate
+      counters, since a duplicate that simply does not appear looks like nothing at all. Then the
+      faults, scoped to the ingest handler so that breaking it does not break the thing you are
+      watching with.
     </p>
   </div>
 </section>
@@ -679,9 +681,9 @@
     <div class="decision">
       <h3>A refusal about the data and a refusal about the agent are different errors</h3>
       <p>
-        <code>ErrRejected</code> means the server refused what was in the request; 400, 409, 413 and
-        422. <code>ErrMisconfigured</code> means it refused who sent it or where it was sent; 401,
-        403, 404, and anything unrecognised. Only the first is ever quarantined.
+        <code>ErrRejected</code> means the server refused what was in the request; 400, 413 and 422.
+        <code>ErrMisconfigured</code> means it refused who sent it or where it was sent; 401, 403,
+        404, 409, and anything unrecognised. Only the first is ever quarantined.
       </p>
       <p>
         Without the split, bisection turns a wrong API key into a catastrophe. Every request is
@@ -695,6 +697,17 @@
         uploader and shouts, and somebody looks at it; a configuration refusal misread as content
         quarantines good passings. 413 is on the content list deliberately — halving is exactly the
         right response to a batch that is too big.
+      </p>
+      <p class="amend">
+        <b>Amended the same day, on writing the server.</b> 409 was on the content list and has
+        moved off it. Under content-derived identity a real conflict — the same id carrying
+        different content — is genuinely poison, so the original reasoning was sound as far as it
+        went. What it missed is that 409 is also what most frameworks answer to a duplicate key,
+        and this agent re-sends by design: at-least-once delivery, plus the crash between sending
+        and marking that no design closes. A server that took its framework's default would turn
+        every re-send into a quarantined passing, and nobody would find out until somebody asked
+        where a runner's time went. The cost is that a genuine conflict now blocks the queue rather
+        than being quarantined, which is the direction this decision already chose everywhere else.
       </p>
       <span class="stamp">8 Sep 2026</span>
     </div>
@@ -1665,6 +1678,37 @@
           Nineteen falsifications, all caught after four were rewritten — three had failed to compile
           and one had silently not applied, which is the harness bug from Phase 2 again. Every break
           now asserts its pattern matched.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          <code>devserver</code>, in three pieces; the ingest endpoint is the first. The decision
+          that shapes it is that it does not import <code>internal/upload</code>, though nothing
+          stops it — the JSON contract has until now been pinned by one hand-written expected value
+          in the agent's own tests, chosen because a value taken from the encoder would only ever
+          agree with the encoder, and this is its first independent reader.
+          <br><br>
+          Every status it returns is an instruction to the agent rather than a description of what
+          happened, because the agent sorts refusals into "about the data — bisect and quarantine"
+          and "about the agent — discard nothing". Falsifying the bad-credential answer from 401 to
+          400 makes the agent quarantine three good passings end to end over real HTTP. That was the
+          catastrophe the <code>ErrMisconfigured</code> split was built against, and until now it
+          had only ever been reasoned about.
+          <br><br>
+          Writing the server also corrected part 4 the same day: 409 has moved off the content list,
+          because it is what most frameworks answer to a duplicate key and this agent re-sends on
+          purpose. The decision is amended in place rather than rewritten — what was believed, and
+          what turned out to be missing from it, are both worth keeping.
+          <br><br>
+          Two things found on review. The handler's method check was unreachable, since the route is
+          registered as <code>POST /v1/passings</code> and the mux answers 405 first. And the tests
+          built their own mux, so a typo in the path in <code>main</code> would have 404'd at the
+          demo with everything green; they now use the real routing table.
+          <br><br>
+          Sixteen falsifications, fifteen caught. The sixteenth renames the path constant, which
+          renames it everywhere — a consistent rename is what the constant is for, so that one is a
+          genuine non-difference rather than a gap.
         </td>
       </tr>
     </tbody>

@@ -90,6 +90,14 @@ h2 + p.note { margin: 0 0 1.25rem; color: var(--ink-3); font-size: .88rem; max-w
 .d p { margin: 0; color: var(--ink-2); font-size: .92rem; }
 .d .stamp { display: block; margin-top: .5rem; font-size: .75rem; color: var(--ink-3); }
 
+/* A decision corrected in place. The original reasoning stays above it: what
+   was believed, and what turned out to be missing from it, are both the point. */
+.d .amend {
+  margin-top: .7rem; padding-left: .75rem;
+  border-left: 2px solid var(--rule);
+  color: var(--ink-3); font-size: .88rem;
+}
+
 table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .scroll { overflow-x: auto; }
 th {
