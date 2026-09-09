@@ -39,10 +39,10 @@
     reader that is not also its writer.
   </p>
   <div class="meta">
-    <span><b>Status</b> ingest and the live board; the fault API is next</span>
+    <span><b>Status</b> ingest, the live board and the faults &mdash; complete</span>
     <span><b>Build</b> <code>make devserver</code> &rarr; <code>bin/devserver</code></span>
-    <span><b>Files</b> main.go, wire.go, ingest.go, memory.go, board.go, board.html</span>
-    <span><b>Coverage</b> 85.9% of statements</span>
+    <span><b>Files</b> main.go, wire.go, ingest.go, memory.go, board.go, board.html, fault.go</span>
+    <span><b>Coverage</b> 87.9% of statements</span>
   </div>
 </header>
 
@@ -284,6 +284,109 @@
 </section>
 
 <section>
+  <h2>Breaking it on purpose</h2>
+  <div class="api">
+    <span class="sig">POST /api/fault &mdash; {"mode": &hellip;, "remaining": &hellip;, "delay_ms": &hellip;}</span>
+    <span class="sig">type <b>fault</b> struct { Mode string; Remaining int; Delay int }</span>
+    <p class="role">Six ways to misbehave, counted or until cleared, driven from buttons on the
+      board. <code>remaining</code> omitted means until cleared; <code>-1</code> is the same
+      thing.</p>
+  </div>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Mode</th><th>What the server does</th><th>What the agent should do</th></tr></thead>
+    <tbody>
+      <tr><td><code>500</code></td><td>Answers 500</td>
+          <td>Retry with backoff, then requeue. Nothing lost, nothing quarantined.</td></tr>
+      <tr><td><code>429</code></td><td>Answers 429</td>
+          <td>The same. Rate limiting is not a refusal.</td></tr>
+      <tr><td><code>401</code></td><td>Answers 401</td>
+          <td>Stop and shout. Quarantine nothing; the passings stay queued.</td></tr>
+      <tr><td><code>400</code></td><td>Refuses every batch</td>
+          <td>Bisect, and quarantine <em>one</em> event per pass &mdash; the blast-radius cap,
+              visible.</td></tr>
+      <tr><td><code>slow</code></td><td>Waits <code>delay_ms</code>, then handles it normally</td>
+          <td>Time out, retry, and produce a real duplicate. See below.</td></tr>
+      <tr><td><code>hang</code></td><td>Answers nothing, then drops the connection</td>
+          <td>Read it as a network failure and retry.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">A fault must not break the thing you are watching with</span>
+    <p>
+      Only the ingest handler consults the fault. The page, the stream and <code>/api/state</code>
+      keep working while ingest is a black hole &mdash; so the board reads <b>live</b> while every
+      upload is being refused, which is exactly what a drill needs to show.
+    </p>
+    <p>
+      The fault is consulted <em>before</em> the credential, because it stands in for a server that
+      never got as far as looking at the request. A 500 that only happened to well-formed
+      authorised requests would be a strange sort of outage.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label"><code>slow</code> is the one that earns its place</span>
+    <p>
+      It delays and then handles the request normally. If the delay outlasts the agent&rsquo;s
+      per-attempt timeout, the agent gives up and retries something this server has already stored
+      &mdash; and the duplicate that produces is not a bug in either of them.
+    </p>
+    <p>
+      It is at-least-once delivery happening for real, and the only reason it costs nothing is the
+      content-derived identity from <a href="pkg-store.html">Phase 3</a>. It is the one fault that
+      makes the duplicate counter move.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a hang that returns is an empty 200</span>
+    <p>
+      Nothing has been written, so returning from the handler makes Go send <code>200 OK</code>.
+      The agent reads 200 as &ldquo;the server has these passings&rdquo; and marks them delivered
+      &mdash; so a fault meant to simulate a request going nowhere would instead make the agent
+      discard a batch this server never stored.
+    </p>
+    <p>
+      The drill would then produce a confident, wrong conclusion <em>about the agent</em> when the
+      defect was in the harness. It ends with <code>panic(http.ErrAbortHandler)</code> instead,
+      which closes the connection, writes nothing, and logs no stack.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a hang with no ceiling never ends</span>
+    <p>
+      Waiting only for the client to give up leaks the connection and the goroutine when the client
+      does not. And a drill that cannot be ended from the board is one you end by restarting the
+      server &mdash; which wipes everything it was meant to be showing.
+    </p>
+  </div>
+
+  <p class="note">
+    The count is spent when the fault is taken rather than after the response, so a hung request
+    &mdash; which by definition never finishes &mdash; still counts. Otherwise &ldquo;hang
+    once&rdquo; hangs everything for ever.
+  </p>
+  <p class="note">
+    <b>The endpoint requires <code>application/json</code>.</b> A page on any website can make a
+    browser POST to <code>127.0.0.1</code> without asking; what it cannot do without a preflight
+    this server never answers is set that content type. A handler that accepted a form post would
+    let any open tab stop a race. Together with <code>loopbackOnly</code> that is the entire
+    boundary.
+  </p>
+  <p class="note">
+    A counted fault recovers on its own and an uncounted one does not, and both are wanted:
+    &ldquo;fail the next three&rdquo; is a drill you can walk away from, and &ldquo;be down until I
+    say&rdquo; is a drill you steer. Zero is what an omitted field looks like, so it means until
+    cleared rather than a fault that applies to nothing.
+  </p>
+</section>
+
+<section>
   <h2>The route lives in one place</h2>
   <div class="api">
     <span class="sig">const <b>ingestPath</b> = "/v1/passings"</span>
@@ -305,10 +408,6 @@
 <section>
   <h2>What this program still lacks</h2>
   <ul class="plain">
-    <li><b>Fault injection.</b> <span class="tag planned">part 5c</span> Toggles for 500s,
-        refusals, slow answers and silence, scoped to the ingest handler only &mdash; a fault that
-        also broke the board would make the recovery impossible to watch, which is the whole
-        gate.</li>
     <li><b>The board is read-only and has no history.</b> It shows the last fifty passings and the
         running counters, and there is no way to look back at a passing that has scrolled off, or
         to see when the counters moved.</li>
@@ -319,6 +418,10 @@
     <li><b><code>run</code> and <code>main</code> are untested.</b> They bind a real port. The
         routing, the loopback guard and the key handling are each tested on their own, and the
         binary has only been exercised by hand.</li>
+    <li><b>Faults are one at a time.</b> There is no way to say &ldquo;refuse this one chip
+        code&rdquo; or &ldquo;be slow for the 5KM mat only&rdquo;, so a drill is always the whole
+        endpoint. A poisoned <em>event</em> needs no fault at all &mdash; a Passing with no chip
+        code is refused on its merits.</li>
     <li><b>Memory grows with the race.</b> Every id is kept for ever so that dedupe stays honest.
         Fine for a double; it is one of the reasons this is not a server.</li>
   </ul>

@@ -27,38 +27,41 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>40 of 52 parts · Phase 4 of 7</span></div>
-    <div class="bar lg"><i style="width:77%"></i></div>
+    <div class="row"><b>Overall</b><span>41 of 52 parts · Phase 4 of 7</span></div>
+    <div class="bar lg"><i style="width:79%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 4 · part 41 — <code>devserver</code>: the faults are what is left</h3>
+    <h3>Phase 4 · part 42 — <code>fakefeed</code>: a scripted race, with faults on a flag</h3>
     <p>
-      <b>The loop can be watched.</b> <code>devserver</code> takes what the agent sends over real
-      HTTP, dedupes it by identity, and streams the counters and the passings to a page. A passing
-      appears with no reload; killing the server turns the indicator red; restarting it reconnects
-      on its own, because the board is an event stream rather than a poll and the browser does that
-      for free. That is the instrument parts 6 and 7 need, since both are about killing things and
-      watching them come back.
+      <b>There is a server, a board, and a way to break it.</b> <code>devserver</code> takes what
+      the agent sends over real HTTP, dedupes it by identity, streams the counters and the passings
+      to a page that reconnects by itself, and can be told to answer 500, 429, 401, 400, slowly, or
+      not at all — counted, or until cleared, from buttons on the board. Nothing but the ingest
+      endpoint consults a fault, so the board reads <b>live</b> while every upload is being
+      refused.
     </p>
     <p>
-      The board is where the watcher could have broken the watched. The goroutine that would block
-      writing to a browser that stopped reading is the one receiving passings, so publishing never
-      waits — and because it may drop, every frame carries the whole state rather than a delta. A
-      dropped delta would leave the board quietly and permanently wrong for the rest of the race.
+      The <code>slow</code> fault is the one that earned its place. It delays and then handles the
+      request, so the agent times out and retries something already stored — and the duplicate that
+      produces is at-least-once delivery happening for real rather than being argued about. Driven
+      by hand: the client gave up at half a second, the server had it, and the retry was absorbed.
     </p>
     <p>
-      Writing the server has already corrected part 4 once: 409 moved off the quarantine list,
-      because it is what most frameworks answer to a duplicate key and this agent re-sends by
-      design.
+      Two defects the tests found in the <code>hang</code> fault were both worse than they looked.
+      It never terminated, leaking a connection and a goroutine and making a drill you could only
+      end by restarting the server. And returning from it would have written an empty 200, which
+      the agent reads as a delivery — so a fault meant to simulate a request going nowhere would
+      have made the agent discard a batch the server never stored, and the drill would have blamed
+      the agent for a defect in the harness.
     </p>
     <p>
-      What is left of the part is the faults — 500s, refusals, slow answers, silence — scoped to
-      the ingest handler alone, so that breaking the thing under test does not break the thing you
-      are watching it with.
+      Next is the other end. <code>fakefeed</code> plays a scripted race at the agent the way
+      Timing &amp; Scoring would, so both sides can be driven at once and part 7 has something to
+      break while it runs.
     </p>
   </div>
 </section>
@@ -160,16 +163,16 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">4 / 7</span>
+      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">5 / 7</span>
     </div>
-    <div class="bar"><i style="width:57%"></i></div>
+    <div class="bar"><i style="width:71%"></i></div>
     <p class="gate"><b>Gate:</b> the whole loop watched in a browser, surviving each fault in turn.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>The payload shape, in one struct that is cheap to change</li>
       <li class="done"><span class="dot"></span>Batching, flushing immediately when the queue was empty</li>
       <li class="done"><span class="dot"></span>Retry with bounded exponential backoff <em>and jitter</em></li>
       <li class="done"><span class="dot"></span>Poison payloads: quarantine the item, never the batch</li>
-      <li><span class="dot"></span><code>devserver</code> — an ingestion double and a live board</li>
+      <li class="done"><span class="dot"></span><code>devserver</code> — an ingestion double and a live board</li>
       <li><span class="dot"></span><code>fakefeed</code> — a scripted race, faults on a flag</li>
       <li><span class="dot"></span>Break it while it runs, and watch the board recover</li>
     </ul>
@@ -1706,6 +1709,39 @@
           Sixteen falsifications, fifteen caught. The sixteenth renames the path constant, which
           renames it everywhere — a consistent rename is what the constant is for, so that one is a
           genuine non-difference rather than a gap.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          The board, then the faults, and part 5 is done.
+          <br><br>
+          The board is where the watcher could have broken the watched: the goroutine that would
+          block writing to a browser which stopped reading is the one receiving passings, so
+          publishing never waits. Because it may therefore drop, every frame carries the whole
+          state rather than a delta — a dropped delta would leave the board quietly and permanently
+          wrong for the rest of the race. The first falsification of the non-blocking guarantee came
+          back <em>not caught</em>, and the reason was an error in the comment rather than the code:
+          the discard is what makes the send unable to block, not the default on the send. Written
+          down, because a comment naming the wrong mechanism is how the right one gets deleted as
+          redundant.
+          <br><br>
+          The faults are scoped to ingest and nothing else, which is what lets the board read live
+          while every upload is refused. <code>slow</code> turned out to be the valuable one: it
+          produces a genuine duplicate, which is the first time at-least-once delivery has been
+          demonstrated end to end rather than reasoned about.
+          <br><br>
+          <code>hang</code> had two defects, both found by tests and both worse than they looked. It
+          never terminated — httptest reported "blocked in Close after 5 seconds" — which leaks a
+          connection and a goroutine, and makes a drill that can only be ended by restarting the
+          server, wiping everything it was meant to be showing. And returning from it would have
+          written an empty 200, which the agent reads as a successful delivery: a fault simulating a
+          request going nowhere would have made the agent discard a batch the server never stored,
+          and the drill would have produced a confident, wrong conclusion about the agent rather
+          than about the harness.
+          <br><br>
+          Twenty falsifications across the two pieces, all caught after four were rewritten. The
+          board and the drills were both watched in a browser rather than only asserted.
         </td>
       </tr>
     </tbody>

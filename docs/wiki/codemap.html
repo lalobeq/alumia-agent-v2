@@ -107,8 +107,10 @@
 │   ├── memory.go           <i>a map for identity, a slice for order, and the counters</i>
 │   ├── board.go            <i>server-sent events; whole snapshots, never blocking</i>
 │   ├── board.html          <i>the page — no framework, no CDN, embedded</i>
+│   ├── fault.go            <i>break it on demand — ingest only, never the board</i>
 │   ├── ingest_test.go      <i>what it refuses, and with which status</i>
 │   ├── board_test.go       <i>a subscriber that stops reading must not stall ingest</i>
+│   ├── fault_test.go       <i>a hang must never look like a delivery</i>
 │   └── loop_test.go        <i>the real agent against the real server</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
@@ -201,14 +203,15 @@
       <tr>
         <td class="k"><a href="pkg-devserver.html">cmd/devserver/</a></td>
         <td class="k">main</td>
-        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
         <td>The ingestion double, and development only — it refuses to listen off loopback. Takes
             what the agent sends, stores it in memory, dedupes by id and counts the duplicates. It
             writes out the wire contract rather than importing the agent's, so the two agree by
             agreement rather than by construction. Every status it returns is chosen for what the
             agent will do with it, and the board streams the counters and the passings to a page
-            that reconnects by itself when this process dies and comes back. Missing: the fault
-            API.</td>
+            that reconnects by itself when this process dies and comes back. Six faults can be
+            injected from the board &mdash; 500, 429, slow, hang, 401, 400 &mdash; and none of them
+            touches anything but the ingest endpoint.</td>
       </tr>
     </tbody>
   </table>
