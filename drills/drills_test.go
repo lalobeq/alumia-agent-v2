@@ -152,6 +152,63 @@ func TestAMessageSplitAcrossTwoWrites(t *testing.T) {
 	assertNothingLost(t, w, 36)
 }
 
+// A refusal about the data, rather than about the agent. The server says these
+// events are bad; they are not, but the agent cannot know that, and it is right
+// to believe the server rather than retry forever.
+//
+// What is being watched is the cap. The refusal is aimed at every batch, so a
+// bisection without a limit would work through the whole outbox in one pass and
+// quarantine a race. One per pass, with a warning each time, is what leaves
+// somebody a chance to notice.
+func TestAContentRefusalQuarantinesOneAndThenWaits(t *testing.T) {
+	w := newWorld(t)
+	w.fault(t, `{"mode":"400"}`)
+	w.feed(t, 12, "5KM,10KM,FINISH")
+
+	// One goes.
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) && w.counts(t).Quarantined < 1 {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if o := w.counts(t); o.Quarantined != 1 {
+		t.Fatalf("%d quarantined, want 1: %+v", o.Quarantined, o)
+	}
+
+	// And then the clock holds the rest back. Waiting is the assertion — a test
+	// that stopped at the first one would prove a quarantine happened and
+	// nothing about the cap, which is the thing being tested. Ten seconds is
+	// well inside the agent's interval, and the drain is woken constantly by
+	// the race that just finished.
+	time.Sleep(10 * time.Second)
+
+	o := w.counts(t)
+	if o.Quarantined != 1 {
+		t.Errorf("%d passings quarantined after ten more seconds of the server refusing "+
+			"everything; want still 1, or the cap bounds nothing: %+v", o.Quarantined, o)
+	}
+	if o.Pending == 0 {
+		t.Errorf("nothing is left queued: the refusal took the whole outbox")
+	}
+
+	// The server stops lying, and everything still queued goes.
+	w.fault(t, `{"mode":""}`)
+	quarantined := w.counts(t).Quarantined
+
+	deadline = time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) && w.counts(t).Pending > 0 {
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	o = w.counts(t)
+	if o.Pending != 0 {
+		t.Errorf("%d passings never went after the refusal stopped: %+v", o.Pending, o)
+	}
+	if got := w.stats(t).Stored; got != 36-quarantined {
+		t.Errorf("the server holds %d passings, want %d — 36 less the %d quarantined",
+			got, 36-quarantined, quarantined)
+	}
+}
+
 // The agent is killed outright — no signal handler, no shutdown, nothing
 // flushed. Every passing it acknowledged is on disk or it was never on disk at
 // all, and the ones it had not acknowledged are still with the feed, which

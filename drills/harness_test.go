@@ -72,14 +72,31 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func freePort(t *testing.T) int {
+// freePorts returns n ports nothing is listening on, and they are distinct.
+//
+// One at a time is the version that bites: each call listens on :0, closes, and
+// returns the number, so the second call can legitimately be handed the port
+// the first just released. Two of the three would then collide, devserver would
+// win the race, and the agent's status page would log "could not bind; relaying
+// anyway" exactly as it is designed to — leaving the soak to report that the
+// agent had stopped answering when it was relaying perfectly. Holding all of
+// them until the last is chosen makes that impossible.
+func freePorts(t *testing.T, n int) []int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("finding a free port: %v", err)
+	lns := make([]net.Listener, 0, n)
+	ports := make([]int, 0, n)
+	for range n {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("finding a free port: %v", err)
+		}
+		lns = append(lns, ln)
+		ports = append(ports, ln.Addr().(*net.TCPAddr).Port)
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	for _, ln := range lns {
+		ln.Close()
+	}
+	return ports
 }
 
 // proc is a running binary whose output a test can read after it has stopped.
@@ -88,24 +105,43 @@ type proc struct {
 	out *syncBuf
 }
 
+// maxCaptured is how much of a process's output is kept.
+//
+// A soak starts thousands of processes over four hours, and every one of them
+// used to hold its entire output in memory until the test ended. What anybody
+// reads when a drill fails is the last few lines, so that is what is kept: the
+// tail, capped, and the front dropped as it fills.
+const maxCaptured = 32 << 10
+
 type syncBuf struct {
 	mu sync.Mutex
-	b  strings.Builder
+	b  []byte
 }
 
 func (s *syncBuf) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.b.Write(p)
+	s.b = append(s.b, p...)
+	if len(s.b) > maxCaptured {
+		s.b = s.b[len(s.b)-maxCaptured:]
+	}
+	return len(p), nil
 }
 
 func (s *syncBuf) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.b.String()
+	return string(s.b)
 }
 
-func run(t *testing.T, name string, args ...string) *proc {
+// start launches a process and registers nothing.
+//
+// t.Cleanup cannot be undone, so a helper that registered one per process would
+// grow a list as long as the number of restarts a four-hour soak performs, and
+// then unwind all of it at the end. Whoever starts a process here is close
+// enough to know when it ends: a feed is waited for inline, and the world keeps
+// one cleanup for whichever agent is current.
+func start(t *testing.T, name string, args ...string) *proc {
 	t.Helper()
 	out := &syncBuf{}
 	cmd := exec.Command(name, args...)
@@ -115,7 +151,13 @@ func run(t *testing.T, name string, args ...string) *proc {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting %s: %v", name, err)
 	}
-	p := &proc{cmd: cmd, out: out}
+	return &proc{cmd: cmd, out: out}
+}
+
+// run starts a process that lives as long as the test does.
+func run(t *testing.T, name string, args ...string) *proc {
+	t.Helper()
+	p := start(t, name, args...)
 	t.Cleanup(func() { p.stop() })
 	return p
 }
@@ -140,26 +182,34 @@ func (p *proc) stop() {
 
 // world is one drill's worth of running system.
 type world struct {
-	t         *testing.T
-	dir       string
-	agent     *proc
-	server    *proc
-	agentPort int
-	boardURL  string
-	outbox    string
+	t          *testing.T
+	dir        string
+	agent      *proc
+	server     *proc
+	agentPort  int
+	statusPort int
+	boardURL   string
+	statusURL  string
+	outbox     string
+
+	// One handle for the life of the world; see openOutbox.
+	dbOnce    sync.Once
+	db        *sql.DB
+	agentOnce sync.Once
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	dir := t.TempDir()
-	agentPort, boardPort := freePort(t), freePort(t)
+	ports := freePorts(t, 3)
 	w := &world{
-		t: t, dir: dir, agentPort: agentPort,
-		boardURL: fmt.Sprintf("http://127.0.0.1:%d", boardPort),
-		outbox:   filepath.Join(dir, "outbox.db"),
+		t: t, dir: dir, agentPort: ports[0], statusPort: ports[2],
+		boardURL:  fmt.Sprintf("http://127.0.0.1:%d", ports[1]),
+		statusURL: fmt.Sprintf("http://127.0.0.1:%d", ports[2]),
+		outbox:    filepath.Join(dir, "outbox.db"),
 	}
 
-	w.server = run(t, serverBin, "-addr", fmt.Sprintf("127.0.0.1:%d", boardPort))
+	w.server = run(t, serverBin, "-addr", fmt.Sprintf("127.0.0.1:%d", ports[1]))
 	waitForHTTP(t, w.boardURL+"/api/state")
 
 	w.writeConfig()
@@ -179,6 +229,9 @@ listen = "127.0.0.1:%d"
 path = %q
 retention_days = 14
 
+[status]
+listen = "127.0.0.1:%d"
+
 [upload]
 endpoint = "%s/v1/passings"
 batch_max_wait = "250ms"
@@ -188,7 +241,7 @@ retry_max = "400ms"
 
 [feed]
 idle_timeout = "10s"
-`, w.agentPort, w.outbox, w.boardURL)
+`, w.agentPort, w.outbox, w.statusPort, w.boardURL)
 
 	if err := os.WriteFile(filepath.Join(w.dir, "alumia.toml"), []byte(cfg), 0o600); err != nil {
 		w.t.Fatalf("writing the config: %v", err)
@@ -199,7 +252,12 @@ idle_timeout = "10s"
 // faults, and the outbox is what has to make that survivable.
 func (w *world) startAgent() {
 	w.t.Helper()
-	w.agent = run(w.t, agentBin, "run", "-config", filepath.Join(w.dir, "alumia.toml"))
+	w.agent = start(w.t, agentBin, "run", "-config", filepath.Join(w.dir, "alumia.toml"))
+	w.agentOnce.Do(func() {
+		// One cleanup for the world, stopping whichever agent is current when
+		// the test ends, rather than one per restart.
+		w.t.Cleanup(func() { w.agent.stop() })
+	})
 	waitForTCP(w.t, fmt.Sprintf("127.0.0.1:%d", w.agentPort))
 }
 
@@ -230,7 +288,9 @@ func (w *world) feed(t *testing.T, runners int, mats string, extra ...string) *p
 		"-resend", "500ms",
 	}, extra...)
 
-	p := run(t, feedBin, args...)
+	// Waited for inline, so it needs no cleanup of its own — and a soak starts
+	// thousands of these.
+	p := start(t, feedBin, args...)
 	if err := p.cmd.Wait(); err != nil && !allowFailure(extra) {
 		t.Fatalf("the feed did not finish: %v\n%s", err, p.out)
 	}
@@ -297,15 +357,32 @@ type outbox struct {
 	Quarantined int
 }
 
-// counts reads the outbox directly. Going round the agent's own API on purpose:
-// a drill that asked the agent how it was doing would be taking its word for it.
+// openOutbox reads the agent's database directly, through one handle kept for
+// the life of the world.
+//
+// Going round the agent's own API is on purpose: a drill that asked the agent
+// how it was doing would be taking its word for it. Opening a new connection
+// each time was not on purpose — the soak checks its invariants after every
+// step, so four hours of that is tens of thousands of connections opened
+// against a WAL file the agent is writing to, competing for the very lock the
+// busy_timeout in its DSN exists to survive. database/sql pools; one handle is
+// all this needs.
+func openOutbox(t *testing.T, w *world) *sql.DB {
+	t.Helper()
+	w.dbOnce.Do(func() {
+		db, err := sql.Open("sqlite", "file:"+w.outbox+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatalf("opening the outbox: %v", err)
+		}
+		w.db = db
+		t.Cleanup(func() { db.Close() })
+	})
+	return w.db
+}
+
 func (w *world) counts(t *testing.T) outbox {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+w.outbox+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatalf("opening the outbox: %v", err)
-	}
-	defer db.Close()
+	db := openOutbox(t, w)
 
 	var o outbox
 	q := func(sql string, into *int) {

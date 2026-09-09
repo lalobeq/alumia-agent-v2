@@ -22,7 +22,7 @@ FEEDPKG := ./cmd/fakefeed
 FEEDBIN := bin/fakefeed
 
 .DEFAULT_GOAL := check
-.PHONY: help check fmt vet test tidy cross build devserver fakefeed harness drill cover fuzz crash-canary clean
+.PHONY: help check fmt vet test tidy cross build devserver fakefeed harness drill soak cover fuzz crash-canary clean
 
 FUZZTIME ?= 30s
 FUZZPKG  := ./internal/protocol
@@ -40,6 +40,7 @@ help:
 	@echo "fakefeed   build the scripted race, into $(FEEDBIN)"
 	@echo "harness    build both halves of the local harness"
 	@echo "drill      run the real binaries against each other and break them"
+	@echo "soak       break both ends at random: make soak SOAKTIME=4h"
 	@echo "cover  test coverage, per package"
 	@echo "fuzz   search for new crashes: make fuzz FUZZTIME=5m"
 	@echo "crash-canary  prove the crash test can fail — run by check"
@@ -102,6 +103,22 @@ harness: devserver fakefeed
 # loop survives each fault" is a claim about the whole loop.
 drill:
 	go test -tags drill -count=1 -timeout 10m ./drills/...
+
+# The same harness, left running, breaking both ends at random. The Phase 6 gate
+# is four hours of this; SOAKTIME is short by default so that running it by
+# accident costs a minute rather than an afternoon.
+#
+# The Go timeout has to outlast the soak, or the test binary is killed mid-race
+# and reports a panic instead of a result. It is a fixed ceiling rather than
+# something derived from SOAKTIME, so a soak longer than a day is the one case
+# it does not cover — said plainly, because the comment here used to claim the
+# timeout was derived when it never was, and a comment describing a mechanism
+# the code does not have is how the real one gets deleted as redundant.
+SOAKTIME ?= 2m
+# 0 picks a seed and prints it; pass the printed one back to replay a failure.
+SOAKSEED ?= 0
+soak:
+	go test -tags drill -count=1 -run TestSoak -v -timeout=24h ./drills/... -soak=$(SOAKTIME) -soak-seed=$(SOAKSEED)
 
 cover:
 	@mkdir -p bin
