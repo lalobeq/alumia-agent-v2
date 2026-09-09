@@ -23,6 +23,7 @@
     <a href="pkg-main.html">main</a>
     <a href="pkg-devserver.html">devserver</a>
     <a href="pkg-fakefeed.html">fakefeed</a>
+    <a href="drills.html">drills</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
     <a href="../plan/index.html" class="out">Build plan &rarr;</a>
@@ -124,6 +125,9 @@
 │   ├── wire_test.go        <i>the vendor's example, and the agent's own codec</i>
 │   ├── feed_test.go        <i>the stall, and what it takes to clear it</i>
 │   └── faults_test.go      <i>each fault does what its name says</i>
+├── <b>drills/</b>               <i>the three binaries, broken on purpose — <code>make drill</code></i>
+│   ├── harness_test.go     <i>starts processes, reads the outbox with SQL</i>
+│   └── drills_test.go      <i>eleven faults; every passing still arrives</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -237,8 +241,17 @@
             version 2, and plays a deterministic race. It holds ten unacknowledged messages and then
             waits, which is the backpressure that makes "never acknowledge before it is on disk"
             mean anything, and it resends what goes unanswered, which is what produces duplicates
-            for the outbox to absorb. Six faults on a flag. It has never run against a wired
-            agent.</td>
+            for the outbox to absorb. Six faults on a flag. Exercised against the real agent by the drills.</td>
+      </tr>
+      <tr>
+        <td class="k"><a href="drills.html">drills/</a></td>
+        <td class="k">drills</td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
+        <td>The only tests here that run processes rather than packages. Eleven drills start the
+            agent, the ingestion double and the feed, break something — a failing server, a wrong
+            credential, garbage on the wire, a killed agent — and assert that every passing still
+            arrives, none quarantined and none stranded. Behind a build tag; not part of
+            <code>make check</code>.</td>
       </tr>
     </tbody>
   </table>

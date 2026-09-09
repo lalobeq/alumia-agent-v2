@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The drills — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-protocol.html">protocol</a>
+    <a href="protocol-reference.html">V2 reference</a>
+    <a href="pkg-listener.html">listener</a>
+    <a href="pkg-store.html">store</a>
+    <a href="pkg-upload.html">upload</a>
+    <a href="pkg-main.html">main</a>
+    <a href="pkg-devserver.html">devserver</a>
+    <a href="pkg-fakefeed.html">fakefeed</a>
+    <a href="drills.html" class="here">drills</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Tests &mdash; processes, not packages</p>
+  <h1>The drills</h1>
+  <p class="lede">
+    Eleven tests that run the three real binaries against each other and break them on purpose.
+    Everything else in this project tests a package; these run processes, with real sockets, real
+    HTTP, a real SQLite file on a real disk, and a real signal to stop it.
+  </p>
+  <div class="meta">
+    <span><b>Run</b> <code>make drill</code> &middot; about 26 seconds</span>
+    <span><b>Build tag</b> <code>drill</code></span>
+    <span><b>Files</b> drills/harness_test.go, drills/drills_test.go</span>
+    <span><b>Not in</b> <code>make check</code></span>
+  </div>
+</header>
+
+<section>
+  <h2>What they are for</h2>
+  <p>
+    The Phase 4 gate is a claim about the <em>whole loop</em>, and a claim about the whole loop
+    cannot be settled by testing the parts. These are the only tests that find failures which live
+    between components rather than inside one: a status the server chooses and the agent
+    misreads, an ordering that only goes wrong across a process boundary, a passing that survives
+    every unit test and is lost on the way from one to the next.
+  </p>
+  <p>
+    Each drill asserts the same thing, and it is the only thing worth asserting: <b>every passing
+    the feed sent is at the far end, none was quarantined, and none is still waiting.</b> Counted
+    as distinct passings — runners across mats — rather than messages, because a message is a
+    transport detail and a passing is a runner.
+  </p>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Drill</th><th>What is broken</th></tr></thead>
+    <tbody>
+      <tr><td>A quiet race</td><td>Nothing. If this fails, none of the rest means anything.</td></tr>
+      <tr><td>The server fails and comes back</td><td>500 for six requests. Retried; nothing discarded.</td></tr>
+      <tr><td>A wrong credential</td><td>401 until cleared. Nothing quarantined, everything queued, all of it delivered when the key is fixed.</td></tr>
+      <tr><td>A slow server</td><td>Answers after the agent has given up. The retry is a genuine duplicate, absorbed.</td></tr>
+      <tr><td>The feed drops its connection</td><td>A reset mid-race, no goodbye. The agent keeps serving.</td></tr>
+      <tr><td>The same passing sent twice</td><td>The exporter repeats a message. One event stored.</td></tr>
+      <tr><td>Garbage on the wire</td><td>Not V2 at all. Costs that message, not the connection.</td></tr>
+      <tr><td>An unimplemented function</td><td>Valid V2 the agent has no handler for. Costs nothing.</td></tr>
+      <tr><td>A split message</td><td>One message, two writes, through the terminator.</td></tr>
+      <tr><td>The agent is restarted</td><td>A signal, mid-race, with a backlog on disk.</td></tr>
+      <tr><td>The agent is killed</td><td><code>SIGKILL</code>. No handler, no shutdown, nothing flushed.</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>What they cannot reach</h2>
+  <div class="callout trap">
+    <span class="label">Trap &middot; the disk cannot be made to fail from outside</span>
+    <p>
+      SQLite holds the outbox open, so deleting the file or removing its permissions changes
+      nothing a running agent notices. There is no drill in which <code>Append</code> fails.
+    </p>
+    <p>
+      That matters because the sink refusing to acknowledge what it could not store is the single
+      most important line in the program. It is exercised in process by
+      <a href="pkg-main.html">the relay's own tests</a> and cannot be exercised here, and the gap
+      is written down rather than left for somebody to assume the drills covered it. Falsifying
+      that line &mdash; swallowing the error &mdash; leaves every drill green.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a drill that tests yesterday's binary</span>
+    <p>
+      <code>go test -tags drill</code> happily runs whatever is sitting in <code>bin/</code>. A
+      falsification run that left a broken agent there meant every drill afterwards was testing a
+      binary the source no longer described &mdash; reporting a catastrophe that had already been
+      fixed, and costing twenty minutes.
+    </p>
+    <p>
+      <code>TestMain</code> builds all three now. The original reasoning &mdash; that a test which
+      builds its own dependencies hides how long it takes and what it ran &mdash; was wrong: a
+      stale binary is a worse thing to hide than a build.
+    </p>
+  </div>
+
+  <p class="note">
+    The harness ignored the feed's exit code at first, so a drill whose feed had failed to connect
+    reported &ldquo;nothing was queued&rdquo; and blamed the outbox for a race that never happened.
+    Only the faults that end the session on purpose &mdash; <code>drop</code> and
+    <code>halfclose</code> &mdash; are allowed to exit non-zero.
+  </p>
+  <p class="note">
+    The outbox is read directly with SQL rather than through the agent. A drill that asked the
+    agent how it was doing would be taking its word for it.
+  </p>
+  <p class="note">
+    They are not in <code>make check</code>: half a minute of spawning processes has no business
+    running on every save. That is a judgement, and the cost of it is that a regression here is
+    found when somebody remembers to run them.
+  </p>
+</section>
+
+<section>
+  <h2>What building them found</h2>
+  <p>
+    Every one of these was a defect in the <em>harness</em> rather than the agent, which is what a
+    first run of a new kind of test is for.
+  </p>
+  <ul class="plain">
+    <li><b>Two faults made the drill impossible to finish.</b> <code>garbage</code> and
+        <code>unknown</code> replaced a real message, so the agent quite correctly never
+        acknowledged it and the feed resent it every interval for ever. Worse,
+        <code>unknown</code> &mdash; whose whole claim is that an unimplemented function costs
+        nothing &mdash; was itself destroying twelve passings. They send an extra message alongside
+        the real one now, and nothing waits for an acknowledgement that will never come.</li>
+    <li><b>The duplicate fault had never sent a duplicate.</b> It invented a passing with a
+        different time and lap, so nothing ever arrived twice, and its test asserted only that two
+        passings arrived with different message numbers &mdash; true, and proof of nothing. It
+        repeats the message just sent now.</li>
+    <li><b>No drill made a passing arrive twice</b>, so an identity that changed on every
+        transmission passed all of them. That is the property content-derived identity exists for,
+        and it was unexercised end to end until the duplicate drill was real.</li>
+  </ul>
+  <p class="note">
+    The repeat never reaches the server. The outbox absorbs it, where
+    <code>ON CONFLICT DO NOTHING</code> meets an id derived from the record's own content &mdash;
+    so the assertion is on the agent's side, and a duplicate arriving at the far end would mean the
+    agent had failed to recognise its own data.
+  </p>
+</section>
+
+<footer>
+  <code>docs/wiki/drills.html</code> &middot; source: <code>drills/</code> &middot;
+  see also <a href="pkg-fakefeed.html">fakefeed</a>, <a href="pkg-devserver.html">devserver</a> and
+  the <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>

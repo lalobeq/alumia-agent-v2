@@ -23,6 +23,7 @@
     <a href="pkg-main.html">main</a>
     <a href="pkg-devserver.html">devserver</a>
     <a href="pkg-fakefeed.html" class="here">fakefeed</a>
+    <a href="drills.html">drills</a>
     <a href="glossary.html">Glossary</a>
     <span class="spacer"></span>
     <a href="../plan/index.html" class="out">Build plan &rarr;</a>
@@ -137,13 +138,13 @@
   <table>
     <thead><tr><th>Flag</th><th>What this feed does</th><th>What it asks of the agent</th></tr></thead>
     <tbody>
-      <tr><td><code>garbage</code></td><td>Sends something that is not V2 at all</td>
+      <tr><td><code>garbage</code></td><td>Sends something that is not V2 at all, <em>as well as</em> the passing</td>
           <td>Discard the message, keep the connection. Malformed is fatal to one message.</td></tr>
-      <tr><td><code>unknown</code></td><td>Sends a well-formed function it has no handler for</td>
+      <tr><td><code>unknown</code></td><td>Sends a well-formed function it has no handler for, alongside the passing</td>
           <td>Ignore it entirely. Cost nothing &mdash; not the message, not the link.</td></tr>
       <tr><td><code>split</code></td><td>Delivers one message in two writes, through the terminator</td>
           <td>Frame on the accumulated buffer, not on each read.</td></tr>
-      <tr><td><code>duplicate</code></td><td>Sends the same passing twice, unprompted</td>
+      <tr><td><code>duplicate</code></td><td>Repeats the message just sent, with a new number</td>
           <td>Store one event, count one duplicate.</td></tr>
       <tr><td><code>drop</code></td><td>Resets the connection mid-race, no goodbye</td>
           <td>Survive it, and keep serving.</td></tr>
@@ -157,6 +158,35 @@
     the three severities the agent picks is the thing being watched, and naming a fault after the
     expected answer is how you stop noticing the wrong one.
   </p>
+  <div class="callout trap">
+    <span class="label">Trap &middot; a bad message that replaces a good one</span>
+    <p>
+      <code>garbage</code> and <code>unknown</code> stood in for a real message at first, which
+      destroyed the passings it carried — so the fault whose whole claim is that an unimplemented
+      function costs nothing was itself losing a mat's worth of runners. And because the
+      replacement was still recorded as outstanding, the agent quite correctly never acknowledged
+      it and the feed resent it every interval for ever: a drill that could not finish.
+    </p>
+    <p>
+      They are additions now, and untracked. Nothing waits for an acknowledgement that will never
+      come.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a duplicate that was not one</span>
+    <p>
+      <code>duplicate</code> used to invent a passing with its own time and lap, so nothing ever
+      arrived twice. Its test asserted that two passings arrived carrying different message
+      numbers, which was true and proved nothing about them being the same passing.
+    </p>
+    <p>
+      It repeats the message just sent now, and the test compares the record bodies. Until that was
+      fixed, an identity that changed on every transmission would have passed every drill in the
+      project.
+    </p>
+  </div>
+
   <p class="note">
     Each fires once, and only after <code>-fault-after</code> messages. A fault that fired every
     time would mean the drill was never about recovery.
@@ -191,9 +221,9 @@
 <section>
   <h2>What this program still lacks</h2>
   <ul class="plain">
-    <li><b>Its tests never touch the real agent.</b> A race has been played through the real
-        binaries by hand &mdash; 36 passings, 36 stored at the far end &mdash; but every test here
-        runs against a stub that speaks the protocol. Nothing automated joins the two.</li>
+    <li><b>Its own tests never touch the real agent.</b> Every test in this package runs against
+        a stub that speaks the protocol; the real agent is met in
+        <a href="drills.html">the drills</a>, which are a separate suite behind a build tag.</li>
     <li><b>It never reconnects.</b> After <code>drop</code> it exits and says so. Reconnecting is
         the drill&rsquo;s job &mdash; run it again &mdash; but real Timing &amp; Scoring dials back
         by itself, so this is a difference from the thing it imitates.</li>

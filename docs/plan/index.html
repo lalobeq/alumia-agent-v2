@@ -22,41 +22,46 @@
     <span><b>Developed on</b> macOS</span>
     <span><b>Module</b> github.com/lalobeq/alumia-agent-v2</span>
     <span><b>Binary</b> alumia-relay-agent</span>
-    <span><b>Updated</b> 8 Sep 2026</span>
+    <span><b>Updated</b> 9 Sep 2026</span>
     <a href="../wiki/index.html" class="out">Wiki &mdash; what the program is now &rarr;</a>
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>43 of 53 parts · Phase 4 of 7</span></div>
-    <div class="bar lg"><i style="width:81%"></i></div>
+    <div class="row"><b>Overall</b><span>44 of 53 parts · Phase 6 of 7</span></div>
+    <div class="bar lg"><i style="width:83%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 4 · part 44 — break it while it runs, and watch the board recover</h3>
+    <h3>Phase 4 is done — the gate passed on 9 Sep 2026</h3>
     <p>
-      <b>There is a program.</b> Until today the shipped binary was a configuration validator: four
-      tested packages that only the test suite ever ran, and a <code>run</code> subcommand that
-      waited for a signal and said so. It now joins the listener to the outbox to the uploader and
-      relays. Watched by hand through the real binaries: twelve runners across three mats, thirty-six
-      passings sent, thirty-six stored at the far end, every message acknowledged, none resent.
+      <b>The whole loop, watched in a browser, broken and recovered.</b> Forty runners across five
+      mats. The server was told to fail every upload from a button on the board, mid-race, and told
+      to stop from the same button: <b>200 sent, 200 stored, 128 uploads faulted, nothing rejected,
+      nothing quarantined, nothing stranded, and not one error in the agent's log.</b> The board
+      stayed live throughout, because a fault touches the ingest endpoint and nothing else.
     </p>
     <p>
-      Then the server was told to refuse this agent. Ten passings sat on disk, none quarantined —
-      the split between a refusal about the data and one about the agent doing its job — and all ten
-      arrived the moment the fault was cleared. A signal produced a clean stop, no errors in the
-      log, and the API key nowhere in it.
+      Behind it are eleven drills that run the three real binaries against each other — real
+      sockets, real HTTP, a real SQLite file, real signals — and break something in each: a failing
+      server, a wrong credential, a slow one, garbage on the wire, an unimplemented function, a
+      split message, a repeated passing, a dropped connection, a restart, and a
+      <code>kill -9</code>. Every one asserts the same thing, and it is the only thing worth
+      asserting: every passing arrived, none quarantined, none waiting.
     </p>
     <p>
-      The whole part comes down to one <code>return err</code>. The listener acknowledges a passing
-      if and only if the store said yes, and swallowing that error compiles, passes every other
-      test, and turns the agent into something that acknowledges everything and stores nothing.
+      Building them found four defects, every one in the harness rather than the agent — which is
+      what a first run of a new kind of test is for. Two faults made the drill impossible to
+      finish; the duplicate fault had never sent a duplicate; and for twenty minutes the drills
+      were testing a stale binary that the source no longer described.
     </p>
     <p>
-      What is left of the phase is the drills: break both ends while a race is playing, and watch
-      the board come back.
+      Phase 5 is skipped by decision — decoders direct is a second source this venue does not
+      have. Next is Phase 6: the status page, the optional health ping, a soak runner injecting
+      random faults on both sides, and four hours unattended, reconciled by set difference rather
+      than by row count.
     </p>
   </div>
 </section>
@@ -156,12 +161,13 @@
     <p class="teaches">Teaches: crash safety; write-ahead logging; content-derived identity.</p>
   </div>
 
-  <div class="phase-block current">
+  <div class="phase-block">
     <div class="phase-head">
-      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">7 / 8</span>
+      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">8 / 8</span>
     </div>
-    <div class="bar"><i style="width:88%"></i></div>
-    <p class="gate"><b>Gate:</b> the whole loop watched in a browser, surviving each fault in turn.</p>
+    <div class="bar"><i style="width:100%"></i></div>
+    <p class="gate"><b>Gate:</b> the whole loop watched in a browser, surviving each fault in turn.
+      <span class="tag done">passed 9 Sep 2026</span></p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>The payload shape, in one struct that is cheap to change</li>
       <li class="done"><span class="dot"></span>Batching, flushing immediately when the queue was empty</li>
@@ -170,7 +176,7 @@
       <li class="done"><span class="dot"></span><code>devserver</code> — an ingestion double and a live board</li>
       <li class="done"><span class="dot"></span><code>fakefeed</code> — a scripted race, faults on a flag</li>
       <li class="done"><span class="dot"></span>Assemble the program: listener → outbox → uploader</li>
-      <li><span class="dot"></span>Break it while it runs, and watch the board recover</li>
+      <li class="done"><span class="dot"></span>Break it while it runs, and watch the board recover</li>
     </ul>
     <p class="teaches">Teaches: retries, backoff, at-least-once delivery, poison payloads.</p>
   </div>
@@ -183,7 +189,7 @@
     <p class="gate"><b>Blocked on hardware nobody on the project has.</b> Skipped deliberately.</p>
   </div>
 
-  <div class="phase-block">
+  <div class="phase-block current">
     <div class="phase-head">
       <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">0 / 5</span>
     </div>
@@ -1859,6 +1865,45 @@
           Watched through the real binaries afterwards: 36 passings sent and 36 stored, then the
           server set to refuse the agent — ten queued on disk, none quarantined, all ten delivered
           when the fault cleared.
+        </td>
+      </tr>
+      <tr>
+        <td>9 Sep 2026</td>
+        <td>
+          <b>Phase 4 gate passed.</b> Forty runners across five mats, the server broken from a
+          button on the board mid-race and cleared from the same button: 200 sent, 200 stored, 128
+          uploads faulted, nothing rejected, nothing quarantined, nothing stranded, no errors
+          logged. The board stayed live while every upload was failing, which is the property the
+          faults were scoped to ingest for.
+          <br><br>
+          Eleven drills stand behind it, running the three real binaries against each other. They
+          are the only tests here that run processes rather than packages, and the only ones that
+          can find a failure living between components rather than inside one.
+          <br><br>
+          Four defects, all in the harness. <code>garbage</code> and <code>unknown</code> replaced a
+          real message instead of adding one — so the agent correctly never acknowledged it, the
+          feed resent it for ever, and the fault claiming an unimplemented function costs nothing
+          was itself destroying twelve passings. The <code>duplicate</code> fault had never sent a
+          duplicate: it invented a passing with its own time and lap, and its test asserted only
+          that two passings arrived with different message numbers — true, and proof of nothing.
+          The harness ignored the feed's exit code, so a drill whose feed never connected blamed
+          the outbox for a race that never happened. And <code>go test -tags drill</code> ran
+          whatever was in bin/, so a falsification that left a broken agent there meant every drill
+          afterwards tested a binary the source no longer described — twenty minutes spent chasing
+          a catastrophe already fixed. TestMain builds them now; the original reasoning, that a
+          test building its own dependencies hides what it ran, was wrong, because a stale binary
+          is a worse thing to hide than a build.
+          <br><br>
+          Falsification found the gap that mattered: no drill made a passing arrive twice, so an
+          identity that changed on every transmission passed all of them. That is what
+          content-derived identity exists for and it was unexercised end to end until the duplicate
+          fault was made real. The repeat never reaches the server, because the outbox absorbs it.
+          <br><br>
+          One thing the drills cannot do, written down rather than assumed away: make the disk fail
+          under a running agent. SQLite holds the outbox open, so nothing external touches it —
+          which leaves the sink's refusal to acknowledge what it could not store, the single most
+          important line in the program, exercised in process and nowhere else. Swallowing that
+          error leaves every drill green.
         </td>
       </tr>
     </tbody>
