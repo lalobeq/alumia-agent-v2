@@ -307,6 +307,12 @@ upload.Wake(wake)</code></pre>
   </div>
 
   <p class="note">
+    <code>/api/status</code> also reports <code>goroutines</code>. That one is for a soak rather
+    than for a person: every connection, drain and ping runs on one, so a count that climbs across
+    four hours is a goroutine that never finished. It is the cheapest leak detector this program
+    has and it costs a function call. Four hours of the soak moved it from 13 to 15.
+  </p>
+  <p class="note">
     <b>A page that cannot bind is a line in the log, not a reason to stop.</b> The port may be
     taken by something else on a machine nobody controls, and losing a race because a diagnostic
     could not open a socket would be the wrong trade. <code>status.listen</code> empty switches it

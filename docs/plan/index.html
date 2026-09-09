@@ -27,7 +27,7 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>47 of 53 parts · Phase 6 of 7</span></div>
+    <div class="row"><b>Overall</b><span>48 of 53 parts · Phase 6 of 7</span></div>
     <div class="bar lg"><i style="width:83%"></i></div>
   </div>
 </header>
@@ -35,32 +35,31 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 6 · part 48 — four hours, unattended, unwatched</h3>
+    <h3>Phase 6 · part 49 — reconciliation by set difference, never by row count</h3>
     <p>
-      <b>Both ends can now be broken at random for as long as you leave them.</b>
-      <code>make soak</code> plays races with random runners, mats and feed faults, injects random
-      server faults, restarts and kills the agent — and checks its invariants after every step,
-      because four hours in, "the sets differ by three" says nothing about when or why. Ninety
-      seconds of it: fifty races, twenty-nine server faults, six kills, and 1,427 passings
-      reconciled on both sides <em>by identity</em>.
+      <b>Four hours, unattended, and nothing lost.</b> 7,638 races, 3,438 server faults, 5,639 feed
+      faults, 984 restarts and <b>711 kills</b> — then 69,251 passings reconciled on both sides by
+      identity. Not matching totals: every id the agent held checked against every id the server
+      held, in both directions.
     </p>
     <p>
-      It found a real defect in twenty-five seconds, and not in itself: the quarantine cap shipped
-      the day before was one per drain pass, and a pass is triggered by the wake channel. A server
-      refusing everything quarantined eighteen of thirty-six passings in two seconds. That decision
-      is amended below.
+      The drift is what only four hours could say. Goroutines 13 → 15 across 13,837 steps and
+      nearly a thousand agent restarts; resident memory settling at 32 MB; the outbox reaching
+      18.5 MB with its slowest read still 33 ms, which is the partial index earning its place
+      against sixty-nine thousand rows.
     </p>
     <p>
-      A review then found that the soak's own fault bodies were built with format strings, and that
-      <code>{"mode":"401"}</code> carried no verb for the argument every one of them was given —
-      producing a body that decoded cleanly with <code>remaining</code> at zero, which the server
-      reads as <em>until cleared</em>. One fault in five was silently permanent, and the only symptom
-      would have been long dead stretches in an unattended run.
+      A second run went alongside, doing the opposite: 2,000 runners over six mats on <em>one
+      connection</em>, no faults, because the soak is a stress test wearing a race's clothing and
+      every connection it makes lives two seconds. That run needed a keepalive in
+      <code>fakefeed</code> first — the exporter had none, so the agent's three-minute idle
+      watchdog would have dropped a link that is silent for the half hour before the first runner,
+      and would have been right to. At four hours and thirteen minutes: one connection since
+      minute zero, 10,214 passings, no warnings, no errors.
     </p>
     <p>
-      Next is the four hours themselves — and a second run beside it, one connection held open for
-      an afternoon, because every connection the soak makes lives about two seconds and the idle
-      watchdog has never met anything that behaves like a real exporter.
+      Next is the last part of the phase: making that set difference a first-class thing somebody
+      can run against a real event, rather than something a soak does to itself.
     </p>
   </div>
 </section>
@@ -190,16 +189,16 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">3 / 5</span>
+      <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">4 / 5</span>
     </div>
-    <div class="bar"><i style="width:60%"></i></div>
+    <div class="bar"><i style="width:80%"></i></div>
     <p class="gate"><b>Gate:</b> four hours unattended with random faults on both sides; the final
       event sets match exactly — sets, not counts.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>The status page: one word, readable by whoever is standing there</li>
       <li class="done"><span class="dot"></span>The optional health ping, so the website can say the same thing</li>
       <li class="done"><span class="dot"></span>A soak runner that injects random faults on both sides</li>
-      <li><span class="dot"></span>Four hours, unattended, unwatched</li>
+      <li class="done"><span class="dot"></span>Four hours, unattended, unwatched</li>
       <li><span class="dot"></span>Reconciliation by set difference, never by row count</li>
     </ul>
     <p class="teaches">Teaches: that long-running systems fail differently from short-running ones.</p>
@@ -2081,6 +2080,37 @@
           replaced. That is the third time this project has found one, and the reason it keeps being
           worth looking for is that a comment naming the wrong mechanism is how the right one gets
           deleted as redundant.
+        </td>
+      </tr>
+      <tr>
+        <td>9 Sep 2026</td>
+        <td>
+          <b>Four hours, unattended.</b> 7,638 races, 3,438 server faults, 5,639 feed faults, 984
+          restarts, 711 kills, and 69,251 passings reconciled by identity on both sides. Goroutines
+          13 to 15 across 13,837 steps; resident memory 21 MB to 32 MB; the outbox at 18.5 MB with
+          its slowest read 33 ms. None of that is claimable from a short run, which is the whole
+          argument for a long one.
+          <br><br>
+          Two things had to be built before it was worth starting. <code>fakefeed</code> had no
+          keepalive — its reply reader had a case for AckPing and a comment with the direction
+          backwards, answering a message nothing ever sent — so a realistic run would have been
+          disconnected at three minutes by an idle watchdog behaving correctly. And the soak
+          measured nothing over time, so four hours of green would have said little more than
+          ninety seconds of green; it now samples goroutines, resident memory, outbox size and how
+          long the outbox takes to answer.
+          <br><br>
+          A realistic race ran beside the soak on the same machine, because they answer different
+          questions: the soak is fifteen passings a second with a fault every two seconds and
+          connections that live for two, and a marathon is one passing a second on one connection
+          for an afternoon. The second is the only thing that has ever exercised idle_timeout
+          against something behaving like the real exporter.
+          <br><br>
+          Two smaller notes, recorded because they are true rather than because they were proved.
+          The machine's lid was closed part way through and both runs came back without noticing;
+          nothing here is designed to survive a suspend. And <code>-length</code> in fakefeed is
+          the nominal course time, not the length of the run: pace multipliers spread the last
+          mat's crossings from three-quarters to one and a half times it, so a four-hour race is
+          still delivering at six. Realistic for a marathon, and not what the flag name suggests.
         </td>
       </tr>
     </tbody>

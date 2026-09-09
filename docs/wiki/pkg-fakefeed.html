@@ -113,11 +113,49 @@
 </section>
 
 <section>
+  <h2>The keepalive</h2>
+  <div class="api">
+    <span class="sig">-keepalive 30s &mdash; how long the link may be silent before a Ping</span>
+    <span class="sig">func <b>ping</b>(source string) string</span>
+    <p class="role">Sent only when nothing else has gone. A keepalive alongside a stream of
+      passings is noise: the passings are already saying the link is alive.</p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a double that cannot survive being quiet</span>
+    <p>
+      A real exporter connects when the crew arrives and the first runner does not cross a mat for
+      half an hour. The agent's idle watchdog is three minutes, and it is right to be &mdash; a
+      link that has gone silent with no keepalive on it has gone.
+    </p>
+    <p>
+      This program had no keepalive at all. Its reply reader had a <code>case "AckPing"</code> with
+      a comment that had the direction backwards, answering a message nothing ever sent. Every
+      connection it made lived about two seconds, so <code>idle_timeout</code> had never met
+      anything behaving like the real thing: every test either sent continuously or went silent
+      deliberately to prove the watchdog fires. Nothing had proved a legitimately quiet link
+      <em>survives</em>.
+    </p>
+    <p>
+      Found by working out what a four-hour realistic run would do, before running it. It would
+      have died at three minutes with the agent behaving perfectly.
+    </p>
+  </div>
+</section>
+
+<section>
   <h2>The race</h2>
   <div class="api">
     <span class="sig">func <b>script</b>(runners int, mats []string, length time.Duration, seed uint64) []crossing</span>
     <span class="sig">func <b>batches</b>(cs []crossing, window time.Duration, max int) [][]crossing</span>
   </div>
+  <p>
+    <b><code>-length</code> is the nominal course time, not the wall-clock length of the run.</b>
+    Each runner gets a pace multiplier between 0.75 and 1.5, so the last mat's crossings spread
+    from three-quarters of it to one and a half times it &mdash; a <code>-length 4h</code> race is
+    still delivering after six hours. That is what a marathon does, and it is not what the flag
+    name suggests.
+  </p>
   <p>
     Deterministic given a seed, which matters more than it looks: a drill that plays a different
     race every run cannot be compared with the one before it, so &ldquo;the board shows 412&rdquo;

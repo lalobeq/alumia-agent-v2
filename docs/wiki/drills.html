@@ -168,6 +168,59 @@
 </section>
 
 <section>
+  <h2>Four hours, 9 September 2026</h2>
+  <p>
+    The Phase 6 gate. <code>make soak SOAKTIME=4h</code>, unattended:
+  </p>
+  <pre><code>7,638 races · 3,438 server faults · 5,639 feed faults
+984 restarts · 711 kills · 13,837 steps
+
+reconciled: 69,251 passings, both sides, by identity
+
+drift over 4h0m1s and 465 samples:
+  goroutines  13 → 15  (peak 16)
+  agent rss   21 MB → 32 MB  (peak 36 MB)
+  outbox      4 KB → 18.5 MB
+  slowest outbox read  33 ms</code></pre>
+  <p>
+    Seven hundred and eleven <code>SIGKILL</code>s and not one passing lost &mdash; and not "the
+    counts matched": 69,251 identities compared in both directions, nothing the agent held that
+    the server lacked and nothing the server held that the agent did not.
+  </p>
+  <p>
+    The drift is the part only a long run produces. Goroutines flat across 13,837 steps and nearly
+    a thousand agent restarts; resident memory settling around 32 MB; and the outbox reaching
+    18.5 MB with its slowest read still 33 ms, which is the partial index doing its job against
+    sixty-nine thousand rows. None of that could be claimed from a three-minute run.
+  </p>
+
+  <div class="callout rule">
+    <span class="label">A second run, beside it, doing the opposite</span>
+    <p>
+      The soak is a stress test wearing a race's clothing: fifteen passings a second, a fault every
+      two seconds, and connections that live about two seconds each. A real marathon is under one
+      passing a second, no faults, and <b>one connection held open all afternoon</b>.
+    </p>
+    <p>
+      So a realistic race ran alongside it &mdash; 2,000 runners over six mats, one exporter, no
+      faults. It is the only thing that has ever exercised <code>idle_timeout</code> against
+      something behaving like the real thing, and it needed
+      <a href="pkg-fakefeed.html">a keepalive in fakefeed</a> before it could run at all.
+    </p>
+    <p>
+      At four hours and thirteen minutes: <b>one connection since minute zero</b>, 10,214 passings,
+      nothing pending, sixteen goroutines, and not one warning or error in the agent's log.
+    </p>
+  </div>
+
+  <p class="note">
+    The machine's lid was closed part way through and both runs came back without noticing. That
+    is an observation rather than a test &mdash; nothing here was designed to survive a suspend,
+    and it is recorded because it happened, not because it was proved.
+  </p>
+</section>
+
+<section>
   <h2>What they cannot reach</h2>
   <div class="callout trap">
     <span class="label">Trap &middot; the disk cannot be made to fail from outside</span>
@@ -233,10 +286,14 @@
         different time and lap, so nothing ever arrived twice, and its test asserted only that two
         passings arrived with different message numbers &mdash; true, and proof of nothing. It
         repeats the message just sent now.</li>
-    <li><b>The soak has never run for four hours.</b> <span class="tag planned">part 4</span>
-        Everything here is minutes, and the failures a long run finds &mdash; leaks, an hourly
-        prune against a real outbox, a connection held open all afternoon &mdash; are exactly the
-        ones minutes cannot.</li>
+    <li><b>The drift ceilings are generous, not tight.</b> 500 goroutines against a connection
+        cap of 64, and 512 MB of resident memory. A slow leak &mdash; a goroutine every few
+        minutes, say &mdash; would pass a four-hour run and still be a leak. What the run gives is
+        the printed trend; the ceilings only catch the egregious, because a tight threshold on a
+        machine also running the tests would be a flaky test, which is worse than none.</li>
+    <li><b>Nothing checks the hourly prune ever fires.</b> Four hours means it should have run four
+        times against a real outbox, and no assertion looks. Retention is fourteen days, so it
+        would have deleted nothing either way.</li>
     <li><b>No drill made a passing arrive twice</b>, so an identity that changed on every
         transmission passed all of them. That is the property content-derived identity exists for,
         and it was unexercised end to end until the duplicate drill was real.</li>
