@@ -49,7 +49,8 @@
   <div class="api">
     <span class="sig">type <b>Payload</b> struct { AgentID string; Events []Event }</span>
     <span class="sig">type <b>Event</b> struct { ID, Location, Type string; Record map[string]string; Received time.Time }</span>
-    <span class="sig">func <b>NewPayload</b>(agentID string, events []store.Event) (Payload, error)</span>
+    <span class="sig">type <b>Bad</b> struct { ID, Reason string }</span>
+    <span class="sig">func <b>NewPayload</b>(agentID string, events []store.Event) (Payload, []Bad)</span>
     <span class="sig">func (p Payload) <b>IDs</b>() []string</span>
   </div>
 
@@ -128,8 +129,9 @@
     <span class="sig">func <b>New</b>(st *store.Store, send Sender, agentID string, batch int, wait time.Duration, log *slog.Logger) *Uploader</span>
     <span class="sig">func (u *Uploader) <b>Run</b>(ctx context.Context, wake &lt;-chan struct{})</span>
     <span class="sig">func <b>NewWake</b>() chan struct{}   ·   func <b>Wake</b>(ch chan&lt;- struct{})</span>
-    <p class="role">Claim, send, mark — in that order, repeatedly, until the outbox is empty. Then
-      wait for a wake or the batch interval, whichever comes first.</p>
+    <p class="role">Claim, quarantine what cannot go, send, mark — in that order, repeatedly,
+      until the outbox is empty. Then wait for a wake or the batch interval, whichever comes
+      first.</p>
   </div>
 
   <div class="callout rule">
@@ -176,9 +178,151 @@
 </section>
 
 <section>
+  <h2>Poison, and how it is found</h2>
+
+  <div class="callout rule">
+    <span class="label">The one rule guarantees undeliverable events exist</span>
+    <p>
+      Nothing is acknowledged before it is on disk. That means the agent commits to a passing
+      before anyone has judged whether it is any good — and it cannot do otherwise, because
+      refusing it at the wire loses it outright: Timing &amp; Scoring cannot be asked again, the
+      runner has already gone past.
+    </p>
+    <p>
+      So the agent accepts everything and the server does not, and that gap is not a flaw to be
+      closed. It is the <a href="../plan/index.html">dumb-pipe decision</a> working as intended: the
+      relay forwards the vendor's keys unrenamed, does not interpret <code>t</code>,
+      <code>d</code> or <code>an</code>, and does not check that a chip code is even present. The
+      server interprets all of it. Every event that falls between the two acceptance criteria is
+      undeliverable, permanently, and no amount of retrying changes that.
+    </p>
+  </div>
+
+  <p>What actually lands in that gap:</p>
+  <ul class="plain">
+    <li><b>A record the decoder mangled</b> — no chip code, or a <code>t</code> that is not a time.
+        The agent stores it because storing is its job.</li>
+    <li><b>A location the server has never heard of.</b> Still an
+        <a href="../plan/index.html">open question</a> in the plan; if the answer turns out to be
+        that the server refuses it, quarantine is what makes that survivable rather than fatal.</li>
+    <li><b>A validator tightened mid-event.</b> The server deploys, and the refusals begin on data
+        already sitting in the outbox, written under the old rules.</li>
+    <li><b>One event large enough</b> that even a batch containing only it exceeds the body
+        limit.</li>
+  </ul>
+
+  <p class="note">
+    The local half of this — a stored record that will not parse — is much harder to reach, and
+    worth being honest about. <code>canonical</code> joins on <code>|</code> and
+    <code>ParseRecord</code> splits on it, but a <code>Record</code> can only have come from
+    splitting on <code>|</code> in the first place, so no value can contain one; <code>=</code> is
+    safe too, since <code>strings.Cut</code> takes the first. Through the supported path the round
+    trip cannot fail, and the test has to reach past the store's API and rewrite the row directly.
+    That branch defends against corruption on disk — SQLite does not checksum page content — and
+    against version skew across an upgrade. It is insurance, not a response to a failure anyone has
+    seen.
+  </p>
+
+  <div class="callout trap">
+    <span class="label">Trap · a permanent failure retried as a transient one</span>
+    <p>
+      The drain loop had one response to every failure: return the error, mark nothing, try again
+      next tick. That is exactly right for a dropped uplink and exactly wrong for a bad event, and
+      the two are indistinguishable from inside the loop.
+    </p>
+    <p>
+      <code>Claim</code> is stable — <code>ORDER BY received_at, id</code> — so the next pass gets
+      the same rows in the same order and fails identically. For ever. Every passing behind it is
+      stuck, <code>Prune</code> removes none of them because nothing is delivered, and the outbox
+      grows until the disk does not.
+    </p>
+  </div>
+
+  <p>
+    Which leaves the drain having to do <em>something</em> with a permanent failure. There are four
+    things it can do, and quarantine is not extra machinery bolted onto the other three — it is the
+    choice between them:
+  </p>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>What the drain could do</th><th>What it costs</th></tr></thead>
+    <tbody>
+      <tr><td>Block, and keep retrying</td><td>The race stops. Everything behind it never
+        arrives.</td></tr>
+      <tr><td>Drop it</td><td>Loses a passing silently — the failure this program exists to
+        prevent.</td></tr>
+      <tr><td>Mark it delivered</td><td>Worse. Indistinguishable from a passing the server has, so
+        the count of what is owed comes out right while being wrong, and nobody can ever find
+        it.</td></tr>
+      <tr><td><b>Quarantine it</b></td><td>Out of the queue, still on disk, counted, listed,
+        releasable. Nothing sends it until a person acts.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p class="note">
+    How often this happens barely matters to the argument. One undeliverable event in a season,
+    unhandled, still costs every passing queued behind it.
+  </p>
+
+  <p>
+    So the drain separates the two, and acts on the permanent one. Local poison first —
+    <code>NewPayload</code> returns no error, because a record that will not parse is a fact about
+    one row rather than an exception about the batch — and then the server&rsquo;s answer.
+  </p>
+
+  <div class="callout rule">
+    <span class="label">A refusal names the batch, so the drain halves it</span>
+    <p>
+      The server says the batch is wrong. It does not say which of two hundred events made it
+      wrong, and neither answer to that is acceptable: quarantining all of them throws away a
+      hundred and ninety-nine good passings, and quarantining none leaves the batch refused
+      identically for ever.
+    </p>
+    <p>
+      <code>sendBatch</code> splits and asks again, recursively. An event refused on its own is the
+      cause rather than a passenger, and it is quarantined. About 2·log₂(n) extra requests, once,
+      to find one event and leave everything else untouched — a test finds one poison event among
+      sixteen in under twelve requests and delivers the other fifteen.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">At most one event leaves the queue per pass</span>
+    <p>
+      The bisection stops at the first quarantine and does not go on to the other half; the drain
+      pass ends there too. This is the guard on the whole idea. A validator regression at the far
+      end, or <code>ParseRecord</code> getting stricter in a release here, looks exactly like a
+      batch of poison — the difference is only visible over time.
+    </p>
+    <p>
+      One per pass, with a warning each, is slow enough for a person to notice. Without the cap a
+      single bad deploy would quarantine a whole race inside one drain. A genuinely poisoned event
+      costs one extra cycle; the good events in its batch still go, in that same pass.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · bisecting a wrong API key</span>
+    <p>
+      A 401 refuses every request including the single-event ones. Bisect on it and the agent
+      concludes each passing in turn is poison, quarantining the entire outbox one perfectly good
+      record at a time — the mechanism built to protect the data destroying it instead.
+    </p>
+    <p>
+      Which is why <code>ErrMisconfigured</code> is a separate sentinel from
+      <code>ErrRejected</code>, and only the second is ever quarantined. The table below is the
+      whole of the distinction.
+    </p>
+  </div>
+</section>
+
+<section>
   <h2>Sending, and retrying</h2>
   <div class="api">
     <span class="sig">var <b>ErrRejected</b> = errors.New("upload: rejected by the server")</span>
+    <span class="sig">var <b>ErrMisconfigured</b> = errors.New("upload: the server refused this agent")</span>
     <span class="sig">func <b>NewHTTPSender</b>(cfg HTTPConfig, log *slog.Logger) (*HTTPSender, error)</span>
     <p class="role">POSTs the payload with the API key as a bearer token, and retries what is
       worth retrying.</p>
@@ -191,7 +335,11 @@
       <tr><td>2xx</td><td>Done. The drain marks them delivered.</td></tr>
       <tr><td>429, or any 5xx</td><td>Retried. The server is having a moment and these pass.</td></tr>
       <tr><td>A network error</td><td>Retried. So is a timeout.</td></tr>
-      <tr><td>Any other 4xx</td><td><code>ErrRejected</code>, immediately, with no retry.</td></tr>
+      <tr><td>400, 409, 413, 422</td><td><code>ErrRejected</code>, immediately, with no retry. About
+        <em>these events</em>, so the drain bisects and quarantines.</td></tr>
+      <tr><td>401, 403, 404, anything else</td><td><code>ErrMisconfigured</code>, immediately, with no
+        retry. About <em>this agent</em>, so nothing is ever quarantined and the events stay
+        queued.</td></tr>
     </tbody>
   </table>
   </div>
@@ -248,8 +396,15 @@
     <li><b>Nothing is wired up.</b> The sender exists and the drain exists, but no
         <code>main</code> connects a listener to a store to an uploader, so nothing has yet run end
         to end outside a test.</li>
-    <li><b>Quarantine.</b> <span class="tag planned">part 4</span> A stored record that will not
-        parse currently fails the whole batch. Poisoning one item must not stop the rest.</li>
+    <li><b>The server names no ids.</b> Bisection exists because a refusal carries nothing but a
+        status. A per-item response would be one request instead of log₂(n) and would carry a real
+        reason — worth defining when <code>devserver</code> exists
+        (<span class="tag planned">part 5</span>). It cannot replace bisection: anything refusing
+        the request before the handler runs answers with no such body.</li>
+    <li><b>The content/configuration split is a guess about a server that does not exist.</b> 413 is
+        treated as content and 404 as configuration, and both are judgements rather than facts. The
+        allowlist is deliberately conservative — an unrecognised status is never quarantined — but
+        the first real server may disagree with it.</li>
     <li><b>A server to talk to.</b> <span class="tag planned">parts 5&ndash;7</span> The
         <code>devserver</code> ingestion double and live board, a <code>fakefeed</code> scripted
         race, and breaking it while it runs.</li>
@@ -259,7 +414,7 @@
 </section>
 
 <footer>
-  <code>docs/wiki/pkg-upload.html</code> · source: <code>internal/upload/payload.go</code> ·
+  <code>docs/wiki/pkg-upload.html</code> · source: <code>internal/upload/</code> ·
   see also <a href="pkg-store.html">store</a> and the
   <a href="../plan/index.html">build plan</a>.
 </footer>

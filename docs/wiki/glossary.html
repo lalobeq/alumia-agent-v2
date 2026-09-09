@@ -129,7 +129,19 @@
               per-event quarantine it blocks every event behind it forever.</td></tr>
       <tr><td class="k">Quarantine</td>
           <td>Setting a rejected event aside so the rest of the batch can proceed, keeping it for
-              inspection rather than deleting it.</td></tr>
+              inspection rather than deleting it. In this agent: <code>quarantined_at</code> and a
+              reason on the row. Out of the queue, still on disk, counted separately from pending,
+              never pruned, and releasable back into the queue. It is only defensible because it is
+              loud and reversible — a quiet quarantine is a delete.</td></tr>
+      <tr><td class="k">Bisection</td>
+          <td>Finding which event in a refused batch caused the refusal by halving and asking
+              again. The server names the batch, not the event; about 2·log₂(n) extra requests
+              buys the difference between quarantining one passing and quarantining two hundred.</td></tr>
+      <tr><td class="k">Migration ladder</td>
+          <td>A numbered list of schema changes with the database recording how far it has come, in
+              <code>PRAGMA user_version</code>. It replaces one idempotent
+              <code>CREATE TABLE IF NOT EXISTS</code>, which adds no columns to a table that
+              already exists and says nothing about it.</td></tr>
       <tr><td class="k">Retention</td>
           <td>How long delivered passings stay in the local store before pruning —
               <code>store.retention_days</code>, default 14. Long enough to answer "what did you

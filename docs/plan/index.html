@@ -27,34 +27,39 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>39 of 52 parts · Phase 4 of 7</span></div>
-    <div class="bar lg"><i style="width:75%"></i></div>
+    <div class="row"><b>Overall</b><span>40 of 52 parts · Phase 4 of 7</span></div>
+    <div class="bar lg"><i style="width:77%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 4 · part 40 — poison payloads: quarantine the item, never the batch</h3>
+    <h3>Phase 4 · part 41 — <code>devserver</code>, an ingestion double and a live board</h3>
     <p>
-      <b>Passings can leave the machine.</b> The sender posts a payload with the API key as a
-      bearer token, retries what is worth retrying — 429, any 5xx, a network error — and refuses to
-      retry anything else. A 401 will still be a 401 on the thousandth attempt, and treating a
-      refusal as transient is how nobody ever finds out the key is wrong: the agent looks busy, the
-      log fills with retries, and not one passing arrives.
+      <b>One bad passing can no longer stop a race.</b> A refusal from the server names the batch,
+      not the event, so the drain halves the batch and asks again — about ten questions to find one
+      bad passing among two hundred, instead of throwing away the other hundred and ninety-nine.
+      The event that is refused on its own is the cause, and it is quarantined: out of the queue,
+      still on disk, counted, listed, and releasable back into the queue when whatever caused it is
+      fixed at the other end.
     </p>
     <p>
-      Retry is bounded rather than endless, and that is safe precisely because nothing is marked
-      delivered until the server has it. The outbox is the outer retry loop and a better one, since
-      it survives a restart. The jitter is the part that is easiest to leave out and hardest to
-      miss: a venue whose uplink drops has every agent behind it fail in the same instant, and
-      without jitter they all retry in the same instant too — one outage becoming a second,
-      self-inflicted one at the moment the link returns.
+      Two guards make that safe to do at all. Refusals are split by what they are about — a 400 is
+      about these passings, a 401 is about this agent — because bisecting a wrong API key would
+      quarantine the whole race one perfectly good passing at a time. And at most one event leaves
+      the queue per pass, so a regression in the parser here or the validator there is a warning a
+      minute rather than a race gone in a second.
     </p>
     <p>
-      Next is the batch that cannot be sent at all. One event the server refuses currently takes
-      the whole batch down with it and blocks everything behind it for ever; quarantining the item
-      is what stops one bad record from stopping a race.
+      The outbox learned to change shape on the way: <code>PRAGMA user_version</code> and a ladder
+      of rungs, because <code>CREATE TABLE IF NOT EXISTS</code> is not a migration and would have
+      added the quarantine columns on every machine except the ones that already had data.
+    </p>
+    <p>
+      Next is somewhere to send it. <code>devserver</code> is the ingestion double — a real HTTP
+      endpoint that stores what it is given and draws the passings on a page — so that the loop
+      can be watched rather than asserted.
     </p>
   </div>
 </section>
@@ -156,15 +161,15 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">3 / 7</span>
+      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">4 / 7</span>
     </div>
-    <div class="bar"><i style="width:43%"></i></div>
+    <div class="bar"><i style="width:57%"></i></div>
     <p class="gate"><b>Gate:</b> the whole loop watched in a browser, surviving each fault in turn.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>The payload shape, in one struct that is cheap to change</li>
       <li class="done"><span class="dot"></span>Batching, flushing immediately when the queue was empty</li>
       <li class="done"><span class="dot"></span>Retry with bounded exponential backoff <em>and jitter</em></li>
-      <li><span class="dot"></span>Poison payloads: quarantine the item, never the batch</li>
+      <li class="done"><span class="dot"></span>Poison payloads: quarantine the item, never the batch</li>
       <li><span class="dot"></span><code>devserver</code> — an ingestion double and a live board</li>
       <li><span class="dot"></span><code>fakefeed</code> — a scripted race, faults on a flag</li>
       <li><span class="dot"></span>Break it while it runs, and watch the board recover</li>
@@ -618,6 +623,106 @@
         restart re-stores the whole outbox as new. It needs a migration, not a new constant.
       </p>
       <span class="stamp">7 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>An undeliverable event is quarantined, never dropped and never marked delivered</h3>
+      <p>
+        A record that will not parse, or an event the server refuses on its own, gets
+        <code>quarantined_at</code> and a reason. It leaves the queue without leaving the database:
+        <code>Claim</code> and <code>Pending</code> exclude it, <code>Prune</code> never touches it
+        because the clause there is <code>delivered_at IS NOT NULL</code>, and
+        <code>Quarantines</code> lists it for a person with <code>Release</code> to put it back.
+      </p>
+      <p>
+        The two easier options are both worse than the bug. Dropping it loses a passing silently,
+        which is the failure this program exists to prevent. Marking it delivered is worse: it
+        becomes indistinguishable from a passing the server actually has, so the count of what is
+        owed comes out right while being wrong, and nobody can ever find it again.
+      </p>
+      <p>
+        What quarantine costs is that nothing sends it. That is defensible only because it is loud
+        and reversible — a warning per event, a count on the status page, and a route back into the
+        queue. If it ever becomes quiet it has turned into a delete.
+      </p>
+      <span class="stamp">8 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>A refused batch is bisected to find the one event, and only one is quarantined per pass</h3>
+      <p>
+        The server says the batch is wrong. It does not say which of two hundred events made it
+        wrong, and neither answer to that is acceptable: quarantining all of them throws away a
+        hundred and ninety-nine good passings, and quarantining none leaves the batch refused
+        identically for ever, with everything behind it stuck. So the drain halves the batch and
+        asks again — about 2·log₂(n) extra requests, once, to find one event and leave the rest
+        untouched.
+      </p>
+      <p>
+        The bisection stops at the first quarantine and does not go on to the other half, and the
+        drain pass ends there too. That cap is the guard on the whole idea. A validator regression
+        at the far end, or <code>ParseRecord</code> getting stricter in a release here, looks
+        exactly like a batch of poison — the difference is only visible over time. One per pass
+        with a warning each is slow enough for a person to notice; without the cap a single bad
+        deploy would quarantine a whole race inside one drain.
+      </p>
+      <p>
+        A per-item response from the server would be cheaper and more precise, and it is worth
+        adding when <code>devserver</code> exists to define it against. It cannot replace this:
+        anything that refuses the request before the handler runs — a proxy, a body-size limit, a
+        framework's own JSON parse failure — answers with no such body, and the drain would block
+        for ever again. Bisection is the fallback that has to exist regardless.
+      </p>
+      <span class="stamp">8 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>A refusal about the data and a refusal about the agent are different errors</h3>
+      <p>
+        <code>ErrRejected</code> means the server refused what was in the request; 400, 409, 413 and
+        422. <code>ErrMisconfigured</code> means it refused who sent it or where it was sent; 401,
+        403, 404, and anything unrecognised. Only the first is ever quarantined.
+      </p>
+      <p>
+        Without the split, bisection turns a wrong API key into a catastrophe. Every request is
+        refused including the single-event ones, so the agent concludes each passing in turn is
+        poison and quarantines the entire outbox one perfectly good record at a time — the
+        mechanism built to protect the data destroying it instead.
+      </p>
+      <p>
+        The list of content refusals is an allowlist rather than "4xx except the ones I thought of",
+        because the two mistakes are not equal: a content refusal misread as configuration stops the
+        uploader and shouts, and somebody looks at it; a configuration refusal misread as content
+        quarantines good passings. 413 is on the content list deliberately — halving is exactly the
+        right response to a batch that is too big.
+      </p>
+      <span class="stamp">8 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>The schema is a ladder of numbered rungs, not one idempotent constant</h3>
+      <p>
+        The outbox records how far it has come in <code>PRAGMA user_version</code>, and
+        <code>Open</code> applies whatever is missing, each rung in a transaction with the version
+        bump so it either happened and was recorded or did neither.
+      </p>
+      <p>
+        The constant it replaces looked like it handled change and did not.
+        <code>CREATE TABLE IF NOT EXISTS</code> against an existing table does not compare the
+        definition and does not add missing columns; it does nothing, silently. Adding the
+        quarantine columns to it would have been correct on every machine where the outbox was
+        created after the edit and broken on every machine where it was not — which is to say
+        broken exactly on the timing PC that has been collecting passings since March, with "no
+        such column" on every query, at a race.
+      </p>
+      <p>
+        Rung 1 keeps its <code>IF NOT EXISTS</code> so an outbox created before the ladder existed
+        steps over it harmlessly. A rung that has shipped is never edited: a machine that has run it
+        will not run it again, so the edit reaches new outboxes only and the two diverge with
+        nothing to say so. An outbox from a <em>newer</em> agent is refused rather than opened,
+        because guessing what an unknown schema means is how it gets corrupted.
+      </p>
+      <span class="stamp">8 Sep 2026</span>
     </div>
 
   </div>
@@ -1516,6 +1621,50 @@
           accept loop and the read watchdog. Five of six falsifications caught; the sixth is a
           genuine non-difference, since removing the early break only adds one wasted sleep before
           the loop ends anyway.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          Poison payloads. The drain loop had exactly one response to every failure — return the
+          error, mark nothing, try again — which is right for a dropped uplink and wrong for a bad
+          event, and the two were indistinguishable from inside the loop. A record that would not
+          parse, or a batch the server refused, came back from the next <code>Claim</code> in the
+          same order and failed identically, for ever, with every passing behind it stuck and the
+          outbox growing because nothing delivered is ever pruned.
+          <br><br>
+          The fix is quarantine, and the fork worth arguing about was how to find the item, since a
+          refusal names the batch. Bisection won: it needs no cooperation from the server, so it
+          survives a bare 400 from a proxy, and a per-item response can be added later as the fast
+          path once <code>devserver</code> exists to define it against.
+          <br><br>
+          Writing the bisection surfaced the failure mode that nearly made it worse than the
+          problem. A wrong API key refuses every request including the single-event ones, so the
+          agent would have concluded each passing in turn was poison and quarantined the whole race
+          one good record at a time. Splitting <code>ErrRejected</code> from
+          <code>ErrMisconfigured</code> — this data versus this agent — closes that, and the cap of
+          one quarantine per pass closes the rest of it.
+          <br><br>
+          The schema needed to change for the first time, which is where
+          <code>CREATE TABLE IF NOT EXISTS</code> stopped being a schema and started being a trap:
+          adding columns to it would have worked on every fresh outbox and done nothing at all on
+          the machine that already had data. Replaced with a <code>user_version</code> ladder.
+          <br><br>
+          Two tests passed for the wrong reason and both were caught by falsification rather than by
+          reading. <code>storeN</code> appended without a delay, so <code>received_at</code> tied and
+          the claim order fell back to the id — a hash — which made "the poison one is ninth"
+          meaningless. And the failed-mark test used a batch the same size as the outbox, so the
+          drain went round again and failed on <code>Claim</code> against the closed store; the
+          assertion passed on that error rather than the one it named.
+          <br><br>
+          A third was a contradiction in the design rather than the test: the bisection test asserted
+          one pass sends everything, which the one-per-pass guard makes false by construction. The
+          same review found local poison quarantining a whole batch at once while a refusal
+          quarantined one; the argument for the cap applies to both, so it is now uniform.
+          <br><br>
+          Nineteen falsifications, all caught after four were rewritten — three had failed to compile
+          and one had silently not applied, which is the harness bug from Phase 2 again. Every break
+          now asserts its pattern matched.
         </td>
       </tr>
     </tbody>

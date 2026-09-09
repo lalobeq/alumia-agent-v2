@@ -75,26 +75,30 @@
 │   │       ├── spec-v1.txt    <i>V1 examples — what must not frame</i>
 │   │       └── <b>fuzz/</b>          <i>inputs a fuzzer crashed on — regression seeds</i>
 │   ├── <b>store/</b>
-│   │   ├── store.go           <i>open, WAL, synchronous FULL, the schema</i>
+│   │   ├── store.go           <i>open, WAL, synchronous FULL, the migration ladder</i>
 │   │   ├── identity.go        <i>an event is named by what it says</i>
 │   │   ├── append.go          <i>one transaction, or nothing at all</i>
 │   │   ├── deliver.go         <i>claim is a read; unmarked means still queued</i>
+│   │   ├── quarantine.go      <i>out of the queue, not out of the database</i>
 │   │   ├── retention.go       <i>prune delivered, never prune undelivered</i>
 │   │   ├── store_test.go      <i>the pragmas, on every pooled connection</i>
 │   │   ├── identity_test.go   <i>order, collisions, and a golden identity</i>
 │   │   ├── append_test.go     <i>dedup, round trip, concurrent writers</i>
 │   │   ├── deliver_test.go    <i>order, idempotence, 1500 ids at once</i>
+│   │   ├── quarantine_test.go <i>unblocking, and refusing to overwrite a reason</i>
+│   │   ├── migrate_test.go    <i>an outbox from March, upgraded in place</i>
 │   │   ├── retention_test.go  <i>the asymmetry, and which clock is used</i>
 │   │   ├── crash_test.go      <i>kill the writer, check the survivors</i>
 │   │   ├── crash_writer_test.go   <i>the real writer the child uses</i>
 │   │   └── crash_canary_test.go   <i>a broken one, to prove the test can fail</i>
 │   └── <b>upload/</b>
 │       ├── payload.go          <i>what goes to the server, and what deliberately does not</i>
-│       ├── uploader.go         <i>claim, send, mark; wake beats waiting</i>
-│       ├── http.go             <i>POST, retry what passes, jitter the waits</i>
+│       ├── uploader.go         <i>claim, quarantine, send, mark; bisect a refusal</i>
+│       ├── http.go             <i>POST, retry what passes, jitter the waits, classify a refusal</i>
 │       ├── payload_test.go     <i>a JSON contract written by hand</i>
 │       ├── uploader_test.go    <i>the wake, batching, a server that is down</i>
-│       └── http_test.go        <i>what is retried, what is refused, and jitter</i>
+│       ├── http_test.go        <i>what is retried, what is refused, and jitter</i>
+│       └── quarantine_test.go <i>bisection, and the caps that keep it safe</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -166,16 +170,22 @@
         <td>The durable outbox, complete. Durable pragmas on every pooled connection; events
             named by their content so a resend is a no-op; batches appended in one transaction;
             claimed oldest first with no in-flight state to get stuck; delivered rows pruned and
-            undelivered ones never. A killed writer is recovered from in eight rounds of a crash
+            undelivered ones never. An event that can never be delivered is quarantined — out of
+            the queue, still on disk, countable and releasable. The schema is a numbered ladder, so
+            an outbox that has been collecting passings since March is upgraded rather than
+            silently left behind. A killed writer is recovered from in eight rounds of a crash
             test, which <code>make check</code> proves can fail.</td>
       </tr>
       <tr>
         <td class="k"><a href="pkg-upload.html">internal/upload/</a></td>
         <td class="k">upload</td>
         <td class="nowrap"><span class="tag wip">In progress</span></td>
-        <td>What goes to the web server. Today: the payload shape — the outbox's content-derived
-            identity so the server can dedupe, the vendor's own record keys unrenamed, and no race
-            identity at all, because the server knows which event is live. Nothing sends yet.</td>
+        <td>What goes to the web server, and everything about getting it there. The payload
+            carries the outbox's content-derived identity so the server can dedupe, the vendor's
+            own record keys unrenamed, and no race identity at all. The drain wakes on arrival and
+            batches under load; the sender retries what is worth retrying with jittered backoff; a
+            refusal is bisected down to the one event that caused it, which is quarantined rather
+            than dropped. Missing: a server to talk to, and a <code>main</code> to wire it up.</td>
       </tr>
     </tbody>
   </table>

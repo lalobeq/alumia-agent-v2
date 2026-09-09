@@ -133,25 +133,68 @@
 </section>
 
 <section>
-  <h2>The schema</h2>
-  <pre><code>CREATE TABLE IF NOT EXISTS events (
-	id           TEXT    PRIMARY KEY,
-	location     TEXT    NOT NULL,
-	function     TEXT    NOT NULL,
-	record       TEXT    NOT NULL,
-	received_at  INTEGER NOT NULL,
-	delivered_at INTEGER
-);
+  <h2>The schema, and how it changes</h2>
+  <div class="api">
+    <span class="sig">var <b>migrations</b> = []string{ /* one rung per version */ }</span>
+    <span class="sig">func <b>migrate</b>(db *sql.DB) error</span>
+    <p class="role">The outbox records how far it has come in <code>PRAGMA user_version</code>.
+      <code>Open</code> applies whatever is missing, each rung in a transaction together with the
+      version bump, so a rung either happened and was recorded or did neither.</p>
+  </div>
 
-CREATE INDEX IF NOT EXISTS events_undelivered
+  <p>The table after rung 2:</p>
+  <pre><code>events
+	id                TEXT    PRIMARY KEY
+	location          TEXT    NOT NULL
+	function          TEXT    NOT NULL
+	record            TEXT    NOT NULL
+	received_at       INTEGER NOT NULL
+	delivered_at      INTEGER
+	quarantined_at    INTEGER
+	quarantine_reason TEXT
+
+CREATE INDEX events_undelivered
 	ON events (received_at)
-	WHERE delivered_at IS NULL;</code></pre>
+	WHERE delivered_at IS NULL AND quarantined_at IS NULL;</code></pre>
   <p>
     One row per record rather than per message: a Passing carries up to a hundred of them, and a
     passing is the unit that must not be lost. <code>delivered_at</code> is <code>NULL</code> until
     the uploader has placed it, which makes the partial index the queue — the only rows it holds
-    are the ones still owed to the server.
+    are the ones still owed to the server and still sendable.
   </p>
+
+  <div class="callout trap">
+    <span class="label">Trap · <code>IF NOT EXISTS</code> is not a migration</span>
+    <p>
+      The schema used to be one constant with <code>CREATE TABLE IF NOT EXISTS</code>, applied on
+      every open. That is idempotent, which made it look like it handled change. It does not.
+      Against an existing table the statement does not compare the definition and does not add
+      missing columns; it does nothing, silently.
+    </p>
+    <p>
+      Adding <code>quarantined_at</code> to such a constant is correct on every machine where the
+      outbox was created after the edit, and broken on every machine where it was not — which is
+      to say broken exactly on the timing PC that has been collecting passings since March. The
+      first symptom would be <code>no such column</code> on every query, at a race, with passings
+      arriving.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">A rung that has shipped is never edited</span>
+    <p>
+      A machine that has already run rung 2 will not run it again, so editing it reaches new
+      outboxes only and the two diverge with nothing to say so. Changes go on the end.
+    </p>
+    <p>
+      Rung 1 keeps its <code>IF NOT EXISTS</code>, because an outbox created before the ladder
+      existed has <code>user_version = 0</code> and the table already present, and has to step over
+      it harmlessly. An outbox at a version <em>higher</em> than this build knows is refused rather
+      than opened: somebody downgraded, and guessing what an unknown schema means is how it gets
+      corrupted.
+    </p>
+  </div>
+
   <p class="note">
     <code>id</code> is a <code>TEXT PRIMARY KEY</code> here and nothing yet decides what goes in
     it. What goes in it is derived from the record&rsquo;s content rather than
@@ -328,6 +371,67 @@ CREATE INDEX IF NOT EXISTS events_undelivered
 </section>
 
 <section>
+  <h2>Quarantine</h2>
+  <div class="api">
+    <span class="sig">type <b>Quarantined</b> struct { Event; At time.Time; Reason string }</span>
+    <span class="sig">func (s *Store) <b>Quarantine</b>(ctx context.Context, id, reason string) error</span>
+    <span class="sig">func (s *Store) <b>Release</b>(ctx context.Context, id string) error</span>
+    <span class="sig">func (s *Store) <b>Quarantines</b>(ctx context.Context, limit int) ([]Quarantined, error)</span>
+    <span class="sig">func (s *Store) <b>Quarantined</b>(ctx context.Context) (int, error)</span>
+    <p class="role">Takes an event out of the queue without taking it out of the database, for an
+      event that can never be delivered — a record that will not parse, or one the server refuses
+      on its own. The <a href="pkg-upload.html">uploader</a> decides when.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Not a drop, and not a delivery</span>
+    <p>
+      Dropping it loses a passing silently, which is the failure this program exists to prevent.
+      Marking it delivered is worse: it becomes indistinguishable from a passing the server
+      actually has, so the count of what is owed comes out right while being wrong, and nobody can
+      ever find it again.
+    </p>
+    <p>
+      A quarantined event is neither. It is on disk, counted, listed, and <code>Release</code> puts
+      it back in the queue. What it costs is that nothing sends it — which is defensible only
+      because it is loud and reversible. If it ever becomes quiet it has turned into a delete.
+    </p>
+  </div>
+
+  <p>
+    Three predicates have to agree, and there is nothing that checks they do:
+    <code>Claim</code>, <code>Pending</code> and the partial index all say
+    <code>delivered_at IS NULL AND quarantined_at IS NULL</code>. If the index disagrees with the
+    query, the query stops using it and starts scanning the whole table on every drain — still
+    correct, quietly slower every day the outbox grows, and nothing fails.
+  </p>
+  <p class="note">
+    <code>Pending</code> excludes quarantined events and <code>Quarantined</code> counts them
+    separately, because the two numbers mean opposite things: pending goes down on its own and
+    quarantined does not. One number would make a permanent blockage look like a queue about to
+    clear.
+  </p>
+  <p class="note">
+    Zero rows updated is an error, not a quiet no-op. Quarantining something that is not there, or
+    is already delivered, or is already quarantined, means the caller believes something false —
+    and silence would let the drain loop think it had cleared a blockage it had not, and go round
+    again on the same one. The same clause is why a second quarantine cannot overwrite the first
+    reason, which is the one that explains it.
+  </p>
+  <p class="note">
+    The reason is truncated to 512 bytes on a rune boundary. It arrives from the far end of an HTTP
+    request, and a server having a bad day answers with a proxy&rsquo;s error page rather than a
+    sentence.
+  </p>
+  <p class="note">
+    Nothing calls <code>Release</code> yet. The operator&rsquo;s route to it is the status page in
+    <span class="tag planned">Phase 6</span>. It exists now because reversibility is half of what
+    makes quarantine something other than a delete, and a reversal that has never been written is
+    not one.
+  </p>
+</section>
+
+<section>
   <h2>Retention</h2>
   <div class="api">
     <span class="sig">func (s *Store) <b>Prune</b>(ctx context.Context, keepFor time.Duration) (int, error)</span>
@@ -470,6 +574,18 @@ CREATE INDEX IF NOT EXISTS events_undelivered
     <li><b>Nothing calls <code>Prune</code>.</b> Retention exists as an operation; no scheduler
         runs it, so an outbox still grows for as long as the agent does. That wiring belongs with
         the rest of it in <code>main</code>.</li>
+    <li><b>Quarantined events are never pruned either, and nothing calls <code>Release</code>.</b>
+        Keeping them is correct — the event nobody could deliver is the one worth looking at — but
+        it means they accumulate for the life of the outbox with no route out except a person, and
+        that person has no interface until the status page in
+        <span class="tag planned">Phase 6</span>.</li>
+    <li><b>The migration ladder&rsquo;s failure paths are untested.</b> Begin, Exec and Commit can
+        each fail partway up the ladder, and the claim that a rung either happened and was recorded
+        or did neither rests on SQLite&rsquo;s transactions rather than on any test here. Same
+        driver-level fault injection as <code>Append</code>.</li>
+    <li><b>Only rung 2 has ever been applied to a populated outbox.</b> The upgrade test builds a
+        rung-1 database with one passing in it and checks it survives. A ladder&rsquo;s real risk
+        is the fifth rung against six months of data, and nothing here simulates that.</li>
   </ul>
 </section>
 
