@@ -36,15 +36,61 @@ func TestUnknownFaultsAreRefusedRatherThanIgnored(t *testing.T) {
 // A fault fires once. Otherwise "garbage" means every message is garbage, and
 // the drill stops being about recovery.
 func TestAFaultFiresOnce(t *testing.T) {
-	p := plan(t, faultGarbage)
-	first := p.corrupt("10KM@Passing@c=1@1@$", 0)
-	second := p.corrupt("10KM@Passing@c=1@2@$", 1)
+	rec := &recorder{}
+	f := &feed{conn: rec, log: quietLog(), faults: plan(t, faultGarbage)}
 
-	if first == "10KM@Passing@c=1@1@$" {
-		t.Errorf("the first message was not corrupted")
+	const msg = "10KM@Passing@c=1@1@$"
+	if err := f.faults.send(f, msg); err != nil {
+		t.Fatalf("send: %v", err)
 	}
-	if second != "10KM@Passing@c=1@2@$" {
-		t.Errorf("the second message was corrupted too: %q", second)
+	f.sent++
+	if err := f.faults.send(f, msg); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+
+	// Three writes: the garbage, the first passing, the second passing.
+	if len(rec.writes) != 3 {
+		t.Fatalf("wrote %d messages, want 3: %q", len(rec.writes), rec.writes)
+	}
+	if rec.writes[0] != garbageMessage() {
+		t.Errorf("first write %q, want the garbage", rec.writes[0])
+	}
+	if rec.writes[1] != msg || rec.writes[2] != msg {
+		t.Errorf("the passings did not both go: %q", rec.writes)
+	}
+}
+
+// The bad messages are extra, never substitutes. A fault that replaced the
+// passing would destroy the very data the drill is checking survives — and the
+// unknown-function fault, whose whole claim is that it costs nothing, would be
+// losing a mat's worth of runners.
+func TestABadMessageIsSentAsWellAsThePassingNotInsteadOfIt(t *testing.T) {
+	for _, c := range []struct {
+		mode string
+		want string
+	}{
+		{faultGarbage, garbageMessage()},
+		{faultUnknown, unknownMessage()},
+	} {
+		t.Run(c.mode, func(t *testing.T) {
+			rec := &recorder{}
+			f := &feed{conn: rec, log: quietLog(), faults: plan(t, c.mode)}
+
+			const msg = "10KM@Passing@c=1@1@$"
+			if err := f.faults.send(f, msg); err != nil {
+				t.Fatalf("send: %v", err)
+			}
+			if len(rec.writes) != 2 {
+				t.Fatalf("wrote %d messages, want the bad one and the passing: %q",
+					len(rec.writes), rec.writes)
+			}
+			if rec.writes[0] != c.want {
+				t.Errorf("first write %q, want %q", rec.writes[0], c.want)
+			}
+			if rec.writes[1] != msg {
+				t.Errorf("the passing was %q, want it untouched", rec.writes[1])
+			}
+		})
 	}
 }
 
@@ -53,14 +99,25 @@ func TestAFaultWaitsForItsTurn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newFaultPlan: %v", err)
 	}
+	rec := &recorder{}
+	f := &feed{conn: rec, log: quietLog(), faults: p}
+
 	const msg = "10KM@Passing@c=1@1@$"
-	for sent := range 3 {
-		if got := p.corrupt(msg, sent); got != msg {
-			t.Errorf("message %d was corrupted before fault-after: %q", sent, got)
+	for range 3 {
+		if err := p.send(f, msg); err != nil {
+			t.Fatalf("send: %v", err)
 		}
+		f.sent++
 	}
-	if got := p.corrupt(msg, 3); got == msg {
-		t.Errorf("the fault never fired")
+	if len(rec.writes) != 3 {
+		t.Fatalf("the fault fired before its turn: %q", rec.writes)
+	}
+
+	if err := p.send(f, msg); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if len(rec.writes) != 5 || rec.writes[3] != garbageMessage() {
+		t.Errorf("the fault never fired: %q", rec.writes)
 	}
 }
 
@@ -69,9 +126,7 @@ func TestAFaultWaitsForItsTurn(t *testing.T) {
 // not to the connection — and a "garbage" fault the codec happily accepts would
 // be asking a different question.
 func TestGarbageIsSomethingTheCodecActuallyRejects(t *testing.T) {
-	p := plan(t, faultGarbage)
-	msg := p.corrupt("10KM@Passing@c=1@1@$", 0)
-
+	msg := garbageMessage()
 	sc := protocol.NewScanner(strings.NewReader(msg))
 	if !sc.Scan() {
 		t.Fatalf("the garbage does not even frame: %v", sc.Err())
@@ -89,9 +144,7 @@ func TestGarbageIsSomethingTheCodecActuallyRejects(t *testing.T) {
 // must cost nothing — not the message, not the connection — so the fault has to
 // emit something genuinely well formed.
 func TestTheUnknownFaultIsValidV2(t *testing.T) {
-	p := plan(t, faultUnknown)
-	msg := p.corrupt("10KM@Passing@c=1@1@$", 0)
-
+	msg := unknownMessage()
 	sc := protocol.NewScanner(strings.NewReader(msg))
 	if !sc.Scan() {
 		t.Fatalf("it does not frame: %v", sc.Err())
@@ -152,16 +205,23 @@ func TestTheDuplicateFaultSendsTheSamePassingTwice(t *testing.T) {
 		t.Fatalf("the agent saw %d passings, want 2", got)
 	}
 
-	// Different message numbers, so both are acknowledgeable separately.
-	numbers := map[string]bool{}
+	// The same passing, not merely two passings. Asserting only that two
+	// arrived with different numbers is what this test did at first, and it
+	// passed while the fault was inventing a record nobody had sent before —
+	// which is the opposite of a duplicate.
+	var bodies, numbers []string
 	for _, m := range agent.received() {
 		if !strings.Contains(m, "@Passing@") {
 			continue
 		}
 		fields := strings.Split(m, fieldSep)
-		numbers[fields[len(fields)-1]] = true
+		numbers = append(numbers, fields[len(fields)-1])
+		bodies = append(bodies, strings.Join(fields[2:len(fields)-1], fieldSep))
 	}
-	if len(numbers) != 2 {
+	if bodies[0] != bodies[1] {
+		t.Errorf("the two messages carry different passings:\n  %s\n  %s", bodies[0], bodies[1])
+	}
+	if numbers[0] == numbers[1] {
 		t.Errorf("the two copies share a message number: %v", numbers)
 	}
 }
@@ -208,7 +268,7 @@ func TestTheHalfCloseFaultStopsSendingAndKeepsReading(t *testing.T) {
 	if err := f.handshake(); err != nil {
 		t.Fatalf("handshake: %v", err)
 	}
-	if _, _, err := p.after(f); err != nil {
+	if _, _, err := p.after(f, []crossing{{Location: "5KM"}}); err != nil {
 		t.Fatalf("half-closing: %v", err)
 	}
 

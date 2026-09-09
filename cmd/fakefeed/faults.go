@@ -65,25 +65,15 @@ func (p *faultPlan) due(mode string, sent int) bool {
 	return true
 }
 
-// corrupt damages the message on its way out.
-//
-// This is why the wire format is written by hand in this program. An encoder
-// that refuses to emit a value containing a structural character — which is
-// what the agent's own encoder does, correctly — cannot produce any of these.
-func (p *faultPlan) corrupt(msg string, sent int) string {
-	switch {
-	case p.due(faultGarbage, sent):
-		// Not a message at all. The agent should discard this one and keep the
-		// connection: malformed is fatal to a message, not to a link.
-		return "this is not a message" + terminator
+// garbageMessage is not V2 at all. The agent should discard it and keep the
+// connection: malformed is fatal to a message, not to a link.
+func garbageMessage() string { return "this is not a message" + terminator }
 
-	case p.due(faultUnknown, sent):
-		// Well-formed V2 the agent has no handler for. The specification says
-		// ignore it, so this must cost nothing at all — not the message, not
-		// the connection.
-		return "10KM" + fieldSep + "Heartbeat" + fieldSep + "1" + terminator
-	}
-	return msg
+// unknownMessage is well-formed V2 carrying a function this agent has no
+// handler for. The specification says ignore it, so it must cost nothing at all
+// — not the message, not the connection.
+func unknownMessage() string {
+	return "10KM" + fieldSep + "Heartbeat" + fieldSep + "1" + terminator
 }
 
 // after runs the faults that fire between messages.
@@ -95,20 +85,22 @@ func (p *faultPlan) corrupt(msg string, sent int) string {
 // closing the connection before the agent had read the extra one. The test
 // caught it a quarter of the time under the race detector, and real Timing &
 // Scoring would expect an acknowledgement for it in any case.
-func (p *faultPlan) after(f *feed) (extra, number string, err error) {
+func (p *faultPlan) after(f *feed, just []crossing) (extra, number string, err error) {
 	switch {
 	case p.due(faultDuplicate, f.sent):
-		// The same passing again, immediately, with a new message number. The
+		// The message that has just gone, again, with a new message number. The
 		// number is not part of the event's identity — deliberately, since it
-		// varies between transmissions — so the outbox should store one event
-		// and the board should count one duplicate.
+		// varies between transmissions — so the outbox should store nothing new
+		// and the board should count a duplicate.
+		//
+		// It repeats the real message rather than inventing a passing, which is
+		// the correction that makes this fault mean its name. Sending a made-up
+		// record was sending a *different* passing: two events, no duplicate,
+		// and an identity that changed on every transmission would have passed
+		// the drill built on it.
 		f.log.Info("sending a passing twice on purpose")
 		number = f.nextNumber()
-		return passing("10KM", []record{{
-			Time: "13:11:30.904", Chip: "0001000", Type: "UH", Date: "120606",
-			Lap: "1", Device: "4", Reader: "0", Antenna: "00001111",
-			Gate: "0", Bib: "41", Name: "41",
-		}}, number), number, nil
+		return passing(just[0].Location, records(just), number), number, nil
 
 	case p.due(faultDrop, f.sent):
 		// A reset rather than a close: no FIN, no goodbye, the way a pulled
@@ -133,8 +125,32 @@ func (p *faultPlan) after(f *feed) (extra, number string, err error) {
 	return "", "", nil
 }
 
-// send puts the message on the wire, splitting it if that fault is due.
+// send puts the message on the wire, with whatever damage is due first.
+//
+// The bad messages are sent *in addition to* the real one, and are not tracked
+// as outstanding. Both halves of that are corrections made by trying to use
+// these faults in a drill.
+//
+// They were replacements at first, which destroyed the passings in the message
+// they stood in for — so the "unknown function costs nothing" fault was itself
+// losing twelve passings, and proving the opposite of its name. And because a
+// replacement was still recorded as outstanding, the agent quite correctly
+// never acknowledged it and the feed resent it every interval for ever: a drill
+// that could not finish. Nothing waits for an acknowledgement that will never
+// come.
 func (p *faultPlan) send(f *feed, msg string) error {
+	if p.due(faultGarbage, f.sent) {
+		f.log.Info("sending something that is not a message at all")
+		if err := f.write(garbageMessage()); err != nil {
+			return err
+		}
+	}
+	if p.due(faultUnknown, f.sent) {
+		f.log.Info("sending a function this agent does not implement")
+		if err := f.write(unknownMessage()); err != nil {
+			return err
+		}
+	}
 	if p.due(faultSplit, f.sent) {
 		f.log.Info("splitting a message across two writes, through the terminator")
 		return p.split(f, msg)

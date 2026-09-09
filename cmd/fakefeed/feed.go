@@ -126,18 +126,19 @@ func (f *feed) Run(ctx context.Context, msgs [][]crossing) error {
 		case <-due:
 			number := f.nextNumber()
 			msg := passing(msgs[i][0].Location, records(msgs[i]), number)
-			msg = f.faults.corrupt(msg, f.sent)
 
 			if err := f.faults.send(f, msg); err != nil {
 				return err
 			}
 			outstanding[number] = &inflight{msg: msg, sent: time.Now()}
 			f.sent++
-			i++
 
 			// An extra message from a fault is tracked like any other, or Run
-			// would finish while it was still in flight.
-			extra, extraNumber, err := f.faults.after(f)
+			// would finish while it was still in flight. msgs[i] is still the
+			// message just sent: the duplicate fault repeats it, so the index
+			// advances afterwards.
+			extra, extraNumber, err := f.faults.after(f, msgs[i])
+			i++
 			if err != nil {
 				return err
 			}
