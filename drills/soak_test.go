@@ -8,7 +8,11 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"os"
+	"os/exec"
 	"sort"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,6 +140,7 @@ func TestSoak(t *testing.T) {
 
 	deadline := time.Now().Add(*soakFor)
 	lastReport := time.Now()
+	samples := []sample{take(t, w)}
 
 	for step := 0; time.Now().Before(deadline); step++ {
 		r := rand.New(rand.NewPCG(seed, uint64(step)))
@@ -169,8 +174,11 @@ func TestSoak(t *testing.T) {
 		checkInvariants(t, w, n)
 
 		if time.Since(lastReport) > 30*time.Second {
-			t.Logf("%s left · step %d · %s · outbox %+v",
-				time.Until(deadline).Round(time.Second), step, n, w.counts(t))
+			x := take(t, w)
+			samples = append(samples, x)
+			t.Logf("%s left · step %d · %s · outbox %+v · %d goroutines · %d KB rss",
+				time.Until(deadline).Round(time.Second), step, n, w.counts(t),
+				x.goroutines, x.rssKB)
 			lastReport = time.Now()
 		}
 	}
@@ -189,6 +197,11 @@ func TestSoak(t *testing.T) {
 	}
 
 	reconcile(t, w)
+
+	// Taken last, once everything is quiet: a goroutine count read mid-race
+	// counts the race, and what a long run is for is what does not go away.
+	samples = append(samples, take(t, w))
+	reportDrift(t, samples)
 
 	t.Logf("soak finished: %s", n)
 	if n.races < 2 || n.serverFaults < 1 {
@@ -377,4 +390,113 @@ func serverIDs(t *testing.T, w *world) map[string]bool {
 		out[id] = true
 	}
 	return out
+}
+
+// sample is one reading of what a long run is actually for.
+//
+// A four-hour soak that only asserts "nothing was lost" answers a question a
+// ninety-second one already answered. What only a long run can show is drift:
+// a goroutine that is never finishing, memory that never comes back, a database
+// that gets slower as it grows.
+type sample struct {
+	at         time.Time
+	goroutines int
+	rssKB      int
+	outboxKB   int64
+	countsFor  time.Duration
+}
+
+// take reads everything measurable from outside the agent, plus the one thing
+// that is not — the goroutine count, which the status page reports for exactly
+// this reason.
+func take(t *testing.T, w *world) sample {
+	t.Helper()
+
+	began := time.Now()
+	_ = w.counts(t)
+	s := sample{at: began, countsFor: time.Since(began)}
+
+	if v, err := statusOf(w); err == nil {
+		s.goroutines = v.Goroutines
+	}
+	if fi, err := os.Stat(w.outbox); err == nil {
+		s.outboxKB = fi.Size() / 1024
+	}
+	s.rssKB = rss(w.agent)
+	return s
+}
+
+// rss asks the operating system, because nothing inside the agent should have
+// to report its own memory. ps is not pretty and it is portable enough for the
+// two systems this is ever run on.
+func rss(p *proc) int {
+	if p == nil || p.cmd.Process == nil {
+		return 0
+	}
+	out, err := exec.Command("ps", "-o", "rss=", "-p", fmt.Sprint(p.cmd.Process.Pid)).Output()
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func statusOf(w *world) (statusReading, error) {
+	var v statusReading
+	resp, err := statusClient.Get(w.statusURL + "/api/status")
+	if err != nil {
+		return v, err
+	}
+	defer resp.Body.Close()
+	return v, json.NewDecoder(resp.Body).Decode(&v)
+}
+
+type statusReading struct {
+	State      string `json:"state"`
+	Goroutines int    `json:"goroutines"`
+	Pending    int    `json:"pending"`
+}
+
+// drift reports what the samples did, and fails on the egregious rather than
+// the suspicious.
+//
+// A tight threshold on a machine also running the tests would be a flaky test,
+// which is worse than no test. These ceilings are far above anything healthy —
+// the agent caps connections at 64 and has a handful of fixed goroutines — so
+// crossing one is a leak and not a busy afternoon. The numbers are printed
+// either way, because the trend is the thing a person should read.
+func reportDrift(t *testing.T, s []sample) {
+	t.Helper()
+	if len(s) < 2 {
+		t.Logf("only %d samples; nothing to say about drift", len(s))
+		return
+	}
+
+	first, last := s[0], s[len(s)-1]
+	maxG, maxRSS := 0, 0
+	var slowest time.Duration
+	for _, x := range s {
+		maxG = max(maxG, x.goroutines)
+		maxRSS = max(maxRSS, x.rssKB)
+		slowest = max(slowest, x.countsFor)
+	}
+
+	t.Logf("drift over %s and %d samples:", last.at.Sub(first.at).Round(time.Second), len(s))
+	t.Logf("  goroutines %d → %d (peak %d)", first.goroutines, last.goroutines, maxG)
+	t.Logf("  agent rss  %d KB → %d KB (peak %d KB)", first.rssKB, last.rssKB, maxRSS)
+	t.Logf("  outbox     %d KB → %d KB", first.outboxKB, last.outboxKB)
+	t.Logf("  slowest outbox read %s", slowest.Round(time.Millisecond))
+
+	if maxG > 500 {
+		t.Errorf("%d goroutines at peak; the connection cap is 64, so this is a leak", maxG)
+	}
+	if maxRSS > 512<<10 {
+		t.Errorf("%d KB resident at peak", maxRSS)
+	}
+	if slowest > 10*time.Second {
+		t.Errorf("an outbox read took %s; the database is not keeping up", slowest)
+	}
 }

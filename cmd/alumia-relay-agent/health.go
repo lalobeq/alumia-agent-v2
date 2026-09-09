@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net"
+	"runtime"
 	"sync"
 	"time"
 
@@ -169,6 +170,12 @@ type statusView struct {
 	Quarantined int    `json:"quarantined"`
 	Total       int    `json:"events_on_disk"`
 
+	// Goroutines is here for a soak rather than for a person, and it is the
+	// cheapest leak detector this program has: every connection, drain and ping
+	// runs on one, so a count that climbs across four hours is a goroutine that
+	// is never finishing. It costs a function call.
+	Goroutines int `json:"goroutines"`
+
 	LastPassing string `json:"last_passing"`
 	LastUpload  string `json:"last_upload"`
 	StoreError  string `json:"store_error,omitempty"`
@@ -189,6 +196,7 @@ func (h *health) view(agentID string, now time.Time) statusView {
 
 	v := statusView{
 		AgentID:     agentID,
+		Goroutines:  runtime.NumGoroutine(),
 		Uptime:      since(h.started, now),
 		Connections: h.conns,
 		Passings:    h.passings,
