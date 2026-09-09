@@ -27,7 +27,7 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>48 of 53 parts · Phase 6 of 7</span></div>
+    <div class="row"><b>Overall</b><span>49 of 53 parts · Phase 7 of 7</span></div>
     <div class="bar lg"><i style="width:83%"></i></div>
   </div>
 </header>
@@ -35,31 +35,23 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 6 · part 49 — reconciliation by set difference, never by row count</h3>
+    <h3>Phase 6 is done — the gate passed on 9 Sep 2026</h3>
     <p>
-      <b>Four hours, unattended, and nothing lost.</b> 7,638 races, 3,438 server faults, 5,639 feed
-      faults, 984 restarts and <b>711 kills</b> — then 69,251 passings reconciled on both sides by
-      identity. Not matching totals: every id the agent held checked against every id the server
-      held, in both directions.
+      <b>Four hours unattended, and the sets match exactly.</b> 7,638 races, 3,438 server faults,
+      5,639 feed faults, 984 restarts, 711 kills — then 69,251 passings reconciled on both sides
+      <em>by identity</em>. Goroutines 13 to 15 across 13,837 steps; memory settling at 32 MB; the
+      outbox at 18.5 MB with its slowest read 33 ms.
     </p>
     <p>
-      The drift is what only four hours could say. Goroutines 13 → 15 across 13,837 steps and
-      nearly a thousand agent restarts; resident memory settling at 32 MB; the outbox reaching
-      18.5 MB with its slowest read still 33 ms, which is the partial index earning its place
-      against sixty-nine thousand rows.
+      The phase also gave the agent a face and a voice. One word on a loopback page — OK, HOLDING,
+      SILENT, FAILING — with a line under it saying what to do; the same reading pushed to the
+      server so a website can say it without anybody in the room; and now
+      <code>reconcile</code>, which answers "did everything get through?" by comparing identities
+      rather than totals, because two counts can agree while the two sides hold different events.
     </p>
     <p>
-      A second run went alongside, doing the opposite: 2,000 runners over six mats on <em>one
-      connection</em>, no faults, because the soak is a stress test wearing a race's clothing and
-      every connection it makes lives two seconds. That run needed a keepalive in
-      <code>fakefeed</code> first — the exporter had none, so the agent's three-minute idle
-      watchdog would have dropped a link that is silent for the half hour before the first runner,
-      and would have been right to. At four hours and thirteen minutes: one connection since
-      minute zero, 10,214 passings, no warnings, no errors.
-    </p>
-    <p>
-      Next is the last part of the phase: making that set difference a first-class thing somebody
-      can run against a real event, rather than something a soak does to itself.
+      Phase 5 stays skipped by decision. What is left is Phase 7: the Windows service verbs, and
+      the first evidence this program has ever had about Windows beyond the fact that it compiles.
     </p>
   </div>
 </section>
@@ -187,24 +179,25 @@
     <p class="gate"><b>Blocked on hardware nobody on the project has.</b> Skipped deliberately.</p>
   </div>
 
-  <div class="phase-block current">
+  <div class="phase-block">
     <div class="phase-head">
-      <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">4 / 5</span>
+      <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">5 / 5</span>
     </div>
-    <div class="bar"><i style="width:80%"></i></div>
+    <div class="bar"><i style="width:100%"></i></div>
     <p class="gate"><b>Gate:</b> four hours unattended with random faults on both sides; the final
-      event sets match exactly — sets, not counts.</p>
+      event sets match exactly — sets, not counts.
+      <span class="tag done">passed 9 Sep 2026</span></p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>The status page: one word, readable by whoever is standing there</li>
       <li class="done"><span class="dot"></span>The optional health ping, so the website can say the same thing</li>
       <li class="done"><span class="dot"></span>A soak runner that injects random faults on both sides</li>
       <li class="done"><span class="dot"></span>Four hours, unattended, unwatched</li>
-      <li><span class="dot"></span>Reconciliation by set difference, never by row count</li>
+      <li class="done"><span class="dot"></span>Reconciliation by set difference, never by row count</li>
     </ul>
     <p class="teaches">Teaches: that long-running systems fail differently from short-running ones.</p>
   </div>
 
-  <div class="phase-block">
+  <div class="phase-block current">
     <div class="phase-head">
       <span class="n">07</span><h3>Service wrapper</h3><span class="pct">0 / 4</span>
     </div>
@@ -874,6 +867,38 @@
       <p>
         The cost is a rule an operator has to be told about, so it is logged at startup — a rule
         nobody is told about looks like a bug the first time a health endpoint answers 401.
+      </p>
+      <span class="stamp">9 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>Reconciliation compares identities, asks the server, and repairs only when told twice</h3>
+      <p>
+        <code>reconcile</code> lists what the outbox holds in a window and asks the server what it
+        holds for this agent in the same window, then reports the difference both ways. It does not
+        read its own <code>delivered_at</code>, because "the agent believes it sent this" is exactly
+        the belief under test. It does not compare counts, because two counts can agree while the
+        two sides hold different passings &mdash; the failure nobody notices until a runner asks
+        where their time went.
+      </p>
+      <p>
+        It is read-only unless asked. A tool somebody runs at eight in the morning because they are
+        worried must not be able to make anything worse by being run, so <code>-resend</code> is a
+        separate word to type; it marks the missing events undelivered and the ordinary drain sends
+        them, which is safe to repeat because identity absorbs a duplicate.
+      </p>
+      <p>
+        The guards are about an answer that is wrong rather than data that is lost. A 404, a wrong
+        <code>agent_id</code> and an empty page all read as "the server has nothing", and repairing
+        on that would push a whole race back through an uploader at the moment the far end is
+        already unhealthy. So it refuses on an empty answer and above a quarter of the window, both
+        overridable with <code>-force</code> &mdash; because a server that genuinely lost a race is
+        a real thing and somebody has to be able to say so.
+      </p>
+      <p>
+        The window is not optional: retention prunes delivered events, so comparing sets outside
+        what both sides still remember says nothing. Quarantined events are excluded, since the
+        agent has decided those will never be sent and the server not having one is correct.
       </p>
       <span class="stamp">9 Sep 2026</span>
     </div>
@@ -2111,6 +2136,36 @@
           the nominal course time, not the length of the run: pace multipliers spread the last
           mat's crossings from three-quarters to one and a half times it, so a four-hour race is
           still delivering at six. Realistic for a marathon, and not what the flag name suggests.
+        </td>
+      </tr>
+      <tr>
+        <td>9 Sep 2026</td>
+        <td>
+          <b>Phase 6 gate passed.</b> Reconciliation is now a command rather than something a soak
+          does to itself: <code>reconcile</code> compares identities with the server, over a window,
+          and can requeue what is missing when told twice.
+          <br><br>
+          Two findings in it, both from tests. <code>Requeue</code>'s count was a lie — SQLite
+          reports a matched row as affected whether or not the value changed, so an event that was
+          already queued counted as requeued, and the number handed to an operator would have been
+          the number of ids asked about rather than the number of deliveries reversed. That is the
+          second time on that page a comment claimed more than the code did.
+          <br><br>
+          And the empty-answer guard is arithmetically redundant: an empty answer is always a
+          hundred per cent missing, so the ceiling stops it anyway. Falsifying it came back not
+          caught for exactly that reason. It stays for the sentence it produces — "the server
+          reports nothing at all" points at a wrong URL, "100% is missing" points at the data, and
+          one of those is nearly always the truth — and the test now asserts the specific words, so
+          removing it is caught.
+          <br><br>
+          A forced repair exits non-zero, because at that moment the two sides still differ.
+          Requeueing schedules agreement rather than creating it, and the report says so, since
+          somebody who has just fixed something successfully deserves to know why they were handed
+          a failure.
+          <br><br>
+          Demonstrated against the real binaries, including a first attempt that hit a 404 because
+          the running devserver predated the endpoint — which is the guard chain working: it
+          reported an endpoint problem rather than concluding the race was lost.
         </td>
       </tr>
     </tbody>

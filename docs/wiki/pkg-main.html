@@ -43,7 +43,7 @@
     complains.
   </p>
   <div class="meta">
-    <span><b>Status</b> relaying end to end, with a status page</span>
+    <span><b>Status</b> relaying end to end, with a status page and reconciliation</span>
     <span><b>Package</b> main</span>
     <span><b>Binary</b> alumia-relay-agent</span>
     <span><b>Target</b> windows/amd64</span>
@@ -231,6 +231,72 @@ upload.Wake(wake)</code></pre>
     agent restarted daily would never reach the first tick and a machine left running all season
     would never reclaim anything. A failure there is logged, not returned: running out of disk
     eventually is bad, and stopping the relay because a <code>DELETE</code> failed is worse.
+  </p>
+</section>
+
+<section>
+  <h2>Reconciliation</h2>
+  <div class="api">
+    <span class="sig">alumia-relay-agent reconcile -config &lt;file&gt; [-since 24h] [-resend] [-force]</span>
+    <span class="sig">func <b>difference</b>(mine, theirs []string) (missing, extra []string)</span>
+    <p class="role">Did everything get through? Answered by comparing identities, and read-only
+      unless asked otherwise.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Sets, never counts</span>
+    <p>
+      Two counts can agree while the two sides hold different events: the same number of passings,
+      and not the same passings. A row count says yes to that, and it is the failure worth a whole
+      command, because nobody notices until a runner asks where their time went.
+    </p>
+    <p>
+      It asks the server rather than reading the outbox's own <code>delivered_at</code>, and that
+      is the point. <em>The agent believes it sent this</em> is precisely the belief under test.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a wrong answer looks exactly like a lost race</span>
+    <p>
+      A 404, a wrong <code>agent_id</code> filter, an empty page: all three read as &ldquo;the
+      server has nothing&rdquo;. A tool that repaired on that would push a whole event back through
+      an uploader at the moment the far end is already unhealthy.
+    </p>
+    <p>
+      So <code>-resend</code> refuses when the server reports nothing at all while the outbox holds
+      something, and when more than a quarter of the window is missing &mdash; both overridable
+      with <code>-force</code>, because a server that genuinely lost a race is a real thing and
+      somebody has to be able to say so. An endpoint that will not answer is an error rather than
+      an empty set.
+    </p>
+    <p class="note">
+      The first guard is arithmetically redundant &mdash; an empty answer is always 100% missing,
+      so the ceiling would stop it anyway &mdash; and it stays for the sentence it produces. "The
+      server reports nothing at all" points at a wrong URL; "100% is missing" points at the data,
+      and one of those is nearly always the truth. Falsifying it came back <em>not caught</em>
+      until the test asserted the specific words.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>The window is not optional.</b> Retention prunes delivered events, so an outbox asked about
+    last month honestly reports almost nothing while the server still holds it all. Comparing sets
+    only says something inside the window both sides still remember. Quarantined events are
+    excluded too: the agent has decided those will never be sent, so the server not having one is
+    correct rather than a discrepancy.
+  </p>
+  <p class="note">
+    <b>Where it asks</b> is <code>upload.endpoint</code> with <code>/ids</code> appended, so a
+    working configuration needs no second URL, and <code>-ids-url</code> overrides it because the
+    real server's routing is not this project's to decide. The credential goes with the request.
+  </p>
+  <p class="note">
+    <b>A repair does not create agreement, it schedules it.</b> <code>-resend</code> marks the
+    missing events undelivered and the ordinary drain sends them &mdash; no second sending path,
+    and safe to repeat because a duplicate is absorbed by identity. The run that repairs still
+    exits non-zero, because at that moment the two sides still differ, and the report says so
+    rather than leaving somebody puzzled after a successful fix.
   </p>
 </section>
 

@@ -435,6 +435,38 @@ CREATE INDEX events_undelivered
 </section>
 
 <section>
+  <h2>Reconciliation</h2>
+  <div class="api">
+    <span class="sig">func (s *Store) <b>IDsSince</b>(ctx context.Context, since time.Time) ([]string, error)</span>
+    <span class="sig">func (s *Store) <b>Requeue</b>(ctx context.Context, ids []string) (int, error)</span>
+    <p class="role">What the agent took responsibility for in a window, and the one operation that
+      reverses a delivery.</p>
+  </div>
+  <p>
+    <code>IDsSince</code> leaves out quarantined events: the agent has decided those will never be
+    sent, so the server not having one is correct, and reporting it as a discrepancy would train
+    whoever reads the report to ignore it.
+  </p>
+  <p>
+    <code>Requeue</code> destroys nothing &mdash; the row, its content and its identity are
+    untouched, and the far end absorbs a repeat because every event is named by what it says. Two
+    clauses in it are load-bearing: <code>quarantined_at IS NULL</code>, so requeueing cannot
+    quietly undo a quarantine, and <code>delivered_at IS NOT NULL</code>, so the count means
+    something.
+  </p>
+  <div class="callout trap">
+    <span class="label">Trap &middot; a matched row is not a changed row</span>
+    <p>
+      SQLite reports a row as affected whether or not the <code>UPDATE</code> altered it, so
+      without the <code>delivered_at IS NOT NULL</code> clause an event that was already queued
+      counted as requeued. The number handed back to an operator would have been the number of ids
+      asked about rather than the number of deliveries reversed &mdash; a count that is always
+      right and never means anything.
+    </p>
+  </div>
+</section>
+
+<section>
   <h2>Retention</h2>
   <div class="api">
     <span class="sig">func (s *Store) <b>Prune</b>(ctx context.Context, keepFor time.Duration) (int, error)</span>
