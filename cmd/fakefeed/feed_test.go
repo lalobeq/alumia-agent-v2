@@ -78,6 +78,8 @@ func (a *stubAgent) serve() {
 				reply += "@" + a.version
 			}
 			io.WriteString(conn, reply+terminator)
+		case fn == "Ping":
+			io.WriteString(conn, a.name+"@AckPing"+terminator)
 		case fn == "Passing" && ack:
 			// The number is the last field before the terminator.
 			fields := strings.Split(msg, fieldSep)
@@ -123,7 +125,7 @@ func dialFeed(t *testing.T, a *stubAgent, window int, resend time.Duration, mode
 	}
 	plan.bind(conn)
 	return &feed{conn: conn, name: "FakeFeed", log: quietLog(), faults: plan,
-		window: window, resendAfter: resend}
+		window: window, resendAfter: resend, keepalive: time.Hour}
 }
 
 // immediate builds n messages all due at once.
@@ -337,5 +339,73 @@ func TestNothingIsResentBeforeItsTime(t *testing.T) {
 	}
 	if got := agent.passings(); got != f.sent {
 		t.Errorf("the agent saw %d passings for %d sent; something went twice", got, f.sent)
+	}
+}
+
+// A real exporter connects when the crew arrives and the first runner does not
+// cross for half an hour. Without a keepalive the agent's idle watchdog — three
+// minutes, and right to be — would drop that link before the race started, and
+// the agent would be behaving correctly.
+//
+// This is the behaviour that was missing entirely: the reply reader had a case
+// for AckPing and nothing ever sent the Ping it answers.
+func TestAQuietLinkIsKeptAlive(t *testing.T) {
+	agent := newStubAgent(t, true)
+	f := dialFeed(t, agent, 10, time.Hour)
+	f.keepalive = 60 * time.Millisecond
+
+	// Nothing to send for a while: the messages are all due far in the future.
+	msgs := [][]crossing{{{At: 3 * time.Second, Location: "5KM", Record: record{
+		Time: "13:11:30.904", Chip: "0001000", Type: "UH", Date: "120606",
+		Lap: "1", Device: "4", Reader: "0", Antenna: "00001111",
+		Gate: "0", Bib: "41", Name: "41"}}}}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_ = f.Run(ctx, msgs)
+
+	if f.pinged == 0 {
+		t.Fatal("nothing was sent during half a second of silence; the link would go idle")
+	}
+	if f.ponged == 0 {
+		t.Errorf("%d pings sent and none answered; the replies are not being read", f.pinged)
+	}
+
+	got := 0
+	for _, m := range agent.received() {
+		if strings.Contains(m, "@Ping") {
+			got++
+		}
+	}
+	if got == 0 {
+		t.Errorf("the agent saw no Ping: %v", agent.received())
+	}
+}
+
+// A keepalive sent alongside a stream of passings is noise: the passings are
+// already telling the agent the link is alive.
+func TestNoKeepaliveWhileThereIsTraffic(t *testing.T) {
+	agent := newStubAgent(t, true)
+	f := dialFeed(t, agent, 10, time.Hour)
+	f.keepalive = 300 * time.Millisecond
+
+	// Spread out, so the feed is still sending when the keepalive ticker fires.
+	// immediate() finishes in milliseconds and the loop exits before the first
+	// tick, which is how the first version of this test passed with the idle
+	// check deleted.
+	msgs := immediate(12)
+	for i := range msgs {
+		msgs[i][0].At = time.Duration(i) * 60 * time.Millisecond
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+	defer cancel()
+	_ = f.Run(ctx, msgs)
+
+	if f.sent < 6 {
+		t.Fatalf("only %d messages went; the traffic was not sustained enough to test", f.sent)
+	}
+	if f.pinged != 0 {
+		t.Errorf("%d keepalives sent while %d messages were going", f.pinged, f.sent)
 	}
 }

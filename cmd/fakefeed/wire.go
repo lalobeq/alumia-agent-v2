@@ -37,6 +37,17 @@ func pong(source string) string {
 	return source + fieldSep + "Pong" + terminator
 }
 
+// ping is the keepalive. Timing & Scoring sends one when it has nothing else to
+// say, and the agent answers AckPing.
+//
+// Without it a real exporter would be disconnected before the race started: it
+// connects when the crew arrives, and the first runner does not cross a mat for
+// half an hour. The agent's idle watchdog is three minutes, and it is right to
+// be — a link that has gone quiet with no keepalive on it has gone.
+func ping(source string) string {
+	return source + fieldSep + "Ping" + terminator
+}
+
 // passing builds one Passing message: the location as the source, then a record
 // per crossing, then the message number that the acknowledgement will echo.
 //

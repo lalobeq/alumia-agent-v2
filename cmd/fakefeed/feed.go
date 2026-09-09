@@ -36,16 +36,28 @@ type feed struct {
 	// success. The vendor holds ten and then waits; so does this.
 	window int
 
+	// keepalive is how long the link may be silent before a Ping goes.
+	//
+	// It has to be comfortably under the agent's idle timeout, which is three
+	// minutes by default. This is the behaviour that makes a long quiet
+	// stretch — the half hour between an exporter connecting and the first
+	// runner crossing — survivable, and it was missing entirely: the reply
+	// reader had a case for AckPing and nothing ever sent the Ping it answers.
+	keepalive time.Duration
+
 	// resendAfter is how long an unacknowledged message waits before it goes
 	// again. It is what produces duplicates at the agent, which is what the
 	// content-derived identity in the outbox exists for — without it, dedupe is
 	// never exercised from the wire at all.
 	resendAfter time.Duration
 
-	sent     int
-	resent   int
-	acked    int
-	outbound int // the next message number
+	sent      int
+	resent    int
+	acked     int
+	pinged    int
+	ponged    int
+	lastWrite time.Time
+	outbound  int // the next message number
 }
 
 // Run plays the whole race and returns when everything has been acknowledged.
@@ -71,9 +83,14 @@ func (f *feed) Run(ctx context.Context, msgs [][]crossing) error {
 	resend := time.NewTicker(f.resendAfter / 2)
 	defer resend.Stop()
 
+	quiet := time.NewTicker(f.keepalive / 2)
+	defer quiet.Stop()
+
 	start := time.Now()
 	i := 0
 
+	// The loop ends when everything has been sent and acknowledged; keepalives
+	// are not tracked as outstanding, because nothing is owed for them.
 	for i < len(msgs) || len(outstanding) > 0 {
 		// due is nil while the window is full, which is the stall: this select
 		// then waits for an acknowledgement or a resend and sends nothing. That
@@ -98,6 +115,11 @@ func (f *feed) Run(ctx context.Context, msgs [][]crossing) error {
 				f.sent, f.acked, err)
 
 		case number := <-acks:
+			if number == "" {
+				// A keepalive was answered. Nothing is outstanding for it.
+				f.ponged++
+				continue
+			}
 			if _, ok := outstanding[number]; !ok {
 				// An acknowledgement for something not outstanding. Worth
 				// saying out loud: it means the agent answered twice, or
@@ -107,6 +129,18 @@ func (f *feed) Run(ctx context.Context, msgs [][]crossing) error {
 			}
 			delete(outstanding, number)
 			f.acked++
+
+		case <-quiet.C:
+			// Only when there is nothing else going on. A keepalive sent
+			// alongside a stream of passings is noise: the passings are already
+			// telling the agent the link is alive.
+			if time.Since(f.lastWrite) < f.keepalive {
+				continue
+			}
+			f.pinged++
+			if err := f.write(ping(f.name)); err != nil {
+				return err
+			}
 
 		case <-resend.C:
 			for number, m := range outstanding {
@@ -205,7 +239,10 @@ func (f *feed) readAcks(acks chan<- string) error {
 		case "AckPassing", "AckMarker":
 			acks <- number
 		case "AckPing":
-			// The agent asking whether we are alive. Nothing to do.
+			// The answer to a keepalive. Counted rather than ignored: an agent
+			// that stopped answering them would look exactly like one that was
+			// fine, right up until the connection died.
+			acks <- ""
 		default:
 			f.log.Warn("unexpected reply", "function", function)
 		}
@@ -221,6 +258,7 @@ func (f *feed) write(msg string) error {
 	if err != nil {
 		return fmt.Errorf("writing to the agent: %w", err)
 	}
+	f.lastWrite = time.Now()
 	return nil
 }
 

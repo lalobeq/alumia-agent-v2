@@ -21,30 +21,31 @@ import (
 
 func main() {
 	var (
-		addr    = flag.String("addr", "127.0.0.1:3097", "the agent's listener")
-		name    = flag.String("name", "FakeFeed", "the exporter name this feed reports")
-		runners = flag.Int("runners", 40, "how many runners are in the race")
-		matList = flag.String("mats", "5KM,10KM,FINISH", "the mats, in course order")
-		length  = flag.Duration("length", 30*time.Second, "how long the race takes to play")
-		seed    = flag.Uint64("seed", 1, "the race is deterministic given this")
-		window  = flag.Int("window", 10, "unacknowledged messages before the feed stalls")
-		resend  = flag.Duration("resend", 20*time.Second, "how long before an unacknowledged message goes again")
-		faults  = flag.String("faults", "", "comma-separated: garbage, split, duplicate, drop, halfclose, unknown")
-		after   = flag.Int("fault-after", 5, "messages to send before the faults fire")
+		addr      = flag.String("addr", "127.0.0.1:3097", "the agent's listener")
+		name      = flag.String("name", "FakeFeed", "the exporter name this feed reports")
+		runners   = flag.Int("runners", 40, "how many runners are in the race")
+		matList   = flag.String("mats", "5KM,10KM,FINISH", "the mats, in course order")
+		length    = flag.Duration("length", 30*time.Second, "how long the race takes to play")
+		seed      = flag.Uint64("seed", 1, "the race is deterministic given this")
+		window    = flag.Int("window", 10, "unacknowledged messages before the feed stalls")
+		resend    = flag.Duration("resend", 20*time.Second, "how long before an unacknowledged message goes again")
+		keepalive = flag.Duration("keepalive", 30*time.Second, "how long the link may be silent before a Ping")
+		faults    = flag.String("faults", "", "comma-separated: garbage, split, duplicate, drop, halfclose, unknown")
+		after     = flag.Int("fault-after", 5, "messages to send before the faults fire")
 	)
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 	if err := run(*addr, *name, *matList, *faults, *runners, *window, *after,
-		*length, *resend, *seed, log); err != nil {
+		*length, *resend, *keepalive, *seed, log); err != nil {
 		log.Error("fakefeed stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
 func run(addr, name, matList, faultList string, runners, window, after int,
-	length, resend time.Duration, seed uint64, log *slog.Logger) error {
+	length, resend, keepalive time.Duration, seed uint64, log *slog.Logger) error {
 
 	mats := splitMats(matList)
 	if len(mats) == 0 {
@@ -58,6 +59,9 @@ func run(addr, name, matList, faultList string, runners, window, after int,
 	}
 	if resend <= 0 {
 		return fmt.Errorf("a resend interval of %s", resend)
+	}
+	if keepalive <= 0 {
+		return fmt.Errorf("a keepalive interval of %s: the link would be dropped as idle", keepalive)
 	}
 
 	// Every argument is checked before anything is opened, so a typo is
@@ -87,7 +91,7 @@ func run(addr, name, matList, faultList string, runners, window, after int,
 
 	f := &feed{
 		conn: conn, name: name, log: log, faults: plan,
-		window: window, resendAfter: resend,
+		window: window, resendAfter: resend, keepalive: keepalive,
 	}
 
 	log.Info("playing a race",
@@ -95,7 +99,8 @@ func run(addr, name, matList, faultList string, runners, window, after int,
 		"length", length, "seed", seed, "window", window)
 
 	err = f.Run(ctx, msgs)
-	log.Info("finished", "sent", f.sent, "acknowledged", f.acked, "resent", f.resent)
+	log.Info("finished", "sent", f.sent, "acknowledged", f.acked, "resent", f.resent,
+		"pings", f.pinged, "pongs", f.ponged)
 	if err != nil {
 		return err
 	}
