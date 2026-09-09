@@ -51,6 +51,8 @@ const usage = `alumia-relay-agent — relays MYLAPS timing passings to a web ser
 usage:
   alumia-relay-agent run      -config <file>   run the relay in the foreground
   alumia-relay-agent validate -config <file>   check a config file and show what it means
+  alumia-relay-agent reconcile -config <file>  compare what this agent holds with what the
+                                               server holds, by identity rather than by count
 
 -config is required and takes an explicit path. There is no search path and no
 default location, so a file that is not there reports the exact path tried.
@@ -68,6 +70,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return cmdRun(ctx, args[1:], stdout, stderr)
 	case "validate":
 		return cmdValidate(args[1:], stdout, stderr)
+	case "reconcile":
+		return cmdReconcile(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
