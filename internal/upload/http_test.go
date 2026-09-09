@@ -107,7 +107,6 @@ func TestRefusalsAreNotRetriedAndAreClassified(t *testing.T) {
 		want   error
 	}{
 		{http.StatusBadRequest, ErrRejected},
-		{http.StatusConflict, ErrRejected},
 		{http.StatusUnprocessableEntity, ErrRejected},
 		// Halving is the right answer to a batch that is too big, so this is
 		// content even though it is not about any one event's fields.
@@ -116,6 +115,9 @@ func TestRefusalsAreNotRetriedAndAreClassified(t *testing.T) {
 		// None of these are about the passings. Quarantining on them would
 		// throw away good data because somebody typed the URL wrong.
 		{http.StatusUnauthorized, ErrMisconfigured},
+		// A duplicate this agent re-sent on purpose must never be quarantined,
+		// and 409 is what a unique-key violation answers by default.
+		{http.StatusConflict, ErrMisconfigured},
 		{http.StatusForbidden, ErrMisconfigured},
 		{http.StatusNotFound, ErrMisconfigured},
 		{http.StatusMethodNotAllowed, ErrMisconfigured},

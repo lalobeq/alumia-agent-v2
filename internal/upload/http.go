@@ -42,10 +42,19 @@ var ErrMisconfigured = errors.New("upload: the server refused this agent")
 // 413 is here and it is not a mistake: halving is exactly the right response to
 // a batch that is too big, and a single event the server still calls too large
 // is genuinely something it will never accept.
+//
+// 409 is deliberately absent, and it was on this list until the server got
+// written. Under content-derived identity a real conflict means the same id
+// carrying different content, which is genuinely poison — but 409 is also what
+// most frameworks answer to a duplicate key, and this agent re-sends by design:
+// at-least-once delivery, plus the crash between sending and marking that
+// nothing can close. A server that took the default would turn every re-send
+// into a quarantined passing, and nobody would find out until somebody asked
+// where a runner's time went. The contract says a duplicate is 200; this says
+// what happens when the contract is not kept.
 func rejectsContent(code int) bool {
 	switch code {
 	case http.StatusBadRequest,
-		http.StatusConflict,
 		http.StatusRequestEntityTooLarge,
 		http.StatusUnprocessableEntity:
 		return true
