@@ -18,10 +18,11 @@ import (
 const defaultMaxBody = 8 << 20
 
 type ingester struct {
-	mem   *memory
-	board *board
-	key   string
-	log   *slog.Logger
+	mem    *memory
+	board  *board
+	faults *faults
+	key    string
+	log    *slog.Logger
 
 	// maxBody is a field rather than a constant so a test can make it small
 	// enough to reach, and so the fault drills can shrink it on purpose.
@@ -46,6 +47,25 @@ type ingester struct {
 // check here would be unreachable, and unreachable code that looks live is
 // worse than none.
 func (in *ingester) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The fault is consulted before anything else, including the credential,
+	// because it is standing in for a server that never got as far as looking
+	// at the request. A 500 that only happened to well-formed authorised
+	// requests would be a strange sort of outage.
+	//
+	// Nothing else in this program consults it. The board, the state endpoint
+	// and the stream are all untouched by a fault, and that is the point: a
+	// fault that also broke the thing you are watching with would make the
+	// recovery invisible, and watching the recovery is the whole gate.
+	if f := in.faults.take(); f.active() {
+		in.mem.faulted()
+		in.board.publish()
+		if in.faults.apply(w, r, f) {
+			in.log.Warn("injected a fault", "mode", f.Mode)
+			return
+		}
+		in.log.Warn("injected a delay, now handling the request", "mode", f.Mode, "ms", f.Delay)
+	}
+
 	if !in.authorised(r) {
 		// 401, never 400. The agent must not read a wrong key as bad data.
 		http.Error(w, "bad or missing bearer token", http.StatusUnauthorized)

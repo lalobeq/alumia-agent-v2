@@ -292,7 +292,8 @@ func TestATooLargeBodyIsRefusedWithoutBeingRead(t *testing.T) {
 	mem := newMemory()
 	mux := http.NewServeMux()
 	mux.Handle("POST "+ingestPath, &ingester{
-		mem: mem, board: newBoard(mem), key: testKey, log: quietLog(), maxBody: 512,
+		mem: mem, board: newBoard(mem, &faults{}), faults: &faults{},
+		key: testKey, log: quietLog(), maxBody: 512,
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()

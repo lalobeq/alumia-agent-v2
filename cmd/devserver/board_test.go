@@ -110,7 +110,7 @@ func TestARefusalReachesTheStreamWithItsReason(t *testing.T) {
 // that would block is the one receiving passings.
 func TestASubscriberThatNeverReadsCannotStallIngestion(t *testing.T) {
 	mem := newMemory()
-	b := newBoard(mem)
+	b := newBoard(mem, &faults{})
 
 	// A subscriber that will never read from its channel.
 	stuck := b.subscribe()
@@ -141,7 +141,7 @@ func TestASubscriberThatNeverReadsCannotStallIngestion(t *testing.T) {
 // misses updates, the next message it reads still describes the whole world.
 func TestADroppedUpdateLosesNothing(t *testing.T) {
 	mem := newMemory()
-	b := newBoard(mem)
+	b := newBoard(mem, &faults{})
 	ch := b.subscribe()
 	defer b.unsubscribe(ch)
 
@@ -192,7 +192,7 @@ func TestAClosedPageIsForgotten(t *testing.T) {
 // is the assertion.
 func TestTheBoardUnderConcurrentPagesAndPassings(t *testing.T) {
 	mem := newMemory()
-	b := newBoard(mem)
+	b := newBoard(mem, &faults{})
 
 	var wg sync.WaitGroup
 	for i := range 8 {

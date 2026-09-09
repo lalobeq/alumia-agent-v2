@@ -47,6 +47,22 @@
   }
   #why:empty, #why.hidden { display:none; }
 
+  .faults { display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; padding:0 1.25rem 1rem; }
+  .faults .label { font-size:.72rem; color:var(--ink-3); text-transform:uppercase; letter-spacing:.06em; margin-right:.3rem; }
+  button {
+    font:inherit; font-size:.78rem; color:var(--ink-2); cursor:pointer;
+    background:var(--panel); border:1px solid var(--rule); border-radius:4px; padding:.3rem .6rem;
+  }
+  button:hover { color:var(--ink); border-color:#3a4152; }
+  button.clear { color:var(--ok); }
+
+  #fault {
+    margin:0 1.25rem 1rem; padding:.6rem .9rem;
+    background:#241d1d; border:1px solid #4a2f2c; border-left:2px solid var(--bad);
+    border-radius:4px; color:#f0c4c0; font-size:.82rem;
+  }
+  #fault.hidden { display:none; }
+
   .wrap { padding:0 1.25rem 2rem; }
   table { width:100%; border-collapse:collapse; }
   th {
@@ -78,7 +94,21 @@
   <div class="c dup"><b id="duplicates">0</b><span>duplicates</span></div>
   <div class="c bad"><b id="rejected">0</b><span>rejected</span></div>
   <div class="c warn"><b id="conflicts">0</b><span>conflicts</span></div>
+  <div class="c warn"><b id="faulted">0</b><span>faulted</span></div>
 </div>
+
+<div class="faults">
+  <span class="label">break it</span>
+  <button data-f='{"mode":"500","remaining":3}'>500 &times;3</button>
+  <button data-f='{"mode":"429","remaining":3}'>429 &times;3</button>
+  <button data-f='{"mode":"slow","remaining":3,"delay_ms":3000}'>slow 3s &times;3</button>
+  <button data-f='{"mode":"hang","remaining":1}'>hang &times;1</button>
+  <button data-f='{"mode":"401"}'>401 until cleared</button>
+  <button data-f='{"mode":"400"}'>400 until cleared</button>
+  <button class="clear" data-f='{"mode":""}'>clear</button>
+</div>
+
+<div id="fault" class="hidden"></div>
 
 <div id="why" class="hidden"></div>
 
@@ -100,7 +130,7 @@ let seen = new Set();
 let first = true;
 
 function render(s) {
-  for (const k of ["received", "stored", "duplicates", "rejected", "conflicts"]) {
+  for (const k of ["received", "stored", "duplicates", "rejected", "conflicts", "faulted"]) {
     $(k).textContent = s.stats[k] ?? 0;
   }
 
@@ -110,6 +140,17 @@ function render(s) {
     why.classList.remove("hidden");
   } else {
     why.classList.add("hidden");
+  }
+
+  const f = s.fault || {};
+  const banner = $("fault");
+  if (f.mode) {
+    const left = f.remaining < 0 ? "until cleared" : f.remaining + " more request(s)";
+    const what = f.mode === "slow" ? `answering ${f.delay_ms}ms late` : `answering ${f.mode}`;
+    banner.textContent = `fault injected — ${what}, ${left}`;
+    banner.classList.remove("hidden");
+  } else {
+    banner.classList.add("hidden");
   }
 
   const events = s.events || [];
@@ -148,6 +189,19 @@ function link(state, text) {
   const el = $("link");
   el.className = state;
   $("linktext").textContent = text;
+}
+
+// The buttons are the drill. Sending JSON is not decoration: a cross-origin
+// POST carrying application/json needs a preflight this server never answers,
+// so a page on any other site cannot reach in and stop a race.
+for (const btn of document.querySelectorAll("button[data-f]")) {
+  btn.addEventListener("click", async () => {
+    await fetch("/api/fault", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: btn.dataset.f,
+    });
+  });
 }
 
 // EventSource reconnects on its own when the server goes away and comes back,

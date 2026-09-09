@@ -77,13 +77,14 @@ func run(addr string, log *slog.Logger) error {
 // two places, and a typo in this one would 404 at the demo with every test
 // still green.
 func newMux(mem *memory, key string, log *slog.Logger) (*http.ServeMux, *board) {
-	b := newBoard(mem)
+	fs := &faults{}
+	b := newBoard(mem, fs)
 
 	mux := http.NewServeMux()
 	// The method belongs in the pattern, so the mux answers 405 and sets Allow
 	// without the handler having to.
 	mux.Handle("POST "+ingestPath, &ingester{
-		mem: mem, board: b, key: key, log: log, maxBody: defaultMaxBody,
+		mem: mem, board: b, faults: fs, key: key, log: log, maxBody: defaultMaxBody,
 	})
 
 	// The board is deliberately unauthenticated and deliberately read-only. It
@@ -93,6 +94,10 @@ func newMux(mem *memory, key string, log *slog.Logger) (*http.ServeMux, *board) 
 	mux.HandleFunc("GET /{$}", b.page)
 	mux.HandleFunc("GET /api/state", b.state)
 	mux.HandleFunc("GET /events", b.stream)
+
+	// The one endpoint here that changes what the server does, and the reason
+	// loopbackOnly stopped being prudence and became the only control there is.
+	mux.HandleFunc("POST /api/fault", faultHandler(fs, b))
 	return mux, b
 }
 

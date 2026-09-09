@@ -21,6 +21,11 @@ type stats struct {
 	Conflicts  int `json:"conflicts"`
 	Rejected   int `json:"rejected"`
 
+	// Faulted counts requests this server was told to ruin on purpose. It is
+	// on the board so that a drill cannot be mistaken for a bug, and a bug
+	// during a drill cannot be mistaken for the drill.
+	Faulted int `json:"faulted"`
+
 	// Not a count, and on the board for the same reason the count is: during a
 	// fault drill the question is never "how many were refused" but "refused
 	// for what". This is the sentence the agent will also be storing as the
@@ -78,6 +83,12 @@ func (m *memory) rejected(n int, reason string) {
 	defer m.mu.Unlock()
 	m.stats.Rejected += n
 	m.stats.LastRejection = reason
+}
+
+func (m *memory) faulted() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stats.Faulted++
 }
 
 func (m *memory) snapshot() stats {

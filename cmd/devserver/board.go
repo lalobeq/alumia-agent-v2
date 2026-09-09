@@ -20,6 +20,7 @@ var boardHTML []byte
 type snapshot struct {
 	Stats  stats   `json:"stats"`
 	Events []event `json:"events"`
+	Fault  fault   `json:"fault"`
 }
 
 // boardEvents is how many passings the board keeps on screen. A race is
@@ -37,14 +38,15 @@ const heartbeat = 10 * time.Second
 
 // board serves the page and streams changes to it.
 type board struct {
-	mem *memory
+	mem    *memory
+	faults *faults
 
 	mu   sync.Mutex
 	subs map[chan []byte]struct{}
 }
 
-func newBoard(mem *memory) *board {
-	return &board{mem: mem, subs: make(map[chan []byte]struct{})}
+func newBoard(mem *memory, fs *faults) *board {
+	return &board{mem: mem, faults: fs, subs: make(map[chan []byte]struct{})}
 }
 
 // publish sends the current state to every open page.
@@ -94,7 +96,11 @@ func (b *board) publish() {
 }
 
 func (b *board) snapshot() snapshot {
-	return snapshot{Stats: b.mem.snapshot(), Events: b.mem.latest(boardEvents)}
+	return snapshot{
+		Stats:  b.mem.snapshot(),
+		Events: b.mem.latest(boardEvents),
+		Fault:  b.faults.get(),
+	}
 }
 
 func (b *board) subscribe() chan []byte {
