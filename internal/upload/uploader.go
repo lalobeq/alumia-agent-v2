@@ -19,6 +19,32 @@ type Sender interface {
 	Send(ctx context.Context, p Payload) error
 }
 
+// errWaiting says the head of the queue is refused and the clock will not allow
+// another quarantine yet.
+//
+// It is a sentinel rather than an ordinary error because it is not a failure:
+// nothing has gone wrong that was not already wrong, the events are queued and
+// safe, and there is nothing to do but come back. Returned as a plain error it
+// made the drain log a warning on every pass — and passes are as frequent as
+// passings, so a slow-burning refusal would have buried the log it exists to
+// make readable.
+var errWaiting = errors.New("upload: refused, and not yet eligible to quarantine")
+
+// quarantineEvery is the shortest time that may pass between two quarantines.
+//
+// The cap used to be one per drain pass, which sounded like a rate and is not:
+// a pass is triggered by the wake channel, so during a race passes happen as
+// fast as passings arrive. A soak found a server refusing every batch
+// quarantining eighteen passings in two seconds — the whole point of the cap,
+// which was to be slow enough for a person to notice, bounded nothing at all.
+//
+// Thirty seconds is long enough that a broken validator at the far end shows up
+// as a growing backlog and a warning in the log rather than as an emptied race,
+// and short enough that a genuinely poisoned event is out of the way inside a
+// minute. What it costs is that everything behind that event waits those
+// seconds — waits, and is not lost, because the outbox is holding it.
+const quarantineEvery = 30 * time.Second
+
 // Uploader drains the outbox into the server.
 type Uploader struct {
 	store   *store.Store
@@ -27,13 +53,39 @@ type Uploader struct {
 	batch   int
 	wait    time.Duration
 	log     *slog.Logger
+
+	// lastQuarantine is touched only by the drain goroutine, which is the only
+	// thing that quarantines.
+	lastQuarantine time.Time
+
+	// blocked says the head of the queue is something the drain cannot get past
+	// until the clock allows another quarantine.
+	//
+	// Without it the waiting was free only from the outbox's point of view. The
+	// drain is woken by every stored passing, so each arriving passing made it
+	// re-claim the same batch and bisect it again — eight refused requests to
+	// rediscover the event it already knew about, over and over for thirty
+	// seconds, against a server that is by definition already unhappy. Waiting
+	// means waiting.
+	//
+	// It is a flag rather than a deadline of its own, because a second clock
+	// derived from the first is a second clock to keep in step: this one is
+	// simply "still blocked", and mayQuarantine decides when that stops being
+	// true.
+	blocked bool
+
+	// quarantineEvery is a field rather than the constant so a test can make it
+	// small enough to reach. A rule expressed in wall-clock time cannot be
+	// tested in a unit test that must not take half a minute.
+	quarantineEvery time.Duration
 }
 
 func New(st *store.Store, send Sender, agentID string, batch int, wait time.Duration, log *slog.Logger) *Uploader {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Uploader{store: st, send: send, agentID: agentID, batch: batch, wait: wait, log: log}
+	return &Uploader{store: st, send: send, agentID: agentID, batch: batch, wait: wait,
+		log: log, quarantineEvery: quarantineEvery}
 }
 
 // Wake nudges an uploader that something has arrived. It never blocks.
@@ -94,19 +146,35 @@ func (u *Uploader) Run(ctx context.Context, wake <-chan struct{}) {
 // drain sends batches until the outbox has nothing left, and reports how many
 // events went.
 //
-// At most one event is quarantined per pass, and the pass ends when one is.
-// That is the guard on the whole idea: quarantine is a decision to stop sending
-// a passing, and one bug — in the parser here, or in the validator at the other
-// end — could otherwise make that decision about the entire race inside a
-// single pass. Capping it at one per interval, with a warning each time, is
-// slow enough for a person to notice and stop it. A genuinely poisoned event
-// costs one extra cycle; the good events in its batch still go, in this pass.
+// At most one event is quarantined per quarantineEvery, measured on the clock,
+// and the pass ends when one is. That is the guard on the whole idea:
+// quarantine is a decision to stop sending a passing, and one bug — in the
+// parser here, or in the validator at the other end — could otherwise make that
+// decision about the entire race.
+//
+// It was one per pass until a soak measured it. A pass is triggered by the wake
+// channel, so a race produces passes as fast as it produces passings: a server
+// refusing every batch quarantined eighteen of thirty-six in two seconds. A
+// counter over an event-driven loop bounds nothing in the units anybody cares
+// about, which are seconds.
+//
+// A genuinely poisoned event now costs up to that interval before the queue
+// behind it moves. It waits rather than being lost, because the outbox is
+// holding it, and that is the trade: a slower recovery from one bad passing in
+// exchange for a bad deploy at the far end not being able to empty a race.
 func (u *Uploader) drain(ctx context.Context) (int, error) {
 	total := 0
 	for {
 		if ctx.Err() != nil {
 			return total, nil
 		}
+		if u.blocked && !u.mayQuarantine(time.Now()) {
+			// The head of the queue cannot be got past yet. Claiming would
+			// return the same rows and asking again would get the same answer,
+			// so this pass does nothing at all.
+			return total, nil
+		}
+		u.blocked = false
 
 		events, err := u.store.Claim(ctx, u.batch)
 		if err != nil {
@@ -120,25 +188,49 @@ func (u *Uploader) drain(ctx context.Context) (int, error) {
 		// makes progress even if the send then hangs or the process dies. The
 		// blockage is cleared first; sending is what happens next.
 		//
-		// One of them, not all of them, for the same reason a refusal
-		// quarantines one: ParseRecord getting stricter in a release would make
-		// every stored record unreadable, and a loop here would act on that
-		// across the whole backlog before anyone saw the first warning. The
-		// others stay queued and come back next pass. The invariant is uniform
-		// — at most one event leaves the queue per pass, whatever the cause.
+		// One of them, not all of them, and only if the clock allows: the same
+		// rule a refusal gets, for the same reason. ParseRecord getting
+		// stricter in a release would make every stored record unreadable, and
+		// a loop here would act on that across the whole backlog before anyone
+		// saw the first warning. The others stay queued.
 		p, bad := NewPayload(u.agentID, events)
-		if len(bad) > 0 {
+		quarantined := false
+		if len(bad) > 0 && u.mayQuarantine(time.Now()) {
 			if err := u.quarantine(ctx, bad[0].ID, "unreadable in the outbox: "+bad[0].Reason); err != nil {
 				return total, err
 			}
+			quarantined = true
 		}
 
 		sent, stuck, err := u.sendBatch(ctx, p)
 		total += sent
-		if err != nil {
+		switch {
+		case errors.Is(err, errWaiting):
+			// Blocked rather than broken. The events stay queued, and the
+			// status page already says so, because the send that provoked this
+			// failed and was seen. Nothing more is attempted until the clock
+			// says a quarantine is allowed, or every wake would pay for the
+			// bisection again.
+			u.blocked = true
+			return total, nil
+		case err != nil:
 			return total, err
 		}
-		if len(bad) > 0 || stuck > 0 {
+		if quarantined || stuck > 0 {
+			return total, nil
+		}
+		if len(bad) > 0 {
+			// An unreadable record the clock will not let us act on yet. It is
+			// still at the head of the queue, so claiming again would return it
+			// again — the pass ends and the wait is respected here as it is for
+			// a refusal.
+			//
+			// Not for ordering: the good events in this batch have already gone
+			// past it, so order beyond the blockage is broken before this line
+			// is reached. Saying so, because the reason written here first was
+			// exactly that, and a comment naming the wrong mechanism is how the
+			// right one gets deleted.
+			u.blocked = true
 			return total, nil
 		}
 
@@ -189,7 +281,13 @@ func (u *Uploader) sendBatch(ctx context.Context, p Payload) (sent, stuck int, e
 		return 0, 0, fmt.Errorf("upload: sending %d events: %w", len(p.Events), err)
 
 	case len(p.Events) == 1:
-		// Refused on its own, so it is the cause and not a passenger.
+		// Refused on its own, so it is the cause and not a passenger — but not
+		// necessarily one that may be quarantined yet. Under a server refusing
+		// everything, this is reached constantly, and the interval is the only
+		// thing standing between that and an emptied race.
+		if !u.mayQuarantine(time.Now()) {
+			return 0, 0, errWaiting
+		}
 		if qerr := u.quarantine(ctx, p.Events[0].ID, err.Error()); qerr != nil {
 			return 0, 0, qerr
 		}
@@ -208,6 +306,17 @@ func (u *Uploader) sendBatch(ctx context.Context, p Payload) (sent, stuck int, e
 	return ls + rs, lq + rq, rerr
 }
 
+// mayQuarantine reports whether enough time has passed since the last one.
+//
+// Wall clock rather than passes, because passes are event-driven and a race
+// produces them as fast as it produces passings. The first quarantine after a
+// start is always allowed: a zero time is longer ago than any interval, and an
+// agent that had to wait half a minute before dealing with a poisoned event
+// left over from yesterday would be stuck for no reason.
+func (u *Uploader) mayQuarantine(now time.Time) bool {
+	return now.Sub(u.lastQuarantine) >= u.quarantineEvery
+}
+
 // quarantine wraps the store call with the log line, and every quarantine in
 // this package goes through it. A quarantine nobody hears about is a passing
 // dropped silently, which is the failure this whole program is built against,
@@ -215,9 +324,17 @@ func (u *Uploader) sendBatch(ctx context.Context, p Payload) (sent, stuck int, e
 // says which kind it was — "unreadable in the outbox" or the server's own
 // words — and the id looks the passing up in Quarantines.
 func (u *Uploader) quarantine(ctx context.Context, id, reason string) error {
-	u.log.Warn("quarantining a stored event", "id", id, "reason", reason)
+	// The store call first, and the clock and the warning only if it worked.
+	//
+	// Stamping before it meant a quarantine that failed still spent the
+	// interval — and with the waiting path staying quiet, the next thirty
+	// seconds reported nothing at all while the outbox stayed blocked. A
+	// warning saying an event was quarantined when it was not is worse than
+	// either.
 	if err := u.store.Quarantine(ctx, id, reason); err != nil {
 		return fmt.Errorf("upload: quarantining %s: %w", id, err)
 	}
+	u.lastQuarantine = time.Now()
+	u.log.Warn("quarantined a stored event", "id", id, "reason", reason)
 	return nil
 }

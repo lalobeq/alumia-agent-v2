@@ -170,25 +170,60 @@ func TestAMisconfiguredServerQuarantinesNothing(t *testing.T) {
 	}
 }
 
-// The blast-radius guard. A server that has started refusing everything looks
-// exactly like a batch of poison, and the difference between the two is only
-// visible over time — so the pass stops after one, leaving somebody a chance to
-// notice before the race is gone.
-func TestOnlyOneEventIsQuarantinedPerPass(t *testing.T) {
+// The blast-radius guard, and it is a clock rather than a counter.
+//
+// It used to be one per drain pass, which sounded like a rate and was not: a
+// pass is triggered by the wake channel, so a race produces passes as fast as
+// it produces passings. A soak watching a server refuse every batch quarantined
+// eighteen passings in two seconds — a cap that bounded nothing.
+func TestQuarantineIsRateLimitedByTheClockNotByPasses(t *testing.T) {
 	s := openStore(t)
 	ids := storeN(t, s, 8)
 	send := newPicky(ids...)
 	u := New(s, send, "venue-42", 8, settle, quietLog())
+	u.quarantineEvery = time.Hour
 
-	for pass := 1; pass <= 3; pass++ {
+	// However many passes run, one goes.
+	for pass := 1; pass <= 5; pass++ {
 		if _, err := u.drain(context.Background()); err != nil {
 			t.Fatalf("drain %d: %v", pass, err)
 		}
-		_, quarantined := counts(t, s)
-		if quarantined != pass {
-			t.Fatalf("after %d passes %d events are quarantined, want %d",
-				pass, quarantined, pass)
+	}
+	if _, quarantined := counts(t, s); quarantined != 1 {
+		t.Fatalf("%d events quarantined across five passes inside one interval, want 1",
+			quarantined)
+	}
+
+	// And when the interval has passed, the next one may go.
+	u.lastQuarantine = time.Now().Add(-2 * time.Hour)
+	if _, err := u.drain(context.Background()); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	if _, quarantined := counts(t, s); quarantined != 2 {
+		t.Errorf("%d quarantined after the interval passed, want 2", quarantined)
+	}
+}
+
+// Nothing is lost while the clock runs. The events a refusal will eventually
+// quarantine stay queued meanwhile, which is the whole reason waiting is safe.
+func TestWaitingToQuarantineStrandsNothing(t *testing.T) {
+	s := openStore(t)
+	ids := storeN(t, s, 8)
+	send := newPicky(ids...)
+	u := New(s, send, "venue-42", 8, settle, quietLog())
+	u.quarantineEvery = time.Hour
+
+	for pass := range 5 {
+		if _, err := u.drain(context.Background()); err != nil {
+			t.Fatalf("drain %d: %v", pass, err)
 		}
+	}
+	pending, quarantined := counts(t, s)
+	if quarantined+pending != 8 {
+		t.Errorf("%d queued and %d quarantined; 8 passings went in", pending, quarantined)
+	}
+	if pending != 7 {
+		t.Errorf("%d still queued, want the 7 that were not quarantined", pending)
 	}
 }
 
@@ -272,7 +307,7 @@ func corrupt(t *testing.T, s *store.Store, id string) {
 
 // The same cap, reached the other way. A parser that started refusing every
 // stored record must not be able to quarantine the backlog in one pass.
-func TestUnreadableRecordsAreAlsoOnePerPass(t *testing.T) {
+func TestUnreadableRecordsGoOneAtATime(t *testing.T) {
 	s := openStore(t)
 	ids := storeN(t, s, 4)
 	for _, id := range ids {
@@ -281,6 +316,11 @@ func TestUnreadableRecordsAreAlsoOnePerPass(t *testing.T) {
 
 	send := newSender()
 	u := New(s, send, "venue-42", 4, settle, quietLog())
+
+	// The interval is dropped to nothing here so that this test is about the
+	// one-at-a-time rule alone. What the clock does to this same branch is
+	// TestAnUnreadableRecordWaitsForTheClockToo, below.
+	u.quarantineEvery = 0
 
 	for pass := 1; pass <= 3; pass++ {
 		sent, err := u.drain(context.Background())
@@ -356,4 +396,101 @@ func (c *closingSender) Send(ctx context.Context, p Payload) error {
 		return err
 	}
 	return c.store.Close()
+}
+
+// The clock governs the unreadable-record path as well as the refusal path, and
+// that branch had no coverage under a real interval — the test above sets the
+// interval to zero, which is exactly where a rate limit hides.
+func TestAnUnreadableRecordWaitsForTheClockToo(t *testing.T) {
+	s := openStore(t)
+	ids := storeN(t, s, 4)
+	for _, id := range ids {
+		corrupt(t, s, id)
+	}
+
+	send := newSender()
+	u := New(s, send, "venue-42", 4, settle, quietLog())
+	u.quarantineEvery = time.Hour
+
+	for pass := range 5 {
+		if _, err := u.drain(context.Background()); err != nil {
+			t.Fatalf("drain %d: %v", pass, err)
+		}
+	}
+
+	pending, quarantined := counts(t, s)
+	if quarantined != 1 {
+		t.Errorf("%d unreadable records quarantined across five passes inside one "+
+			"interval, want 1", quarantined)
+	}
+	if pending != 3 {
+		t.Errorf("%d still queued, want the 3 the clock has not reached yet", pending)
+	}
+	if len(send.batches()) != 0 {
+		t.Errorf("%d batches were sent from an outbox of unreadable records",
+			len(send.batches()))
+	}
+}
+
+// The point of waiting is to stop asking. A refused head used to be
+// re-bisected on every wake — eight refused requests per arriving passing, for
+// the whole interval, against a server already known to be unhappy.
+func TestAWaitingDrainStopsAskingTheServer(t *testing.T) {
+	s := openStore(t)
+	ids := storeN(t, s, 8)
+	send := newPicky(ids...)
+	u := New(s, send, "venue-42", 8, settle, quietLog())
+	u.quarantineEvery = time.Hour
+
+	// Two passes, not one. The first finds the poison and quarantines it; the
+	// second is the one that discovers the queue is blocked, because the drain
+	// cannot know it is stuck until it tries. That is one bisection per outage
+	// rather than one per wake, which is the whole difference.
+	//
+	// Blocking eagerly after a quarantine would save that second pass and cost
+	// far more: with the poison just removed, everything behind it is
+	// deliverable, and stalling for the interval would hold up a race for no
+	// reason at all.
+	for pass := range 2 {
+		if _, err := u.drain(context.Background()); err != nil {
+			t.Fatalf("drain %d: %v", pass, err)
+		}
+	}
+	after := send.requests()
+	if after == 0 {
+		t.Fatal("the first passes asked nothing, so there is nothing to compare")
+	}
+
+	for range 20 {
+		if _, err := u.drain(context.Background()); err != nil {
+			t.Fatalf("drain: %v", err)
+		}
+	}
+
+	if got := send.requests(); got != after {
+		t.Errorf("%d requests after twenty more passes, want the %d from the first: "+
+			"waiting means waiting", got, after)
+	}
+}
+
+// A quarantine that failed must not spend the interval. Stamping the clock
+// first meant a failed one still bought thirty seconds of silence — and with
+// the waiting path deliberately quiet, the outbox stayed blocked while the log
+// said nothing at all.
+func TestAFailedQuarantineDoesNotSpendTheInterval(t *testing.T) {
+	s := openStore(t)
+	u := New(s, newSender(), "venue-42", 8, settle, quietLog())
+
+	before := u.lastQuarantine
+	err := u.quarantine(context.Background(), "no-such-event-in-the-outbox", "why")
+	if err == nil {
+		t.Fatal("quarantining an id that is not in the outbox succeeded")
+	}
+	if !u.lastQuarantine.Equal(before) {
+		t.Errorf("a quarantine that failed still moved the clock: %v then %v",
+			before, u.lastQuarantine)
+	}
+	if !u.mayQuarantine(time.Now()) {
+		t.Errorf("the next quarantine is blocked by one that never happened")
+	}
 }
