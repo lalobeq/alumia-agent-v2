@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 	"sync"
+	"time"
 )
 
 // stats are what the board shows, and the duplicate count is the one that
@@ -124,6 +125,32 @@ func (m *memory) ids() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]string(nil), m.order...)
+}
+
+// idsFor answers the reconciliation contract: what this server holds for one
+// agent, received at or after a moment.
+//
+// Filtered by agent, because an endpoint that answered with every agent's
+// events would tell one venue it was missing another's — and the venue would
+// believe it, because it has no way to tell the difference. Filtered by time,
+// because the agent's outbox is pruned and comparing sets outside the window
+// both sides remember says nothing.
+func (m *memory) idsFor(agent string, since time.Time) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	out := []string{}
+	for _, id := range m.order {
+		e := m.byID[id]
+		if agent != "" && e.agent != agent {
+			continue
+		}
+		if !since.IsZero() && e.Received.Before(since) {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
 }
 
 func sameEvent(a, b event) bool {

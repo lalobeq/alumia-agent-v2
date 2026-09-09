@@ -137,7 +137,21 @@ func (b *board) page(w http.ResponseWriter, r *http.Request) {
 func (b *board) ids(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	ids := b.mem.ids()
+
+	var since time.Time
+	if raw := r.URL.Query().Get("since"); raw != "" {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			// Refused rather than ignored. A window the server silently
+			// widened would have the agent comparing against more than it
+			// asked about and reporting discrepancies that are not there.
+			http.Error(w, fmt.Sprintf("since %q is not RFC 3339", raw), http.StatusBadRequest)
+			return
+		}
+		since = t
+	}
+
+	ids := b.mem.idsFor(r.URL.Query().Get("agent_id"), since)
 	json.NewEncoder(w).Encode(map[string]any{"count": len(ids), "ids": ids})
 }
 

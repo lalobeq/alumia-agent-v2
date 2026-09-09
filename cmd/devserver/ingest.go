@@ -103,6 +103,7 @@ func (in *ingester) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var stored, duplicates int
 	for _, e := range p.Events {
+		e.agent = p.AgentID
 		ok, conflict := in.mem.add(e)
 		switch {
 		case ok:

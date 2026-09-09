@@ -24,7 +24,14 @@ type payload struct {
 }
 
 type event struct {
-	ID       string            `json:"id"`
+	ID string `json:"id"`
+
+	// agent is not on the wire: it comes from the payload that carried this
+	// event, and is kept so the server can answer "what do you hold for this
+	// venue" without a second lookup. Reconciliation needs it — an endpoint
+	// that answered with every agent's events would tell one venue that it is
+	// missing another's.
+	agent    string
 	Location string            `json:"location"`
 	Type     string            `json:"type"`
 	Record   map[string]string `json:"record"`

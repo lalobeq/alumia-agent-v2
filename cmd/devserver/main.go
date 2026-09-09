@@ -94,6 +94,11 @@ func newMux(mem *memory, key string, log *slog.Logger) (*http.ServeMux, *board) 
 	mux.HandleFunc("GET /{$}", b.page)
 	mux.HandleFunc("GET /api/state", b.state)
 	mux.HandleFunc("GET /api/ids", b.ids)
+
+	// The reconciliation contract, alongside the ingest path rather than under
+	// /api, because it is something the real server has to implement and the
+	// rest of /api is this double's own furniture.
+	mux.HandleFunc("GET "+ingestPath+"/ids", b.ids)
 	mux.HandleFunc("GET /events", b.stream)
 
 	// The one endpoint here that changes what the server does, and the reason
