@@ -27,32 +27,34 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>38 of 52 parts · Phase 4 of 7</span></div>
-    <div class="bar lg"><i style="width:73%"></i></div>
+    <div class="row"><b>Overall</b><span>39 of 52 parts · Phase 4 of 7</span></div>
+    <div class="bar lg"><i style="width:75%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 4 · part 39 — retry with bounded backoff and jitter</h3>
+    <h3>Phase 4 · part 40 — poison payloads: quarantine the item, never the batch</h3>
     <p>
-      <b>The outbox drains.</b> Claim, send, mark — in that order, repeatedly, until nothing is
-      left. Then wait for a wake or the batch interval, whichever comes first.
+      <b>Passings can leave the machine.</b> The sender posts a payload with the API key as a
+      bearer token, retries what is worth retrying — 429, any 5xx, a network error — and refuses to
+      retry anything else. A 401 will still be a 401 on the thousandth attempt, and treating a
+      refusal as transient is how nobody ever finds out the key is wrong: the agent looks busy, the
+      log fills with retries, and not one passing arrives.
     </p>
     <p>
-      The wake is what the part's title is about. With only <code>batch_max_wait</code> a lone
-      passing waits a full interval before it reaches the board, and that is the first runner
-      across — exactly when somebody is watching. Waking on arrival puts the latency where it
-      belongs: low when the queue is short, with batching taking over when it is long. It must
-      never block its caller, though, because the caller is the goroutine that has just stored a
-      passing, and stalling it would push backpressure onto Timing &amp; Scoring for no reason.
+      Retry is bounded rather than endless, and that is safe precisely because nothing is marked
+      delivered until the server has it. The outbox is the outer retry loop and a better one, since
+      it survives a restart. The jitter is the part that is easiest to leave out and hardest to
+      miss: a venue whose uplink drops has every agent behind it fail in the same instant, and
+      without jitter they all retry in the same instant too — one outage becoming a second,
+      self-inflicted one at the moment the link returns.
     </p>
     <p>
-      Next is what happens when the server is not there. Stopping the drain and falling back to the
-      interval is a crude backoff and is all there is today; part 3 makes it exponential, bounded,
-      and jittered — the last of those because a venue that loses its uplink for a minute should
-      not have every agent on the network retry in the same instant when it returns.
+      Next is the batch that cannot be sent at all. One event the server refuses currently takes
+      the whole batch down with it and blocks everything behind it for ever; quarantining the item
+      is what stops one bad record from stopping a race.
     </p>
   </div>
 </section>
@@ -154,14 +156,14 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">2 / 7</span>
+      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">3 / 7</span>
     </div>
-    <div class="bar"><i style="width:29%"></i></div>
+    <div class="bar"><i style="width:43%"></i></div>
     <p class="gate"><b>Gate:</b> the whole loop watched in a browser, surviving each fault in turn.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>The payload shape, in one struct that is cheap to change</li>
       <li class="done"><span class="dot"></span>Batching, flushing immediately when the queue was empty</li>
-      <li><span class="dot"></span>Retry with bounded exponential backoff <em>and jitter</em></li>
+      <li class="done"><span class="dot"></span>Retry with bounded exponential backoff <em>and jitter</em></li>
       <li><span class="dot"></span>Poison payloads: quarantine the item, never the batch</li>
       <li><span class="dot"></span><code>devserver</code> — an ingestion double and a live board</li>
       <li><span class="dot"></span><code>fakefeed</code> — a scripted race, faults on a flag</li>
@@ -1481,6 +1483,39 @@
           the event up on its own. Removing the wake case entirely left the suite green. The test
           now waits for the first drain to finish against an empty outbox before storing anything,
           and asserts the drain sent nothing; with the wake removed it fails as it must.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          The HTTPS sender: POST with the API key as a bearer token, retry what passes — 429, any
+          5xx, a network error, a timeout — and refuse to retry anything else. A 401 will still be
+          a 401 on the thousandth attempt, and treating a refusal as transient is how nobody finds
+          out the key is wrong; the agent looks busy, the log fills with retries, and no passing
+          arrives.
+          <br><br>
+          Retry is bounded rather than endless, which is safe only because nothing is marked
+          delivered until the server has it: the events stay queued and the drain returns them
+          later. <b>The outbox is the outer retry loop and a better one</b>, because it survives a
+          restart and a loop in memory does not. Retrying for ever in here would leave the drain
+          stuck and unable to answer a shutdown.
+          <br><br>
+          The jitter is the piece most easily left out. A venue whose uplink drops has every agent
+          behind it fail in the same instant, and without jitter they retry in the same instant too
+          — one outage becoming a second, self-inflicted one at exactly the moment the link
+          returns. Full jitter, uniform across the whole interval rather than a wobble around it,
+          decorrelates them completely.
+          <br><br>
+          Two smaller things that turned out to have teeth. The response body is drained before
+          being closed, or the connection cannot be reused — falsifying it produced five
+          connections for five batches, which on a venue's uplink is a fresh TLS handshake every
+          time. And the timeout is per attempt rather than shared, or the first slow attempt eats
+          the whole budget and the retries never run.
+          <br><br>
+          The backoff watches the context, which is the third appearance of that trap after the
+          accept loop and the read watchdog. Five of six falsifications caught; the sixth is a
+          genuine non-difference, since removing the early break only adds one wasted sleep before
+          the loop ends anyway.
         </td>
       </tr>
     </tbody>

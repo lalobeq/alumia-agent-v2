@@ -37,10 +37,10 @@
     else — the second half of the sentence this whole program is built around.
   </p>
   <div class="meta">
-    <span><b>Status</b> batches and drains; the HTTPS client is part 3</span>
+    <span><b>Status</b> batches, drains and sends; quarantine is part 4</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/upload</span>
-    <span><b>Files</b> payload.go, uploader.go</span>
-    <span><b>Coverage</b> 95.7% of statements</span>
+    <span><b>Files</b> payload.go, uploader.go, http.go</span>
+    <span><b>Coverage</b> 93.1% of statements</span>
   </div>
 </header>
 
@@ -176,11 +176,78 @@
 </section>
 
 <section>
+  <h2>Sending, and retrying</h2>
+  <div class="api">
+    <span class="sig">var <b>ErrRejected</b> = errors.New("upload: rejected by the server")</span>
+    <span class="sig">func <b>NewHTTPSender</b>(cfg HTTPConfig, log *slog.Logger) (*HTTPSender, error)</span>
+    <p class="role">POSTs the payload with the API key as a bearer token, and retries what is
+      worth retrying.</p>
+  </div>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>What comes back</th><th>What happens</th></tr></thead>
+    <tbody>
+      <tr><td>2xx</td><td>Done. The drain marks them delivered.</td></tr>
+      <tr><td>429, or any 5xx</td><td>Retried. The server is having a moment and these pass.</td></tr>
+      <tr><td>A network error</td><td>Retried. So is a timeout.</td></tr>
+      <tr><td>Any other 4xx</td><td><code>ErrRejected</code>, immediately, with no retry.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Jitter is not decoration</span>
+    <p>
+      A venue whose uplink drops has every agent behind it fail in the same instant. Without
+      jitter they retry in the same instant too, turning one brief outage into a second,
+      self-inflicted one at exactly the moment the link comes back.
+    </p>
+    <p>
+      Full jitter — uniform over the whole interval rather than a small wobble around it —
+      decorrelates them completely. Half the delay in expectation is a price worth paying for
+      that.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · retrying a refusal for ever</span>
+    <p>
+      A 401 will still be a 401 on the thousandth attempt. Treating refusals as transient is how
+      nobody ever finds out the API key is wrong — the agent looks busy, the log fills with
+      retries, and no passing ever arrives.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Bounded retry, because the outbox is the outer loop</span>
+    <p>
+      It gives up after a fixed number of attempts rather than trying for ever, and that is safe
+      precisely because nothing has been marked delivered: the events are still queued and the
+      drain returns them later.
+    </p>
+    <p>
+      The outbox is a better retry loop than this one — it survives a restart, and a loop in memory
+      does not. Retrying for ever in here would instead leave the drain stuck and unable to answer
+      a shutdown.
+    </p>
+  </div>
+
+  <p class="note">
+    Two smaller things with teeth. The response body is drained before it is closed, or the
+    connection cannot be reused and a venue on a slow uplink pays a fresh TCP and TLS handshake
+    for every batch — the test found five connections for five batches without it. And the timeout
+    is per attempt rather than shared, or the first slow attempt eats the whole budget and the
+    retries never run.
+  </p>
+</section>
+
+<section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
-    <li><b>An HTTPS client.</b> <span class="tag planned">part 3</span> <code>Sender</code> is an
-        interface with no real implementation, so nothing leaves the machine. Retry with bounded
-        backoff and jitter comes with it.</li>
+    <li><b>Nothing is wired up.</b> The sender exists and the drain exists, but no
+        <code>main</code> connects a listener to a store to an uploader, so nothing has yet run end
+        to end outside a test.</li>
     <li><b>Quarantine.</b> <span class="tag planned">part 4</span> A stored record that will not
         parse currently fails the whole batch. Poisoning one item must not stop the rest.</li>
     <li><b>A server to talk to.</b> <span class="tag planned">parts 5&ndash;7</span> The

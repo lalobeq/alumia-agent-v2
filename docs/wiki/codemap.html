@@ -91,8 +91,10 @@
 │   └── <b>upload/</b>
 │       ├── payload.go          <i>what goes to the server, and what deliberately does not</i>
 │       ├── uploader.go         <i>claim, send, mark; wake beats waiting</i>
+│       ├── http.go             <i>POST, retry what passes, jitter the waits</i>
 │       ├── payload_test.go     <i>a JSON contract written by hand</i>
-│       └── uploader_test.go    <i>the wake, batching, a server that is down</i>
+│       ├── uploader_test.go    <i>the wake, batching, a server that is down</i>
+│       └── http_test.go        <i>what is retried, what is refused, and jitter</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
