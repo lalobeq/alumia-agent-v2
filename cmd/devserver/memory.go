@@ -112,6 +112,20 @@ func (m *memory) latest(n int) []event {
 	return out
 }
 
+// ids is every identity this server holds, in arrival order.
+//
+// Not a page of them, and not the last fifty the board shows: reconciliation is
+// a set difference, and a set difference over a sample is an opinion. A race is
+// a few thousand ids of sixty-four characters — a couple of hundred kilobytes,
+// which is nothing to a development tool and everything to being able to say
+// "these two sides hold exactly the same events" rather than "the counts
+// agree".
+func (m *memory) ids() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.order...)
+}
+
 func sameEvent(a, b event) bool {
 	return a.Location == b.Location && a.Type == b.Type &&
 		a.Received.Equal(b.Received) && maps.Equal(a.Record, b.Record)

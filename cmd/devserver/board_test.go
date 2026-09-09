@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -264,5 +265,48 @@ func TestThePageIsServedAtTheRoot(t *testing.T) {
 	// second one to paste ends with somebody turning the first one off.
 	if strings.Contains(string(body), testKey) {
 		t.Errorf("the page carries the API key")
+	}
+}
+
+// Reconciliation is a set difference, so the server has to be able to say what
+// it holds — all of it, not the fifty the board shows.
+func TestEveryIdCanBeListed(t *testing.T) {
+	srv, mem := newServer(t)
+
+	want := map[string]bool{}
+	for i := range boardEvents + 10 {
+		e := goodEvent()
+		e.ID = fmt.Sprintf("%064x", i)
+		e.Record = map[string]string{"c": fmt.Sprint(i)}
+		mem.add(e)
+		want[e.ID] = true
+	}
+
+	resp, err := http.Get(srv.URL + "/api/ids")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var got struct {
+		Count int      `json:"count"`
+		IDs   []string `json:"ids"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decoding: %v", err)
+	}
+
+	if got.Count != len(want) || len(got.IDs) != len(want) {
+		t.Fatalf("listed %d ids, want all %d — the board's window is not the whole set",
+			got.Count, len(want))
+	}
+	for _, id := range got.IDs {
+		if !want[id] {
+			t.Errorf("unknown id %q", id)
+		}
+		delete(want, id)
+	}
+	if len(want) != 0 {
+		t.Errorf("%d ids were never listed", len(want))
 	}
 }

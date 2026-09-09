@@ -130,6 +130,17 @@ func (b *board) page(w http.ResponseWriter, r *http.Request) {
 	w.Write(boardHTML)
 }
 
+// ids answers with every identity this server holds, for reconciliation.
+//
+// Two counts can agree while both sides hold different events, which is the
+// whole reason this endpoint exists rather than a number.
+func (b *board) ids(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	ids := b.mem.ids()
+	json.NewEncoder(w).Encode(map[string]any{"count": len(ids), "ids": ids})
+}
+
 // state is the same snapshot the stream sends, for curl and for a test that
 // would rather not parse an event stream.
 func (b *board) state(w http.ResponseWriter, r *http.Request) {

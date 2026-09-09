@@ -93,6 +93,7 @@ func newMux(mem *memory, key string, log *slog.Logger) (*http.ServeMux, *board) 
 	// friction that ends with somebody turning the check off.
 	mux.HandleFunc("GET /{$}", b.page)
 	mux.HandleFunc("GET /api/state", b.state)
+	mux.HandleFunc("GET /api/ids", b.ids)
 	mux.HandleFunc("GET /events", b.stream)
 
 	// The one endpoint here that changes what the server does, and the reason
