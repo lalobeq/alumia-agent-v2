@@ -43,7 +43,7 @@
     complains.
   </p>
   <div class="meta">
-    <span><b>Status</b> assembled and relaying end to end</span>
+    <span><b>Status</b> relaying end to end, with a status page</span>
     <span><b>Package</b> main</span>
     <span><b>Binary</b> alumia-relay-agent</span>
     <span><b>Target</b> windows/amd64</span>
@@ -231,6 +231,93 @@ upload.Wake(wake)</code></pre>
     agent restarted daily would never reach the first tick and a machine left running all season
     would never reclaim anything. A failure there is logged, not returned: running out of disk
     eventually is bad, and stopping the relay because a <code>DELETE</code> failed is worse.
+  </p>
+</section>
+
+<section>
+  <h2>The status page</h2>
+  <div class="api">
+    <span class="sig">GET /            &mdash; one word, and what to do about it</span>
+    <span class="sig">GET /api/status  &mdash; the same reading as JSON</span>
+    <span class="sig">func <b>bindStatus</b>(cfg statusConfig, h *health, log *slog.Logger) *statusServer</span>
+    <p class="role">Served on loopback by default. Answers &ldquo;is it working?&rdquo; for
+      whoever is standing there, which is a different question from &ldquo;is the process
+      running?&rdquo;</p>
+  </div>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Word</th><th>What is true</th><th>What it means</th></tr></thead>
+    <tbody>
+      <tr><td><b>FAILING</b></td><td>The last store attempt failed</td>
+          <td>Passings are arriving and cannot be stored, so none is being acknowledged. Timing
+              &amp; Scoring is holding them: nothing is lost <em>yet</em>. The only word that means
+              act now.</td></tr>
+      <tr><td><b>HOLDING</b></td><td>Storing works, the last upload failed</td>
+          <td>The backlog is on disk and safe. Somebody should find out why; the race is not
+              affected.</td></tr>
+      <tr><td><b>SILENT</b></td><td>A passing has arrived before, and none for five minutes</td>
+          <td>This agent is fine. Check whether Timing &amp; Scoring is still sending.</td></tr>
+      <tr><td><b>OK</b></td><td>Anything else</td>
+          <td>Everything that should be moving is moving.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">The order is the design</span>
+    <p>
+      A machine that cannot store is in trouble whether or not its uploads are also failing, so
+      FAILING wins over HOLDING &mdash; saying HOLDING there would name the smaller problem. Every
+      test is about what has happened rather than what is configured, because a page reporting its
+      own configuration back is answering a question nobody asked.
+    </p>
+    <p>
+      Before the race it says <b>OK</b>, not SILENT. A word that goes red in the car park is a word
+      nobody reads by nine o'clock, so SILENT needs a passing to have arrived before it can mean
+      anything. The detail line carries the truth meanwhile: <em>listening. Nothing has connected
+      yet.</em> The cost is real and worth stating: an exporter that never connects all morning
+      leaves the page saying OK, and only the line underneath says otherwise.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a page that asks the disk a question</span>
+    <p>
+      Whoever loads this page does so because something looks wrong. If the disk is what is wrong,
+      a handler that queries the outbox hangs at exactly the moment the page is needed.
+    </p>
+    <p>
+      So it never queries the store. A poller refreshes the counts every two seconds and the
+      handler reads memory; a number two seconds old is worth more than a page that will not load.
+      When the poller itself fails, that is on the page too.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Everything is observed by wrapping</span>
+    <p>
+      No package under <code>internal/</code> knows this page exists, and none reports to it. The
+      sink was already the assembly's; <code>upload.Sender</code> is an interface;
+      <code>listener.Handler</code> is a function. So <code>watchSink</code>,
+      <code>watchSender</code> and <code>watchHandler</code> are three wrappers here &mdash; and a
+      test pins the obvious risk, that a wrapper which changes what it wraps is a bad way to watch
+      something.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>A page that cannot bind is a line in the log, not a reason to stop.</b> The port may be
+    taken by something else on a machine nobody controls, and losing a race because a diagnostic
+    could not open a socket would be the wrong trade. <code>status.listen</code> empty switches it
+    off entirely, which is a choice rather than a failure.
+  </p>
+  <p class="note">
+    The page polls rather than streams. <a href="pkg-devserver.html">devserver's board</a> is a
+    live view of a race and uses server-sent events; this answers one question, and a page that
+    picks itself back up after the agent restarts is worth more here than one that updates in the
+    same instant. When the agent is gone the page says so itself &mdash; <b>NO ANSWER</b> &mdash;
+    which is the one state the agent cannot report about itself.
   </p>
 </section>
 

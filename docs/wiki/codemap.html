@@ -49,8 +49,12 @@
 │   └── <b>alumia-relay-agent/</b>
 │   │   ├── main.go            <i>run and validate subcommands</i>
 │   │   ├── relay.go           <i>the assembly — one return err is the whole program</i>
+│   │   ├── health.go          <i>the four words, and the wrappers that see them</i>
+│   │   ├── status.go          <i>the page, allowed to fail without stopping the relay</i>
+│   │   ├── status.html        <i>one word, big, and what to do about it</i>
 │   │   ├── main_test.go       <i>every exit path, in process</i>
-│   │   └── relay_test.go      <i>a passing from socket to web server, and what stops it</i>
+│   │   ├── relay_test.go      <i>a passing from socket to web server, and what stops it</i>
+│   │   └── status_test.go     <i>every word, and a page that answers with the disk broken</i>
 ├── <b>internal/</b>
 │   ├── <b>config/</b>
 │   │   ├── config.go          <i>types, defaults, Load, Validate, Secret, Redacted</i>
@@ -164,7 +168,7 @@
             one place the project's rule is enforced: the listener acknowledges a passing if and
             only if the store said yes. Everything that can fail, fails before a port is held; the
             outbox closes last; there is no final flush, because the outbox is the flush. Still to
-            come: the Windows service verbs and the status page.</td>
+            come: the Windows service verbs.</td>
       </tr>
       <tr>
         <td class="k"><a href="pkg-config.html">internal/config/config.go</a></td>

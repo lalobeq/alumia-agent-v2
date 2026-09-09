@@ -27,7 +27,7 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>44 of 53 parts · Phase 6 of 7</span></div>
+    <div class="row"><b>Overall</b><span>45 of 53 parts · Phase 6 of 7</span></div>
     <div class="bar lg"><i style="width:83%"></i></div>
   </div>
 </header>
@@ -35,33 +35,27 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 4 is done — the gate passed on 9 Sep 2026</h3>
+    <h3>Phase 6 · part 46 — the health ping, so the website says the same word</h3>
     <p>
-      <b>The whole loop, watched in a browser, broken and recovered.</b> Forty runners across five
-      mats. The server was told to fail every upload from a button on the board, mid-race, and told
-      to stop from the same button: <b>200 sent, 200 stored, 128 uploads faulted, nothing rejected,
-      nothing quarantined, nothing stranded, and not one error in the agent's log.</b> The board
-      stayed live throughout, because a fault touches the ingest endpoint and nothing else.
+      <b>The agent can now be asked how it is.</b> One word on a loopback page — OK, HOLDING,
+      SILENT or FAILING — with a line under it saying what it means. The words name the situation
+      rather than its severity, because whoever is standing there needs to know what to do and not
+      how worried to be.
     </p>
     <p>
-      Behind it are eleven drills that run the three real binaries against each other — real
-      sockets, real HTTP, a real SQLite file, real signals — and break something in each: a failing
-      server, a wrong credential, a slow one, garbage on the wire, an unimplemented function, a
-      split message, a repeated passing, a dropped connection, a restart, and a
-      <code>kill -9</code>. Every one asserts the same thing, and it is the only thing worth
-      asserting: every passing arrived, none quarantined, none waiting.
+      HOLDING is the one worth having built the whole page for: passings are being stored and not
+      sent on, they are safe, <em>and the race is not affected</em>. Somebody who sees a red light
+      and no explanation stops a race that did not need stopping.
     </p>
     <p>
-      Building them found four defects, every one in the harness rather than the agent — which is
-      what a first run of a new kind of test is for. Two faults made the drill impossible to
-      finish; the duplicate fault had never sent a duplicate; and for twenty minutes the drills
-      were testing a stale binary that the source no longer described.
+      Nothing under <code>internal/</code> knows the page exists. The observers are three wrappers
+      in the assembly, and the page never asks the disk a question — because whoever loads it does
+      so when something looks wrong, and a handler that queries a wedged outbox hangs at exactly
+      that moment.
     </p>
     <p>
-      Phase 5 is skipped by decision — decoders direct is a second source this venue does not
-      have. Next is Phase 6: the status page, the optional health ping, a soak runner injecting
-      random faults on both sides, and four hours unattended, reconciled by set difference rather
-      than by row count.
+      Next: the same word, pushed to the server on an interval, so the website can say it without
+      anybody being in the room.
     </p>
   </div>
 </section>
@@ -191,13 +185,13 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">0 / 5</span>
+      <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">1 / 5</span>
     </div>
-    <div class="bar"><i style="width:0%"></i></div>
+    <div class="bar"><i style="width:20%"></i></div>
     <p class="gate"><b>Gate:</b> four hours unattended with random faults on both sides; the final
       event sets match exactly — sets, not counts.</p>
     <ul class="parts">
-      <li><span class="dot"></span>The status page: one word, readable by whoever is standing there</li>
+      <li class="done"><span class="dot"></span>The status page: one word, readable by whoever is standing there</li>
       <li><span class="dot"></span>The optional health ping, so the website can say the same thing</li>
       <li><span class="dot"></span>A soak runner that injects random faults on both sides</li>
       <li><span class="dot"></span>Four hours, unattended, unwatched</li>
@@ -789,6 +783,56 @@
         listener that cannot bind, applied to the whole program.
       </p>
       <span class="stamp">8 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>The status page says one of four words, and each names a situation</h3>
+      <p>
+        <b>FAILING</b>: passings are arriving and cannot be stored, so none is being acknowledged —
+        Timing &amp; Scoring is holding them, nothing is lost yet, and this is the only word that
+        means act now. <b>HOLDING</b>: storing works, uploading does not, the backlog is safe on
+        disk and the race is unaffected. <b>SILENT</b>: passings arrived before and none for five
+        minutes. <b>OK</b>: everything that should be moving is moving.
+      </p>
+      <p>
+        A colour was the alternative, and it is easier to read across a room. Refused because a
+        colour says how worried to be and nothing about what to do: AMBER could be a backlog or a
+        quiet feed, so the sentence underneath would carry all the meaning and the headline would
+        be decoration. Words also work for whoever is colour-blind, on a page whose whole job is
+        being read quickly under pressure.
+      </p>
+      <p>
+        The order is precedence, and it matters: a machine that can neither store nor upload says
+        FAILING, because saying HOLDING would name the smaller problem. And before a race the page
+        says OK rather than SILENT — a word that goes red in the car park is a word nobody reads by
+        nine o'clock — with the detail line carrying the truth. The cost is stated plainly on the
+        wiki: an exporter that never connects all morning leaves the word calm.
+      </p>
+      <span class="stamp">9 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>The status page never asks the disk a question</h3>
+      <p>
+        Whoever loads it does so because something looks wrong. If the disk is what is wrong, a
+        handler that queries the outbox hangs at exactly the moment the page is needed — so the
+        counts are refreshed by a poller every two seconds and the handler reads memory. A number
+        two seconds old is worth more than a page that will not load, and when the poller itself
+        fails that appears on the page too.
+      </p>
+      <p>
+        For the same reason a page that cannot bind is a line in the log rather than a refusal to
+        start. It is the 29 Aug decision about strict validation and lenient runtime, applied where
+        it was meant to be: losing a race because a diagnostic could not open a socket would be the
+        wrong trade.
+      </p>
+      <p>
+        Nothing under <code>internal/</code> knows the page exists. The sink was already the
+        assembly's, <code>upload.Sender</code> is an interface and <code>listener.Handler</code> is
+        a function, so every observer is a wrapper written here — watching the program belongs to
+        the only place that can see all of it at once.
+      </p>
+      <span class="stamp">9 Sep 2026</span>
     </div>
 
   </div>
@@ -1904,6 +1948,31 @@
           which leaves the sink's refusal to acknowledge what it could not store, the single most
           important line in the program, exercised in process and nowhere else. Swallowing that
           error leaves every drill green.
+        </td>
+      </tr>
+      <tr>
+        <td>9 Sep 2026</td>
+        <td>
+          Phase 6 opens with the status page. Two decisions above it: the four words, and that the
+          page never touches the store.
+          <br><br>
+          <code>status.open</code> also stopped being a field that is parsed and ignored. It means
+          permission rather than an address: <code>listen</code> says where the page is served,
+          <code>open</code> says the operator knows that address is not loopback and means it. The
+          alternative — a boolean that moved the bind to every interface by itself — was refused
+          because the file would then no longer say where the page is, and the page shows chip
+          codes and times.
+          <br><br>
+          Two things were found by looking at the page rather than by testing it. It said "just now
+          ago", which no test noticed and every reader would; the test for that was written
+          afterwards, which is the honest order to record. And the shared config fixture had no
+          [status] section, so every test bound the default 8090 — the same mistake as
+          <code>listen = ":5000"</code> in a new costume, and the second time a default port has
+          done this.
+          <br><br>
+          Eight falsifications, eight caught. One of the restore lines used <code>git checkout</code>
+          and wiped an uncommitted change; reapplied, re-falsified through a file backup, and worth
+          writing down because the falsification harness has now damaged the working tree once.
         </td>
       </tr>
     </tbody>
