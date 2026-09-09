@@ -10,8 +10,14 @@ PKG    := ./cmd/$(BINARY)
 BIN    := bin/$(BINARY)
 EXE    := bin/$(BINARY).exe
 
+# The ingestion double. A development tool: it binds loopback only, keeps
+# everything in memory, and exists so the loop can be watched rather than
+# asserted. It is deliberately not part of cross — nothing about it ships.
+DEVPKG := ./cmd/devserver
+DEVBIN := bin/devserver
+
 .DEFAULT_GOAL := check
-.PHONY: help check fmt vet test tidy cross build cover fuzz crash-canary clean
+.PHONY: help check fmt vet test tidy cross build devserver cover fuzz crash-canary clean
 
 FUZZTIME ?= 30s
 FUZZPKG  := ./internal/protocol
@@ -25,6 +31,7 @@ help:
 	@echo "tidy   fail if go.mod or go.sum would change"
 	@echo "cross  compile for windows/amd64 — proves it builds, nothing more"
 	@echo "build  build for this machine, into $(BIN)"
+	@echo "devserver  build the ingestion double, into $(DEVBIN)"
 	@echo "cover  test coverage, per package"
 	@echo "fuzz   search for new crashes: make fuzz FUZZTIME=5m"
 	@echo "crash-canary  prove the crash test can fail — run by check"
@@ -68,6 +75,10 @@ cross:
 build:
 	@mkdir -p bin
 	go build -o $(BIN) $(PKG)
+
+devserver:
+	@mkdir -p bin
+	go build -o $(DEVBIN) $(DEVPKG)
 
 cover:
 	@mkdir -p bin
