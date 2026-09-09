@@ -159,17 +159,29 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "\n%s is valid. Nothing is relaying yet — waiting for a stop signal.\n", path)
+	log := logger(cfg, stderr)
 
-	<-ctx.Done()
+	// Everything that can fail, fails here — before a socket is held or a
+	// passing arrives. A relay that starts halfway is worse than one that
+	// refuses and says why.
+	r, err := assemble(cfg, log)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", path, err)
+		return 1
+	}
 
-	// Everything that will need shutting down gets shut down here, in the
-	// reverse of the order it was started: stop accepting, drain what is in
-	// flight, flush the uploader, close the store. There is none of it yet,
-	// which is exactly why this is the cheap moment to put the wait in place.
-	fmt.Fprintln(stdout, "stopping.")
+	fmt.Fprintf(stdout, "\nrelaying. listening on %s\n", strings.Join(r.Addrs(), ", "))
+
+	// Run is the program. It serves until the signal cancels ctx and then shuts
+	// down in the reverse of the order things were started; see relay.Run for
+	// why the order matters and why there is no final flush.
+	if err := r.Run(ctx); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 
 	// A stop that was asked for is not a failure.
+	fmt.Fprintln(stdout, "stopped.")
 	return 0
 }
 

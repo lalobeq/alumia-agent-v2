@@ -1,0 +1,248 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/lalobeq/alumia-agent-v2/internal/config"
+	"github.com/lalobeq/alumia-agent-v2/internal/listener"
+	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
+	"github.com/lalobeq/alumia-agent-v2/internal/store"
+	"github.com/lalobeq/alumia-agent-v2/internal/upload"
+)
+
+// pruneEvery is how often delivered events older than the retention are
+// deleted. Hourly rather than on a timer tied to retention: the work is a
+// single DELETE, and an agent that runs all season should not depend on being
+// restarted to reclaim its disk.
+const pruneEvery = time.Hour
+
+// logger builds the one logger everything shares, from the configured level and
+// format.
+//
+// It writes to stderr and nowhere else. log.file, log.max_size_mb and log.keep
+// are read by the config package and are not wired to anything here: rotation
+// is its own piece of work, and a half-built rotator that silently stops
+// writing is worse than a service whose output the operating system captures.
+// The gap is recorded rather than papered over.
+func logger(cfg config.Config, w io.Writer) *slog.Logger {
+	level := slog.LevelInfo
+	switch strings.ToLower(cfg.Log.Level) {
+	case "debug":
+		level = slog.LevelDebug
+	case "warn", "warning":
+		level = slog.LevelWarn
+	case "error":
+		level = slog.LevelError
+	}
+
+	opts := &slog.HandlerOptions{Level: level}
+	if strings.EqualFold(cfg.Log.Format, "json") {
+		return slog.New(slog.NewJSONHandler(w, opts))
+	}
+	return slog.New(slog.NewTextHandler(w, opts))
+}
+
+// relay is the assembled program: sockets on one side, the outbox in the
+// middle, the web server on the other.
+//
+// Nothing here is new behaviour. Every part of it has been built and tested on
+// its own, and this is only the wiring — which is exactly why it is worth
+// reading carefully, because wiring is where a working part gets connected to
+// the wrong thing and nothing complains.
+type relay struct {
+	log   *slog.Logger
+	store *store.Store
+	srv   *listener.Server
+	up    *upload.Uploader
+	wake  chan struct{}
+	keep  time.Duration
+}
+
+// assemble does everything that can fail, and starts nothing.
+//
+// The order matters and it is the reverse of the order things are used. The
+// name is checked first because it is the cheapest, then the outbox is opened,
+// then the sender is built, and the sockets are bound last — so a configuration
+// that cannot work never reaches the point of holding a port open. This is the
+// Phase 2 decision applied to the whole program rather than to the listener: a
+// half-started relay that answers on one mat and drops another is worse than
+// one that refuses to start and says why.
+func assemble(cfg config.Config, log *slog.Logger) (r *relay, err error) {
+	// The name at the front of every reply this agent sends. Reusing agent_id
+	// means the venue names itself once; config.Validate applies the same check
+	// as this constructor, so a bad one is refused before anyone gets here.
+	enc, err := protocol.NewEncoder(cfg.AgentID)
+	if err != nil {
+		return nil, err
+	}
+
+	st, err := store.Open(cfg.Store.Path)
+	if err != nil {
+		return nil, err
+	}
+	// Anything that fails after this point has to give the outbox back, or a
+	// failed start leaves a lock on a database file and the next attempt fails
+	// for a different reason than the first.
+	defer func() {
+		if err != nil {
+			st.Close()
+		}
+	}()
+
+	send, err := upload.NewHTTPSender(upload.HTTPConfig{
+		Endpoint: cfg.Upload.Endpoint,
+		// The one place the key is unwrapped. config.Secret redacts itself in
+		// every other context — String, MarshalText, the Redacted dump — so
+		// this call is the single greppable route from the file to the wire.
+		// HTTPConfig is deliberately never logged.
+		APIKey:   cfg.Upload.APIKey.Reveal(),
+		Timeout:  time.Duration(cfg.Upload.Timeout),
+		Attempts: retryAttempts,
+		RetryMin: time.Duration(cfg.Upload.RetryMin),
+		RetryMax: time.Duration(cfg.Upload.RetryMax),
+	}, log)
+	if err != nil {
+		return nil, err
+	}
+
+	wake := upload.NewWake()
+	up := upload.New(st, send, cfg.AgentID, cfg.Upload.BatchMaxEvents,
+		time.Duration(cfg.Upload.BatchMaxWait), log)
+
+	srv, err := listener.Bind(cfg.Sources,
+		listener.Handle(sink(st, wake), enc, time.Duration(cfg.Feed.IdleTimeout), log),
+		log)
+	if err != nil {
+		return nil, err
+	}
+
+	return &relay{
+		log: log, store: st, srv: srv, up: up, wake: wake,
+		keep: time.Duration(cfg.Store.RetentionDays) * 24 * time.Hour,
+	}, nil
+}
+
+// retryAttempts is how many times one batch is posted before the drain gives up
+// and leaves it queued. It is a constant rather than a setting because the
+// outbox is the real retry loop: this number only decides how long a single
+// pass waits before handing the work back, and nobody at a venue has the
+// information to tune it.
+const retryAttempts = 5
+
+// sink is the adapter between the listener and the outbox, and the single most
+// important function in this program.
+//
+// The listener acknowledges a Passing if and only if this returns nil. That is
+// the whole of the rule the project is built on, and it is enforced here by one
+// `return err` — swallow it, write `_ = st.Append(...)`, and the code compiles,
+// every existing test still passes, and the agent acknowledges every passing
+// while storing none. Timing & Scoring then discards them, and they are gone:
+// the runner has already gone past.
+//
+// It is a named function rather than a closure written inline at the Bind call
+// for that reason alone. It is the line that deserves to be looked at.
+func sink(st *store.Store, wake chan struct{}) listener.Sink {
+	return func(ctx context.Context, b listener.Batch) error {
+		if err := st.Append(ctx, b.Location, b.Function, b.Records); err != nil {
+			return err
+		}
+
+		// After the store, never before: a wake sent first would start a drain
+		// looking for something that is not there yet. It never blocks, because
+		// the caller is the connection goroutine and making Timing & Scoring
+		// wait on the uploader would push backpressure the wrong way — the
+		// passing is already safe.
+		upload.Wake(wake)
+		return nil
+	}
+}
+
+// Addrs are the addresses actually bound, which is not the same as the ones
+// configured: ":0" is how a test asks for any free port.
+func (r *relay) Addrs() []string { return r.srv.Addrs() }
+
+// Run serves until ctx is cancelled, then shuts down in the reverse of the
+// order things were started.
+//
+// The order is the point. Serve returns only once every connection in flight
+// has finished, so waiting for it is what guarantees no goroutine is inside
+// Append when the outbox closes. Closing the store first would not lose a
+// passing — a failed Append means no acknowledgement, and Timing & Scoring
+// resends — but it would turn an orderly stop into a burst of errors at the
+// one moment somebody is reading the log to find out whether it stopped
+// cleanly.
+//
+// There is deliberately no final flush of the uploader. A shutdown that tried
+// to empty the outbox first would hang for as long as the server was
+// unreachable, which is precisely when somebody is trying to stop the process.
+// Anything still queued is on disk and goes on the next start: the outbox is
+// the flush, and that it survives a restart is the reason it exists.
+func (r *relay) Run(ctx context.Context) error {
+	var wg sync.WaitGroup
+	wg.Add(3)
+
+	go func() {
+		defer wg.Done()
+		r.srv.Serve(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		r.up.Run(ctx, r.wake)
+	}()
+	go func() {
+		defer wg.Done()
+		r.prune(ctx)
+	}()
+
+	wg.Wait()
+
+	if err := r.store.Close(); err != nil {
+		return fmt.Errorf("closing the outbox: %w", err)
+	}
+	return nil
+}
+
+// prune deletes delivered events older than the retention, on a ticker and once
+// at startup.
+//
+// Once at startup because an agent that is restarted daily would otherwise
+// never reach the first tick, and a machine left running all season would
+// otherwise never reclaim anything. A failure here is logged and not returned:
+// running out of disk eventually is bad, and stopping the relay because a
+// DELETE failed is worse.
+func (r *relay) prune(ctx context.Context) {
+	// Unreachable through a validated configuration — config.Validate refuses a
+	// retention of zero, which is what an uninitialised field looks like — and
+	// kept because assemble does not itself call Validate, so a caller that
+	// skipped it would otherwise get an error from Prune every hour for the
+	// life of the process. No test distinguishes this from its absence: the
+	// data is safe either way, since Prune refuses a non-positive retention on
+	// its own. It buys one clear warning instead of an endless quiet one.
+	if r.keep <= 0 {
+		r.log.Warn("retention is not positive; nothing will ever be pruned", "keep", r.keep)
+		return
+	}
+
+	t := time.NewTicker(pruneEvery)
+	defer t.Stop()
+
+	for {
+		if n, err := r.store.Prune(ctx, r.keep); err != nil {
+			r.log.Error("pruning failed", "err", err)
+		} else if n > 0 {
+			r.log.Info("pruned delivered events", "events", n, "olderThan", r.keep)
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}

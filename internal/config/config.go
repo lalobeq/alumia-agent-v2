@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 )
 
 type Source struct {
@@ -306,6 +308,14 @@ func (c Config) Validate() error {
 	if c.AgentID == "" {
 		problems = append(problems, errors.New(
 			"agent_id is required: it identifies this relay in server-side logs"))
+	} else if err := protocol.CheckName(c.AgentID); err != nil {
+		// agent_id is not only a label for the far end. It is the name this
+		// agent puts at the front of every reply it sends Timing & Scoring, and
+		// the wire format has no escaping — so one of these characters in it
+		// would corrupt every acknowledgement for the life of the process.
+		// Refused here, where somebody is standing at a keyboard, rather than
+		// at a race.
+		problems = append(problems, fmt.Errorf("agent_id %w", err))
 	}
 
 	if len(c.Sources) == 0 {

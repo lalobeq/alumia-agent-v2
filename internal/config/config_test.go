@@ -1018,3 +1018,37 @@ api_key = "k"
 		})
 	}
 }
+
+// agent_id is not only a label for the web server. It is the name this agent
+// puts at the front of every reply it sends Timing & Scoring, and the wire
+// format has no escaping — so one of these characters in it would corrupt every
+// acknowledgement for the life of the process. Refused at validate time, where
+// somebody is standing at a keyboard, rather than at a race.
+func TestAgentIDIsRefusedIfItCannotGoOnTheWire(t *testing.T) {
+	for _, id := range []string{"venue@42", "venue|42", "venue$42", "@", "a$b"} {
+		cfg := Defaults()
+		cfg.AgentID = id
+		cfg.Sources = []Source{{Name: "s", Listen: "127.0.0.1:5000"}}
+		cfg.Upload.Endpoint = "https://api.example/v1"
+		cfg.Upload.APIKey = Secret("sk-x")
+
+		err := cfg.Validate()
+		if err == nil {
+			t.Errorf("agent_id %q was accepted; every reply would be unparseable", id)
+			continue
+		}
+		if !strings.Contains(err.Error(), "agent_id") {
+			t.Errorf("agent_id %q: the error does not name the field: %v", id, err)
+		}
+	}
+
+	// And an ordinary one still passes, or the check is just refusing things.
+	cfg := Defaults()
+	cfg.AgentID = "venue-oslo-01"
+	cfg.Sources = []Source{{Name: "s", Listen: "127.0.0.1:5000"}}
+	cfg.Upload.Endpoint = "https://api.example/v1"
+	cfg.Upload.APIKey = Secret("sk-x")
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("a perfectly good agent_id was refused: %v", err)
+	}
+}

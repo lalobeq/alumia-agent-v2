@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,16 +46,46 @@ func writeConfig(t *testing.T, body string) string {
 	return path
 }
 
-const goodConfig = `agent_id = "venue-oslo-01"
+// goodConfig is a function rather than a constant because "run" now genuinely
+// binds a socket.
+//
+// The old fixture said `listen = ":5000"`, which was harmless while cmdRun was
+// a stub and became two problems the moment it was not: a socket on every
+// interface of whatever machine the suite runs on, and port 5000 in
+// particular — which on macOS belongs to Control Center, so the first real run
+// failed with "address already in use" and blamed the wrong thing.
+//
+// Port zero cannot be used either, and correctly so: config.Validate rejects it
+// because "any free port" is meaningless in a file an exporter has to be
+// pointed at. So the port is picked here instead, from a socket opened and
+// closed to find one nobody is using.
+func goodConfig(t *testing.T) string {
+	t.Helper()
+	return fmt.Sprintf(`agent_id = "venue-oslo-01"
 
 [[source]]
 name = "start-finish"
-listen = ":5000"
+listen = "127.0.0.1:%d"
 
 [upload]
 endpoint = "https://api.alumia.example/v1/passings"
 api_key = "sk-PRETEND"
-`
+`, freePort(t))
+}
+
+// freePort returns a port nothing is listening on, by briefly listening on one.
+// There is a race in principle — something else could take it in between — and
+// in practice it is the standard way, and far better than a number in a
+// constant that works on one machine.
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("finding a free port: %v", err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
 
 // Exactly three, so the reported count means something.
 const threeFaults = `agent_id = "venue-oslo-01"
@@ -164,7 +196,7 @@ func TestAMissingFileNamesThePathThatWasTried(t *testing.T) {
 
 func TestValidateAcceptsAGoodFile(t *testing.T) {
 	t.Setenv("ALUMIA_UPLOAD_API_KEY", "")
-	path := writeConfig(t, goodConfig)
+	path := writeConfig(t, goodConfig(t))
 
 	code, stdout, stderr := exec(t, "validate", "-config", path)
 
@@ -229,7 +261,7 @@ func TestRunRefusesToStartOnAnInvalidConfig(t *testing.T) {
 
 func TestRunWaitsForASignalAndThenStops(t *testing.T) {
 	t.Setenv("ALUMIA_UPLOAD_API_KEY", "")
-	path := writeConfig(t, goodConfig)
+	path := writeConfig(t, goodConfig(t))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -260,7 +292,7 @@ func TestRunWaitsForASignalAndThenStops(t *testing.T) {
 
 	// The buffers are read only after the receive above. The goroutine wrote
 	// them, and that channel receive is what makes those writes visible here.
-	for _, want := range []string{"waiting for a stop signal", "stopping"} {
+	for _, want := range []string{"relaying. listening on", "stopped"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("stdout should contain %q, got:\n%s", want, out.String())
 		}
@@ -276,7 +308,7 @@ func TestTheAPIKeyReachesNeitherStream(t *testing.T) {
 	const fromFile = "sk-live-FILE-MUST-NOT-APPEAR"
 	const fromEnv = "sk-live-ENV-MUST-NOT-APPEAR"
 
-	body := strings.Replace(goodConfig, "sk-PRETEND", fromFile, 1)
+	body := strings.Replace(goodConfig(t), "sk-PRETEND", fromFile, 1)
 
 	for _, verb := range []string{"run", "validate"} {
 		t.Run(verb+", key from the file", func(t *testing.T) {

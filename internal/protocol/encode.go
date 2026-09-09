@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -81,14 +82,28 @@ type Encoder struct {
 // one message but every message for the life of the process. That is worth
 // refusing to start over.
 func NewEncoder(serverName string) (*Encoder, error) {
-	if serverName == "" {
-		return nil, fmt.Errorf("protocol: server name is empty, and every message begins with it")
-	}
-	if i := strings.IndexAny(serverName, structural); i >= 0 {
-		return nil, fmt.Errorf("protocol: server name %q contains %q at %d, which the format "+
-			"gives meaning to and offers no way to escape", serverName, serverName[i:i+1], i)
+	if err := CheckName(serverName); err != nil {
+		return nil, fmt.Errorf("protocol: server name: %w", err)
 	}
 	return &Encoder{name: serverName}, nil
+}
+
+// CheckName reports whether a string of ours may be put on the wire as it is.
+//
+// It is exported so that config can refuse a bad agent_id at validate time
+// rather than leaving NewEncoder to refuse it at run time, at a venue, with
+// somebody standing there. Two copies of this rule would be worse than one:
+// they would agree until the day the format grew a fourth structural character
+// and only one of them was updated.
+func CheckName(name string) error {
+	if name == "" {
+		return errors.New("it is empty, and every message begins with it")
+	}
+	if i := strings.IndexAny(name, structural); i >= 0 {
+		return fmt.Errorf("%q contains %q at %d, which the format gives meaning to "+
+			"and offers no way to escape", name, name[i:i+1], i)
+	}
+	return nil
 }
 
 // Name returns the name this encoder puts on every message.
