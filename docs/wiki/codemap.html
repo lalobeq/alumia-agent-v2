@@ -133,7 +133,8 @@
 │   └── faults_test.go      <i>each fault does what its name says</i>
 ├── <b>drills/</b>               <i>the three binaries, broken on purpose — <code>make drill</code></i>
 │   ├── harness_test.go     <i>starts processes, reads the outbox with SQL</i>
-│   └── drills_test.go      <i>eleven faults; every passing still arrives</i>
+│   ├── drills_test.go      <i>twelve faults; every passing still arrives</i>
+│   └── soak_test.go        <i>break both ends at random, then reconcile by set</i>
 ├── <b>docs/</b>
 │   ├── <b>plan/</b>               <i>phases, gates, decisions, log</i>
 │   ├── <b>wiki/</b>               <i>this document</i>
@@ -256,8 +257,9 @@
         <td>The only tests here that run processes rather than packages. Eleven drills start the
             agent, the ingestion double and the feed, break something — a failing server, a wrong
             credential, garbage on the wire, a killed agent — and assert that every passing still
-            arrives, none quarantined and none stranded. Behind a build tag; not part of
-            <code>make check</code>.</td>
+            arrives, none quarantined and none stranded. The soak runner does the same at random
+            for as long as it is given, and reconciles the two sides by identity rather than by
+            counting. Behind a build tag; not part of <code>make check</code>.</td>
       </tr>
     </tbody>
   </table>

@@ -27,7 +27,7 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>46 of 53 parts · Phase 6 of 7</span></div>
+    <div class="row"><b>Overall</b><span>47 of 53 parts · Phase 6 of 7</span></div>
     <div class="bar lg"><i style="width:83%"></i></div>
   </div>
 </header>
@@ -35,24 +35,32 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 6 · part 47 — a soak runner, injecting random faults on both sides</h3>
+    <h3>Phase 6 · part 48 — four hours, unattended, unwatched</h3>
     <p>
-      <b>The agent can be asked how it is, from the room or from anywhere.</b> The local page shows
-      one word; the health ping posts that same reading to the server on an interval, so a website
-      can say it too. Watched end to end: OK before the race, then connected, then HOLDING while
-      the server refused everything, then OK again — the whole arc, at the far end, without anybody
-      in the room.
+      <b>Both ends can now be broken at random for as long as you leave them.</b>
+      <code>make soak</code> plays races with random runners, mats and feed faults, injects random
+      server faults, restarts and kills the agent — and checks its invariants after every step,
+      because four hours in, "the sets differ by three" says nothing about when or why. Ninety
+      seconds of it: fifty races, twenty-nine server faults, six kills, and 1,427 passings
+      reconciled on both sides <em>by identity</em>.
     </p>
     <p>
-      The ping carries the upload key only when the health endpoint is on the same host and port as
-      the upload endpoint. It is a bearer token for the passings service and
-      <code>status.endpoint</code> is a URL somebody types: a configuration mistake should cost a
-      failed ping, not a credential.
+      It found a real defect in twenty-five seconds, and not in itself: the quarantine cap shipped
+      the day before was one per drain pass, and a pass is triggered by the wake channel. A server
+      refusing everything quarantined eighteen of thirty-six passings in two seconds. That decision
+      is amended below.
     </p>
     <p>
-      Next is the runner that breaks both ends at random for as long as you leave it, which is what
-      the four-hour gate needs — and which is where a failure that only appears on the two hundredth
-      fault has a chance to.
+      A review then found that the soak's own fault bodies were built with format strings, and that
+      <code>{"mode":"401"}</code> carried no verb for the argument every one of them was given —
+      producing a body that decoded cleanly with <code>remaining</code> at zero, which the server
+      reads as <em>until cleared</em>. One fault in five was silently permanent, and the only symptom
+      would have been long dead stretches in an unattended run.
+    </p>
+    <p>
+      Next is the four hours themselves — and a second run beside it, one connection held open for
+      an afternoon, because every connection the soak makes lives about two seconds and the idle
+      watchdog has never met anything that behaves like a real exporter.
     </p>
   </div>
 </section>
@@ -182,15 +190,15 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">2 / 5</span>
+      <span class="n">06</span><h3>Resilience and soak</h3><span class="pct">3 / 5</span>
     </div>
-    <div class="bar"><i style="width:40%"></i></div>
+    <div class="bar"><i style="width:60%"></i></div>
     <p class="gate"><b>Gate:</b> four hours unattended with random faults on both sides; the final
       event sets match exactly — sets, not counts.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>The status page: one word, readable by whoever is standing there</li>
       <li class="done"><span class="dot"></span>The optional health ping, so the website can say the same thing</li>
-      <li><span class="dot"></span>A soak runner that injects random faults on both sides</li>
+      <li class="done"><span class="dot"></span>A soak runner that injects random faults on both sides</li>
       <li><span class="dot"></span>Four hours, unattended, unwatched</li>
       <li><span class="dot"></span>Reconciliation by set difference, never by row count</li>
     </ul>
@@ -644,7 +652,7 @@
     </div>
 
     <div class="decision">
-      <h3>A refused batch is bisected to find the one event, and only one is quarantined per pass</h3>
+      <h3>A refused batch is bisected to find the one event, and quarantines are rate limited</h3>
       <p>
         The server says the batch is wrong. It does not say which of two hundred events made it
         wrong, and neither answer to that is acceptable: quarantining all of them throws away a
@@ -667,6 +675,22 @@
         anything that refuses the request before the handler runs — a proxy, a body-size limit, a
         framework's own JSON parse failure — answers with no such body, and the drain would block
         for ever again. Bisection is the fallback that has to exist regardless.
+      </p>
+      <p class="amend">
+        <b>Amended 9 Sep 2026, after a soak measured it.</b> The cap was one quarantine per drain
+        pass, and that bounds nothing: a pass is triggered by the wake channel, so a race produces
+        passes as fast as it produces passings. A server refusing every batch quarantined eighteen
+        of thirty-six passings in two seconds — the protection read as a rate and was a counter over
+        an event-driven loop. No unit test could have caught it, because the unit tests counted
+        passes. It is now one per thirty seconds on the clock, and the drill waits ten seconds under
+        a sustained refusal to prove the second one is held back.
+      </p>
+      <p class="amend">
+        Two things followed. Refusing to quarantine yet is not the same as doing nothing: the drain
+        was re-claiming and re-bisecting the same batch on every wake, about eight refused requests
+        per arriving passing against a server already known to be unhealthy, so it now stops asking
+        until the clock allows. And a genuinely poisoned event costs up to the interval before the
+        queue behind it moves — it waits rather than being lost, which is the trade.
       </p>
       <span class="stamp">8 Sep 2026</span>
     </div>
@@ -2016,6 +2040,47 @@
           injected for six seconds never produced HOLDING, because the sender's retries absorbed
           the outage entirely. There was no problem to report. A 401, refused immediately without
           retrying, is what made the word travel.
+        </td>
+      </tr>
+      <tr>
+        <td>9 Sep 2026</td>
+        <td>
+          The soak runner, and what it and a review found — most of it in work from the previous
+          day.
+          <br><br>
+          The quarantine cap was one per drain pass. A pass is triggered by the wake channel, so a
+          race produces passes as fast as it produces passings: a server refusing every batch
+          quarantined eighteen of thirty-six in two seconds. The protection read as a rate and was
+          a counter over an event-driven loop, and no unit test could have said so because the unit
+          tests counted passes. It is a wall-clock interval now. Fixing it surfaced two more:
+          waiting was not stopping the drain from re-bisecting the same batch on every wake — eight
+          refused requests per arriving passing against an unhealthy server — and the clock was
+          stamped before the store call, so a quarantine that <em>failed</em> still bought thirty
+          seconds of silence while the outbox stayed blocked.
+          <br><br>
+          The soak's own first failure was a contradiction: 400 was in the random fault list and the
+          invariants said nothing is ever quarantined. A 400 means the data is bad, and the agent is
+          right to discard one. It is out of the list, and quarantine has its own drill, where the
+          loss is the expected result — a drill that also had to be fixed, because it stopped at the
+          first quarantine and so proved a quarantine happened and nothing about the cap. Waiting is
+          the assertion.
+          <br><br>
+          A code review found nine more, all in the soak and its harness. The worst was a format
+          string: every fault body went through Sprintf with a count, and the 401 had no verb for
+          it, so the body came out with trailing garbage that json.Decode silently ignores — leaving
+          remaining at zero, which means <em>forever</em>. One fault in five was permanent and the
+          endpoint answered 200. Bodies are built from a struct now. Also: the liveness check could
+          hang on the failure it exists to detect; three ports were drawn one at a time and could
+          collide, which would have blamed the agent for the harness, since a status page that
+          cannot bind is allowed to fail; the zero-quarantine invariant stopped being checked before
+          the final reconcile, which excludes quarantined rows and would have hidden a late one; and
+          the printed seed did not reproduce anything, because the loop is bounded by wall-clock
+          time — each step now draws from its own generator.
+          <br><br>
+          And twice, in code and in the Makefile, a comment described a mechanism that had been
+          replaced. That is the third time this project has found one, and the reason it keeps being
+          worth looking for is that a comment naming the wrong mechanism is how the right one gets
+          deleted as redundant.
         </td>
       </tr>
     </tbody>

@@ -36,14 +36,15 @@
   <p class="kicker">Tests &mdash; processes, not packages</p>
   <h1>The drills</h1>
   <p class="lede">
-    Eleven tests that run the three real binaries against each other and break them on purpose.
+    Twelve drills and a soak runner, all of them running the three real binaries against each other
+    and breaking them on purpose.
     Everything else in this project tests a package; these run processes, with real sockets, real
     HTTP, a real SQLite file on a real disk, and a real signal to stop it.
   </p>
   <div class="meta">
-    <span><b>Run</b> <code>make drill</code> &middot; about 26 seconds</span>
+    <span><b>Run</b> <code>make drill</code> &middot; about a minute</span>
     <span><b>Build tag</b> <code>drill</code></span>
-    <span><b>Files</b> drills/harness_test.go, drills/drills_test.go</span>
+    <span><b>Files</b> drills/harness_test.go, drills/drills_test.go, drills/soak_test.go</span>
     <span><b>Not in</b> <code>make check</code></span>
   </div>
 </header>
@@ -79,9 +80,91 @@
       <tr><td>A split message</td><td>One message, two writes, through the terminator.</td></tr>
       <tr><td>The agent is restarted</td><td>A signal, mid-race, with a backlog on disk.</td></tr>
       <tr><td>The agent is killed</td><td><code>SIGKILL</code>. No handler, no shutdown, nothing flushed.</td></tr>
+      <tr><td>A refusal about the data</td><td>400 until cleared. One quarantine, then the clock
+          holds the rest back &mdash; the drill waits ten seconds to prove it.</td></tr>
     </tbody>
   </table>
   </div>
+</section>
+
+<section>
+  <h2>The soak</h2>
+  <div class="api">
+    <span class="sig">make soak SOAKTIME=4h [SOAKSEED=&hellip;]</span>
+    <p class="role">The same harness, left running, breaking both ends at random until the time is
+      up &mdash; then reconciling by set difference.</p>
+  </div>
+  <p>
+    Races with random runners, mats and feed faults; random server faults; restarts and
+    <code>SIGKILL</code>s. Ninety seconds of it does something like fifty races and thirty server
+    faults. The invariants are checked after <em>every</em> step, because four hours in, &ldquo;the
+    sets differ by three&rdquo; says nothing about when or why.
+  </p>
+
+  <div class="callout rule">
+    <span class="label">Reconciliation is a set difference, never a count</span>
+    <p>
+      Two counts can agree while both sides hold different events. So the ids come from the
+      outbox's own rows and from <a href="pkg-devserver.html"><code>/api/ids</code></a>, and the
+      comparison is symmetric: what the agent holds and the server does not, and the other way
+      about.
+    </p>
+    <p>
+      It runs only once everything is quiet &mdash; all faults cleared, the queue drained twice a
+      moment apart. Reconciling while a fault is still in force measures timing rather than
+      agreement.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a soak that never breaks anything</span>
+    <p>
+      A bug in the fault picker gives you four hours of a quiet race and a green light. The runner
+      counts what it injected and refuses to pass on too little &mdash; and that mattered: the
+      fault bodies were built with format strings, and <code>{"mode":"401"}</code> carried no
+      <code>%d</code> while every entry was passed through <code>Sprintf</code>. The result decoded
+      cleanly, because <code>json.Decode</code> stops at the end of the first value and ignores the
+      rest, leaving <code>remaining</code> at zero &mdash; which the server reads as <em>until
+      cleared</em>. One fault in five was silently permanent. They are built from a struct now.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; blaming the agent for the harness</span>
+    <p>
+      A status page that cannot bind is a line in the log and not a reason for the agent to stop,
+      by design. So a soak that treats a silent page as a dead agent will blame the agent for its
+      own port clash &mdash; and the harness picked its three ports one at a time, closing each
+      listener before asking for the next, so two could be the same number.
+    </p>
+    <p>
+      The ports are now taken together and released together, and the soak confirms the page
+      answers once before it starts treating silence as death. Its liveness check has a timeout,
+      too: a hang is the interesting result, not an excuse to wait.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>The seed reproduces a step.</b> Each step draws from its own generator, seeded from the
+    run's seed and the step number, so step 412 is the same step 412 whatever happened before it.
+    One generator for the whole run does not survive replay, because the loop is bounded by
+    wall-clock time and a step consumes a variable number of draws &mdash; the sequences diverge
+    from the first difference onward. The progress lines carry the step number for that reason.
+  </p>
+  <p class="note">
+    <b>400 is not in the random fault list.</b> It is not a transient failure: it is the server
+    saying these events are bad, and the agent is right to quarantine one. In a soak the events are
+    fine and the server is lying because we told it to, so including it would mean asserting that
+    nothing is lost while injecting the one fault that loses something on purpose. The first run of
+    the soak did exactly that and failed in thirty-five seconds. Quarantine has its own drill, where
+    the loss is the expected result.
+  </p>
+  <p class="note">
+    Four hours of a soak is thousands of processes. Each keeps only the tail of its output, feeds
+    are waited for inline rather than registering a cleanup apiece, and the outbox is read through
+    one pooled handle &mdash; a check after every step, opening a connection each time, is tens of
+    thousands of connections against a WAL file the agent is writing to.
+  </p>
 </section>
 
 <section>
@@ -150,6 +233,10 @@
         different time and lap, so nothing ever arrived twice, and its test asserted only that two
         passings arrived with different message numbers &mdash; true, and proof of nothing. It
         repeats the message just sent now.</li>
+    <li><b>The soak has never run for four hours.</b> <span class="tag planned">part 4</span>
+        Everything here is minutes, and the failures a long run finds &mdash; leaks, an hourly
+        prune against a real outbox, a connection held open all afternoon &mdash; are exactly the
+        ones minutes cannot.</li>
     <li><b>No drill made a passing arrive twice</b>, so an identity that changed on every
         transmission passed all of them. That is the property content-derived identity exists for,
         and it was unexercised end to end until the duplicate drill was real.</li>

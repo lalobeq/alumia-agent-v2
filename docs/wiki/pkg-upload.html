@@ -292,18 +292,54 @@
   </div>
 
   <div class="callout rule">
-    <span class="label">At most one event leaves the queue per pass</span>
+    <span class="label">At most one event leaves the queue per <code>quarantineEvery</code></span>
     <p>
       The bisection stops at the first quarantine and does not go on to the other half; the drain
-      pass ends there too. This is the guard on the whole idea. A validator regression at the far
-      end, or <code>ParseRecord</code> getting stricter in a release here, looks exactly like a
-      batch of poison — the difference is only visible over time.
+      pass ends there too; and another quarantine is not allowed until thirty seconds have passed.
+      This is the guard on the whole idea. A validator regression at the far end, or
+      <code>ParseRecord</code> getting stricter in a release here, looks exactly like a batch of
+      poison &mdash; the difference is only visible over time.
     </p>
     <p>
-      One per pass, with a warning each, is slow enough for a person to notice. Without the cap a
-      single bad deploy would quarantine a whole race inside one drain. A genuinely poisoned event
-      costs one extra cycle; the good events in its batch still go, in that same pass.
+      It was one per <em>pass</em> until a soak measured it, and that is the correction worth
+      keeping. A pass is triggered by the wake channel, so a race produces passes as fast as it
+      produces passings: a server refusing every batch quarantined <b>eighteen of thirty-six in two
+      seconds</b>. A counter over an event-driven loop bounds nothing in the units anybody cares
+      about, which are seconds. No unit test could have said so, because the unit tests counted
+      passes.
     </p>
+    <p>
+      A genuinely poisoned event now costs up to that interval before the queue behind it moves. It
+      waits rather than being lost, because the outbox is holding it &mdash; a slower recovery from
+      one bad passing, in exchange for a bad deploy at the far end being unable to empty a race.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; waiting that does not stop asking</span>
+    <p>
+      Refusing to quarantine yet is not the same as doing nothing. The first version left the drain
+      free to re-claim the same batch on every wake and bisect it again &mdash; about eight refused
+      requests per arriving passing, for the whole interval, against a server that is by definition
+      already unhappy. The rate of quarantines was fixed and the request amplification that
+      produced it was not.
+    </p>
+    <p>
+      So the drain marks itself blocked and does nothing at all until the clock allows a
+      quarantine: one bisection per outage rather than one per wake. It does <em>not</em> block
+      after a successful quarantine, because the poison has just been removed and everything behind
+      it is deliverable &mdash; stalling then would hold up a race for no reason.
+    </p>
+  </div>
+
+  <div class="api">
+    <span class="sig">const <b>quarantineEvery</b> = 30 * time.Second</span>
+    <span class="sig">var <b>errWaiting</b> = errors.New("upload: refused, and not yet eligible to quarantine")</span>
+    <p class="role"><code>errWaiting</code> is a sentinel rather than an ordinary error because it
+      is not a failure: nothing has gone wrong that was not already wrong, and the drain returns
+      quietly. Reported as an error it logged a warning on every pass &mdash; and passes are as
+      frequent as passings, so a slow-burning refusal would have buried the log it exists to make
+      readable.</p>
   </div>
 
   <div class="callout trap">
@@ -406,6 +442,10 @@
         reason — worth defining when <code>devserver</code> exists
         (<span class="tag planned">part 5</span>). It cannot replace bisection: anything refusing
         the request before the handler runs answers with no such body.</li>
+    <li><b>Thirty seconds is a guess.</b> Long enough that a broken validator shows up as a
+        growing backlog rather than an emptied race, short enough that one genuinely poisoned
+        passing is out of the way inside a minute. Nothing has measured which end of that it should
+        be nearer, and it is not configurable.</li>
     <li><b>The content/configuration split is a judgement, not a fact.</b> 413 is treated as
         content and 404 as configuration. The allowlist is deliberately conservative — an
         unrecognised status is never quarantined — and writing

@@ -209,6 +209,7 @@
     <span class="sig">GET /            &mdash; the page</span>
     <span class="sig">GET /events      &mdash; server-sent events, one snapshot per frame</span>
     <span class="sig">GET /api/state   &mdash; the same snapshot, for curl and for tests</span>
+    <span class="sig">GET /api/ids     &mdash; every identity it holds, for reconciliation</span>
     <span class="sig">type <b>snapshot</b> struct { Stats stats `json:"stats"`; Events []event `json:"events"` }</span>
     <p class="role">Counters and the last fifty passings, pushed to every open page whenever
       anything is accepted or refused.</p>
@@ -242,6 +243,12 @@
     </p>
   </div>
 
+  <p class="note">
+    <code>/api/ids</code> answers with <b>every</b> identity, not a page of them and not the fifty
+    the board shows. Reconciliation is a set difference, and a set difference over a sample is an
+    opinion &mdash; two counts can agree while both sides hold different events. A race is a few
+    thousand digests, which is nothing to a development tool.
+  </p>
   <p class="note">
     The mechanism that makes <code>publish</code> non-blocking is the <b>discard</b>, not the
     <code>default</code> on the send. Only <code>publish</code> sends and it holds the mutex, so
@@ -306,8 +313,8 @@
       <tr><td><code>401</code></td><td>Answers 401</td>
           <td>Stop and shout. Quarantine nothing; the passings stay queued.</td></tr>
       <tr><td><code>400</code></td><td>Refuses every batch</td>
-          <td>Bisect, and quarantine <em>one</em> event per pass &mdash; the blast-radius cap,
-              visible.</td></tr>
+          <td>Bisect, and quarantine <em>one</em> event per thirty seconds &mdash; the
+              blast-radius cap, visible.</td></tr>
       <tr><td><code>slow</code></td><td>Waits <code>delay_ms</code>, then handles it normally</td>
           <td>Time out, retry, and produce a real duplicate. See below.</td></tr>
       <tr><td><code>hang</code></td><td>Answers nothing, then drops the connection</td>
