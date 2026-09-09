@@ -18,9 +18,10 @@ import (
 const defaultMaxBody = 8 << 20
 
 type ingester struct {
-	mem *memory
-	key string
-	log *slog.Logger
+	mem   *memory
+	board *board
+	key   string
+	log   *slog.Logger
 
 	// maxBody is a field rather than a constant so a test can make it small
 	// enough to reach, and so the fault drills can shrink it on purpose.
@@ -98,6 +99,7 @@ func (in *ingester) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	in.log.Info("accepted a batch", "agent", p.AgentID,
 		"events", len(p.Events), "stored", stored, "duplicates", duplicates)
+	in.board.publish()
 
 	// A duplicate is a success, and answering anything else here would be the
 	// most damaging thing this server could do. The agent re-sends on purpose:
@@ -111,8 +113,9 @@ func (in *ingester) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // reject answers 400: about the events, so the agent will go and find which one.
 func (in *ingester) reject(w http.ResponseWriter, n int, err error) {
-	in.mem.rejected(n)
+	in.mem.rejected(n, err.Error())
 	in.log.Warn("refused a batch", "events", n, "err", err)
+	in.board.publish()
 	// The agent quotes a bounded excerpt of this into the quarantine reason, so
 	// it is the only explanation whoever finds that row will ever get.
 	http.Error(w, err.Error(), http.StatusBadRequest)

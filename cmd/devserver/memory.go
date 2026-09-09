@@ -20,6 +20,12 @@ type stats struct {
 	Duplicates int `json:"duplicates"`
 	Conflicts  int `json:"conflicts"`
 	Rejected   int `json:"rejected"`
+
+	// Not a count, and on the board for the same reason the count is: during a
+	// fault drill the question is never "how many were refused" but "refused
+	// for what". This is the sentence the agent will also be storing as the
+	// quarantine reason, so the board and the outbox agree about why.
+	LastRejection string `json:"last_rejection"`
 }
 
 // memory is the whole store: a map for identity and a slice for order.
@@ -67,10 +73,11 @@ func (m *memory) add(e event) (stored, conflict bool) {
 	return true, false
 }
 
-func (m *memory) rejected(n int) {
+func (m *memory) rejected(n int, reason string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.stats.Rejected += n
+	m.stats.LastRejection = reason
 }
 
 func (m *memory) snapshot() stats {

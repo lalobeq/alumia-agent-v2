@@ -20,10 +20,17 @@ func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, n
 // place and a typo in main cannot pass here.
 func newServer(t *testing.T) (*httptest.Server, *memory) {
 	t.Helper()
-	mem := newMemory()
-	srv := httptest.NewServer(newMux(mem, testKey, quietLog()))
-	t.Cleanup(srv.Close)
+	srv, mem, _ := newServerWithBoard(t)
 	return srv, mem
+}
+
+func newServerWithBoard(t *testing.T) (*httptest.Server, *memory, *board) {
+	t.Helper()
+	mem := newMemory()
+	mux, b := newMux(mem, testKey, quietLog())
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, mem, b
 }
 
 func goodEvent() event {
@@ -285,7 +292,7 @@ func TestATooLargeBodyIsRefusedWithoutBeingRead(t *testing.T) {
 	mem := newMemory()
 	mux := http.NewServeMux()
 	mux.Handle("POST "+ingestPath, &ingester{
-		mem: mem, key: testKey, log: quietLog(), maxBody: 512,
+		mem: mem, board: newBoard(mem), key: testKey, log: quietLog(), maxBody: 512,
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()

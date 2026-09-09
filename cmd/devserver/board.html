@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>devserver — passings</title>
+<style>
+  :root {
+    --bg:#11131a; --panel:#181b24; --rule:#262a36;
+    --ink:#e6e9f0; --ink-2:#a8b0c0; --ink-3:#6e768a;
+    --ok:#5ad18f; --warn:#e0b552; --bad:#e2695f; --dup:#6ea8fe;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; background:var(--bg); color:var(--ink);
+    font:14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  header {
+    display:flex; align-items:baseline; gap:1rem; flex-wrap:wrap;
+    padding:1rem 1.25rem; border-bottom:1px solid var(--rule);
+  }
+  h1 { margin:0; font-size:1rem; font-weight:600; letter-spacing:.02em; }
+  .sub { color:var(--ink-3); font-size:.8rem; }
+  .spacer { flex:1; }
+
+  #link { display:flex; align-items:center; gap:.45rem; font-size:.8rem; color:var(--ink-2); }
+  #dot { width:.55rem; height:.55rem; border-radius:50%; background:var(--ink-3); }
+  #link.live #dot { background:var(--ok); }
+  #link.down #dot { background:var(--bad); }
+
+  .counters { display:flex; gap:.75rem; flex-wrap:wrap; padding:1rem 1.25rem; }
+  .c {
+    background:var(--panel); border:1px solid var(--rule); border-radius:5px;
+    padding:.6rem .9rem; min-width:7.5rem;
+  }
+  .c b { display:block; font-size:1.6rem; font-weight:600; line-height:1.1; font-variant-numeric:tabular-nums; }
+  .c span { font-size:.72rem; color:var(--ink-3); text-transform:uppercase; letter-spacing:.06em; }
+  .c.dup b { color:var(--dup); }
+  .c.bad b { color:var(--bad); }
+  .c.warn b { color:var(--warn); }
+
+  #why {
+    margin:0 1.25rem 1rem; padding:.6rem .9rem;
+    background:var(--panel); border:1px solid var(--rule); border-left:2px solid var(--bad);
+    border-radius:4px; color:var(--ink-2); font-size:.82rem; white-space:pre-wrap; word-break:break-word;
+  }
+  #why:empty, #why.hidden { display:none; }
+
+  .wrap { padding:0 1.25rem 2rem; }
+  table { width:100%; border-collapse:collapse; }
+  th {
+    text-align:left; font-weight:600; font-size:.7rem; letter-spacing:.06em;
+    text-transform:uppercase; color:var(--ink-3);
+    padding:.4rem .6rem; border-bottom:1px solid var(--rule); position:sticky; top:0; background:var(--bg);
+  }
+  td { padding:.35rem .6rem; border-bottom:1px solid var(--rule); color:var(--ink-2); font-variant-numeric:tabular-nums; }
+  td.chip { color:var(--ink); font-weight:600; }
+  td.id { color:var(--ink-3); font-size:.78rem; }
+  tr.new td { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { background:#1e2a22; } to { background:transparent; } }
+  .empty { padding:2rem 0; color:var(--ink-3); }
+  .tag { font-size:.72rem; padding:.05rem .35rem; border:1px solid var(--rule); border-radius:3px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>devserver</h1>
+  <span class="sub">ingestion double &middot; loopback only &middot; in memory</span>
+  <span class="spacer"></span>
+  <span id="link"><span id="dot"></span><span id="linktext">connecting…</span></span>
+</header>
+
+<div class="counters">
+  <div class="c"><b id="received">0</b><span>received</span></div>
+  <div class="c"><b id="stored">0</b><span>stored</span></div>
+  <div class="c dup"><b id="duplicates">0</b><span>duplicates</span></div>
+  <div class="c bad"><b id="rejected">0</b><span>rejected</span></div>
+  <div class="c warn"><b id="conflicts">0</b><span>conflicts</span></div>
+</div>
+
+<div id="why" class="hidden"></div>
+
+<div class="wrap">
+  <table>
+    <thead>
+      <tr><th>received</th><th>location</th><th>type</th><th>chip</th><th>time</th><th>id</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="empty" id="empty">nothing yet — waiting for the agent.</div>
+</div>
+
+<script>
+// Snapshots, not deltas: every message carries the whole state, so a message
+// dropped because this tab was not reading costs nothing at all.
+const $ = (id) => document.getElementById(id);
+let seen = new Set();
+let first = true;
+
+function render(s) {
+  for (const k of ["received", "stored", "duplicates", "rejected", "conflicts"]) {
+    $(k).textContent = s.stats[k] ?? 0;
+  }
+
+  const why = $("why");
+  if (s.stats.last_rejection) {
+    why.textContent = "last refusal — " + s.stats.last_rejection;
+    why.classList.remove("hidden");
+  } else {
+    why.classList.add("hidden");
+  }
+
+  const events = s.events || [];
+  $("empty").style.display = events.length ? "none" : "";
+
+  const rows = events.map((e) => {
+    // Highlight only what this tab has not seen, and never on the first
+    // snapshot — otherwise opening the page mid-race flashes the whole table.
+    const isNew = !first && !seen.has(e.id);
+    seen.add(e.id);
+    const t = new Date(e.received_at);
+    const hhmmss = isNaN(t) ? "—" : t.toISOString().slice(11, 19);
+    return `<tr class="${isNew ? "new" : ""}">
+      <td>${hhmmss}</td>
+      <td>${esc(e.location)}</td>
+      <td><span class="tag">${esc(e.type)}</span></td>
+      <td class="chip">${esc((e.record && e.record.c) || "—")}</td>
+      <td>${esc((e.record && e.record.t) || "—")}</td>
+      <td class="id">${esc(e.id.slice(0, 12))}</td>
+    </tr>`;
+  });
+  $("rows").innerHTML = rows.join("");
+  first = false;
+}
+
+// Everything the server sends is data the agent sent it, so it is escaped
+// rather than trusted. A record value arrives from timing hardware by way of a
+// wire format with no escaping of its own.
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[c]);
+}
+
+function link(state, text) {
+  const el = $("link");
+  el.className = state;
+  $("linktext").textContent = text;
+}
+
+// EventSource reconnects on its own when the server goes away and comes back,
+// which is exactly the fault drill in parts 6 and 7.
+const es = new EventSource("/events");
+es.onopen = () => link("live", "live");
+es.onmessage = (m) => {
+  link("live", "live");
+  render(JSON.parse(m.data));
+};
+es.onerror = () => link("down", "server gone — retrying");
+</script>
+
+</body>
+</html>

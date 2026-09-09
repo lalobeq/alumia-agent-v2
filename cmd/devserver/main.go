@@ -47,15 +47,22 @@ func run(addr string, log *slog.Logger) error {
 	}
 
 	mem := newMemory()
+	mux, _ := newMux(mem, key, log)
 
 	srv := &http.Server{
 		Addr:    addr,
-		Handler: newMux(mem, key, log),
+		Handler: mux,
 		// Long enough that a slow client is not mistaken for a stuck one, short
 		// enough that a stuck one does not hold a connection for ever.
+		//
+		// There is deliberately no WriteTimeout. The board is a server-sent
+		// event stream that stays open for the length of a race, and a
+		// WriteTimeout would cut it at that interval — the page would go dark
+		// on a working server, reconnect, and do it again, which reads exactly
+		// like the fault the drills are meant to be showing.
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	log.Info("listening", "addr", addr, "ingest", "POST http://"+addr+ingestPath)
+	log.Info("listening", "board", "http://"+addr+"/", "ingest", "POST http://"+addr+ingestPath)
 
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -69,14 +76,24 @@ func run(addr string, log *slog.Logger) error {
 // A test that builds its own mux tests its own mux. The path would then live in
 // two places, and a typo in this one would 404 at the demo with every test
 // still green.
-func newMux(mem *memory, key string, log *slog.Logger) *http.ServeMux {
+func newMux(mem *memory, key string, log *slog.Logger) (*http.ServeMux, *board) {
+	b := newBoard(mem)
+
 	mux := http.NewServeMux()
 	// The method belongs in the pattern, so the mux answers 405 and sets Allow
 	// without the handler having to.
 	mux.Handle("POST "+ingestPath, &ingester{
-		mem: mem, key: key, log: log, maxBody: defaultMaxBody,
+		mem: mem, board: b, key: key, log: log, maxBody: defaultMaxBody,
 	})
-	return mux
+
+	// The board is deliberately unauthenticated and deliberately read-only. It
+	// is reachable from loopback and nowhere else, and the alternative — a
+	// second credential to paste before you can watch anything — is the kind of
+	// friction that ends with somebody turning the check off.
+	mux.HandleFunc("GET /{$}", b.page)
+	mux.HandleFunc("GET /api/state", b.state)
+	mux.HandleFunc("GET /events", b.stream)
+	return mux, b
 }
 
 // ingestPath is where the agent posts. One constant, so main, the log line and
