@@ -113,6 +113,9 @@ listen = ":5000"    # every interface on this machine, port 5000
 # ------------------------------------------------------------------ status ---
 #
 # The local page that answers "is it working?" for whoever is standing there.
+# It shows one word — OK, HOLDING, SILENT or FAILING — and a line saying what it
+# means. HOLDING is the one worth knowing in advance: passings are being stored
+# but not sent on, they are safe on this machine, and the race is not affected.
 
 [status]
 
@@ -121,9 +124,13 @@ listen = ":5000"    # every interface on this machine, port 5000
 # to empty to turn the page off entirely.
 # listen = "127.0.0.1:8090"
 
-# `open` is accepted by the parser and does nothing today. What it will mean is
-# decided when the status page is built, so there is nothing honest to write
-# here yet.
+# `open` is permission, not an address. `listen` says where the page is served;
+# `open` says you know that address is not loopback and you mean it. A
+# non-loopback listen without it is refused at validate time, with the reason.
+#
+# The page shows live passings — chip codes, times, who is where — so reaching
+# it from the venue's network has to be asked for rather than typed by accident.
+# open = false
 
 # An optional health ping to the server, so the website can say the same thing
 # the local page says. Empty disables it, and interval only matters when it is

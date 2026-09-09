@@ -1052,3 +1052,54 @@ func TestAgentIDIsRefusedIfItCannotGoOnTheWire(t *testing.T) {
 		t.Errorf("a perfectly good agent_id was refused: %v", err)
 	}
 }
+
+// status.open is permission rather than an address. The page shows live
+// passings — chip codes, times, who is where — so serving it anywhere but this
+// machine has to be asked for in writing.
+func TestANonLoopbackStatusPageMustBeAskedFor(t *testing.T) {
+	base := func() Config {
+		c := Defaults()
+		c.AgentID = "venue-oslo-01"
+		c.Sources = []Source{{Name: "s", Listen: "127.0.0.1:5000"}}
+		c.Upload.Endpoint = "https://api.example/v1"
+		c.Upload.APIKey = Secret("sk-x")
+		return c
+	}
+
+	// ":8090" is the one that catches people: not shorthand for localhost, but
+	// every interface the machine has.
+	for _, addr := range []string{":8090", "0.0.0.0:8090", "192.168.1.10:8090"} {
+		c := base()
+		c.Status.Listen = addr
+		err := c.Validate()
+		if err == nil {
+			t.Errorf("status.listen %q was accepted without open = true", addr)
+			continue
+		}
+		if !strings.Contains(err.Error(), "status.open") {
+			t.Errorf("status.listen %q: the error does not say what to do: %v", addr, err)
+		}
+
+		// And with permission, the same address is fine.
+		c.Status.Open = true
+		if err := c.Validate(); err != nil {
+			t.Errorf("status.listen %q with open = true: %v", addr, err)
+		}
+	}
+
+	// Loopback needs no permission, with or without a host name.
+	for _, addr := range []string{"127.0.0.1:8090", "localhost:8090", "[::1]:8090"} {
+		c := base()
+		c.Status.Listen = addr
+		if err := c.Validate(); err != nil {
+			t.Errorf("status.listen %q was refused: %v", addr, err)
+		}
+	}
+
+	// Empty turns the page off, which is a choice and not a problem.
+	c := base()
+	c.Status.Listen = ""
+	if err := c.Validate(); err != nil {
+		t.Errorf("an empty status.listen was refused: %v", err)
+	}
+}

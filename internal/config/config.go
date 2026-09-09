@@ -374,6 +374,24 @@ func checkListenAddr(addr string) error {
 	return nil
 }
 
+// loopbackAddr reports whether an address serves only this machine.
+//
+// An empty host is the case worth naming: ":8090" is not shorthand for
+// localhost, it is every interface the machine has — and it is exactly what
+// somebody types when they mean "port 8090" and are not thinking about
+// reachability.
+func loopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func (s Store) validate() []error {
 	var p []error
 
@@ -449,6 +467,22 @@ func (s Status) validate() []error {
 	if s.Listen != "" {
 		if err := checkListenAddr(s.Listen); err != nil {
 			p = append(p, fmt.Errorf("status.listen %w", err))
+		} else if !s.Open && !loopbackAddr(s.Listen) {
+			// status.open is permission, not an address. listen says where the
+			// page is served; open says the operator knows that address is not
+			// loopback and means it.
+			//
+			// The page shows live race data — chip codes, times, a runner's
+			// progress — and the failure worth refusing to prevent is
+			// publishing that to the venue's wifi by typing ":8090" without
+			// thinking about the colon. Nothing here changes an address on its
+			// own: a boolean that silently moved the page somewhere other than
+			// the file says would be worse than the mistake it prevented.
+			p = append(p, fmt.Errorf(
+				"status.listen %q is not loopback, and status.open is not set: the page "+
+					"shows live passings, so reaching it from the network has to be asked "+
+					"for. Set open = true if that is what you want, or use 127.0.0.1",
+				s.Listen))
 		}
 	}
 
