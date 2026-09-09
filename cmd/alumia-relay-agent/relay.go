@@ -61,6 +61,7 @@ type relay struct {
 	srv    *listener.Server
 	up     *upload.Uploader
 	status *statusServer
+	ping   *pinger
 	health *health
 	wake   chan struct{}
 	keep   time.Duration
@@ -135,8 +136,16 @@ func assemble(cfg config.Config, log *slog.Logger) (r *relay, err error) {
 	// Last, and allowed to fail: see bindStatus.
 	status := bindStatus(statusConfig{Listen: cfg.Status.Listen, AgentID: cfg.AgentID}, h, log)
 
+	ping := newPinger(statusPingConfig{
+		Endpoint:       cfg.Status.Endpoint,
+		UploadEndpoint: cfg.Upload.Endpoint,
+		APIKey:         cfg.Upload.APIKey.Reveal(),
+		AgentID:        cfg.AgentID,
+		Interval:       time.Duration(cfg.Status.Interval),
+	}, h, log)
+
 	return &relay{
-		log: log, store: st, srv: srv, up: up, status: status, health: h, wake: wake,
+		log: log, store: st, srv: srv, up: up, status: status, ping: ping, health: h, wake: wake,
 		keep: time.Duration(cfg.Store.RetentionDays) * 24 * time.Hour,
 	}, nil
 }
@@ -201,7 +210,7 @@ func (r *relay) Addrs() []string { return r.srv.Addrs() }
 // the flush, and that it survives a restart is the reason it exists.
 func (r *relay) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
-	wg.Add(5)
+	wg.Add(6)
 
 	go func() {
 		defer wg.Done()
@@ -222,6 +231,10 @@ func (r *relay) Run(ctx context.Context) error {
 	go func() {
 		defer wg.Done()
 		r.status.Serve(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		r.ping.Run(ctx)
 	}()
 
 	wg.Wait()

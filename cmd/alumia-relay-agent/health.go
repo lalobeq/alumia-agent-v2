@@ -145,8 +145,17 @@ func (h *health) counts(pending, quarantined, total int, err error) {
 	h.countsErr = ""
 }
 
-// statusView is one consistent reading, taken under the lock so the page cannot
-// show a word that disagrees with the numbers beside it.
+// statusView is one reading, taken under the lock so that nothing in it is torn
+// across an update.
+//
+// That is not the same as everything in it being equally fresh, and the
+// difference showed up the first time a real outage was watched: a ping said
+// HOLDING with nothing pending, and the next one said OK with 25 pending. The
+// word comes from events as they happen; the outbox counts come from a poll up
+// to countsEvery old, so a state that changes faster than the poll can outrun
+// its own numbers. It corrects itself within a couple of seconds and the
+// alternative is a page that asks the disk a question, which is worse. Written
+// down because the comment here used to claim more than the code does.
 type statusView struct {
 	State   string `json:"state"`
 	Detail  string `json:"detail"`

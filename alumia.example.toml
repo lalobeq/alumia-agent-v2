@@ -132,10 +132,20 @@ listen = ":5000"    # every interface on this machine, port 5000
 # it from the venue's network has to be asked for rather than typed by accident.
 # open = false
 
-# An optional health ping to the server, so the website can say the same thing
-# the local page says. Empty disables it, and interval only matters when it is
-# set.
-# endpoint = "https://example.com/api/v1/agent-health"
+# An optional health ping: the agent posts the same reading the local page shows
+# — the word, the line under it, and the counts — to this URL on an interval, so
+# the website can say the same thing without anybody being in the room. Empty
+# disables it, and interval only matters when it is set.
+#
+# The upload API key is sent with it only when this URL is on the same host and
+# port as upload.endpoint. It is a bearer token for the passings service, and a
+# health URL pasted from the wrong place should cost a failed ping rather than a
+# credential. Which way it went is logged at startup.
+#
+# A failed ping never changes what the local page says. The likeliest reason it
+# fails is that the network to the server is down, which is exactly what the
+# page is already reporting.
+# endpoint = "https://api.alumia.example/v1/agent-health"
 # interval = "30s"
 
 
