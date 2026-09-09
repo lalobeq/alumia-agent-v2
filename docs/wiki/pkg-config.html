@@ -586,6 +586,23 @@ api_key           [not set]</code></pre>
       error message lists the valid options by joining the same slice that did the checking, so
       the check and its help text cannot drift apart.</p>
   </div>
+  <div class="callout rule">
+    <span class="label"><code>agent_id</code> is checked against the wire format, not just for
+      emptiness</span>
+    <p>
+      It is the name this agent puts at the front of every reply it sends Timing &amp; Scoring, and
+      the format has no escaping &mdash; so an <code>@</code>, <code>|</code> or <code>$</code> in
+      it would corrupt every acknowledgement for the life of the process.
+    </p>
+    <p>
+      The rule lives in <code>protocol.CheckName</code> and is called from here and from
+      <code>protocol.NewEncoder</code>. One copy, because two would agree right up until the day
+      the format grew a fourth structural character and only one of them was updated. Refusing it
+      here means it is reported by <code>validate</code>, at a keyboard, rather than by
+      <code>run</code> at a venue.
+    </p>
+  </div>
+
 </section>
 
 <section>
@@ -640,6 +657,14 @@ api_key           [not set]</code></pre>
 <section>
   <h2>Still to write in this package</h2>
   <ul class="plain">
+    <li><b><code>source.name</code> is not checked for structural characters, and does not need to
+        be.</b> <code>agent_id</code> is, because it goes on the wire in front of every reply;
+        a source name is a label for a socket and reaches only the log. Written down because the
+        two look alike and the asymmetry is deliberate.</li>
+    <li><b>Nothing validates that the endpoint is reachable.</b> A typo in the host is a valid
+        configuration, and the first sign of it is the uploader failing at a race. Resolving it at
+        validate time would be a different kind of check &mdash; one that fails when the venue's
+        internet is down, which is exactly when the agent must still start.</li>
   </ul>
 </section>
 

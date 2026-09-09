@@ -35,8 +35,8 @@
   <p class="kicker">Code map</p>
   <h1>Every file, and what it is for</h1>
   <p class="lede">
-    The repository as it stands, plus the directories the remaining phases will add. Six packages
-    exist, each with its tests. Everything else here is either documentation, vendor material, or a
+    The repository as it stands, plus the directories the remaining phases will add. Eight
+    packages exist, each with its tests. Everything else here is either documentation, vendor material, or a
     marker for work that has not started.
   </p>
 </header>
@@ -47,11 +47,13 @@
 ├── <b>cmd/</b>
 │   └── <b>alumia-relay-agent/</b>
 │   │   ├── main.go            <i>run and validate subcommands</i>
-│   │   └── main_test.go       <i>every exit path, in process</i>
+│   │   ├── relay.go           <i>the assembly — one return err is the whole program</i>
+│   │   ├── main_test.go       <i>every exit path, in process</i>
+│   │   └── relay_test.go      <i>a passing from socket to web server, and what stops it</i>
 ├── <b>internal/</b>
 │   ├── <b>config/</b>
 │   │   ├── config.go          <i>types, defaults, Load, Validate, Secret, Redacted</i>
-│   │   └── config_test.go     <i>71 cases, 96.6% of statements</i>
+│   │   └── config_test.go     <i>72 cases, 96.6% of statements</i>
 │   ├── <b>listener/</b>
 │   │   ├── listener.go        <i>bind, accept, the connection cap</i>
 │   │   ├── conn.go            <i>the read loop, and what each failure costs</i>
@@ -149,12 +151,16 @@
     <thead><tr><th>Path</th><th>Package</th><th>Status</th><th>Responsibility</th></tr></thead>
     <tbody>
       <tr>
-        <td class="k"><a href="pkg-main.html">cmd/alumia-relay-agent/main.go</a></td>
+        <td class="k"><a href="pkg-main.html">cmd/alumia-relay-agent/</a></td>
         <td class="k">main</td>
-        <td class="nowrap"><span class="tag wip">In progress</span></td>
-        <td>Process entry point. Today: dispatch <code>run</code> and <code>validate</code>, parse
-            <code>-config</code>, load, print the redacted configuration, validate it, choose an
-            exit code. Still to come: wiring the stages together and running until a signal.</td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
+        <td>Process entry point, and the assembly. Dispatches <code>run</code> and
+            <code>validate</code>, loads and validates the configuration, then joins the listener to
+            the outbox to the uploader and serves until a signal. The adapter between them is the
+            one place the project's rule is enforced: the listener acknowledges a passing if and
+            only if the store said yes. Everything that can fail, fails before a port is held; the
+            outbox closes last; there is no final flush, because the outbox is the flush. Still to
+            come: the Windows service verbs and the status page.</td>
       </tr>
       <tr>
         <td class="k"><a href="pkg-config.html">internal/config/config.go</a></td>

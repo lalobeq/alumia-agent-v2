@@ -395,9 +395,11 @@
 <section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
-    <li><b>Nothing is wired up.</b> The sender exists and the drain exists, but no
-        <code>main</code> connects a listener to a store to an uploader, so nothing has yet run end
-        to end outside a test.</li>
+    <li><b>Backpressure runs one way only.</b> <a href="pkg-main.html"><code>main</code></a> now
+        connects a listener to this package, and a passing goes from socket to web server. What
+        does not exist is any signal from a full outbox back to the listener: if uploads stopped
+        for a week the disk would fill, and nothing here would slow the intake or say so before it
+        did.</li>
     <li><b>The server names no ids.</b> Bisection exists because a refusal carries nothing but a
         status. A per-item response would be one request instead of log₂(n) and would carry a real
         reason — worth defining when <code>devserver</code> exists

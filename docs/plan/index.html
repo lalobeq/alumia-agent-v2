@@ -27,7 +27,7 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>42 of 52 parts · Phase 4 of 7</span></div>
+    <div class="row"><b>Overall</b><span>43 of 53 parts · Phase 4 of 7</span></div>
     <div class="bar lg"><i style="width:81%"></i></div>
   </div>
 </header>
@@ -35,28 +35,28 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 4 · part 43 — break it while it runs, and watch the board recover</h3>
+    <h3>Phase 4 · part 44 — break it while it runs, and watch the board recover</h3>
     <p>
-      <b>Both ends of the harness exist.</b> <code>fakefeed</code> dials the agent as Timing &amp;
-      Scoring, negotiates version 2, and plays a deterministic race with six faults on a flag;
-      <code>devserver</code> takes what comes out the other side, dedupes it, and draws it, with six
-      faults of its own.
+      <b>There is a program.</b> Until today the shipped binary was a configuration validator: four
+      tested packages that only the test suite ever ran, and a <code>run</code> subcommand that
+      waited for a signal and said so. It now joins the listener to the outbox to the uploader and
+      relays. Watched by hand through the real binaries: twelve runners across three mats, thirty-six
+      passings sent, thirty-six stored at the far end, every message acknowledged, none resent.
     </p>
     <p>
-      The feed holds ten unacknowledged messages and then waits, because that is what makes the
-      agent&rsquo;s one rule mean anything: never acknowledging before it is on disk is only safe if
-      silence costs the sender something. Writing the recovery test corrected a belief — an
-      acknowledgement alone does not clear the stall, since the agent cannot acknowledge messages it
-      no longer holds. Nothing moves until the resend timer fires. The window and the resend are one
-      mechanism.
+      Then the server was told to refuse this agent. Ten passings sat on disk, none quarantined —
+      the split between a refusal about the data and one about the agent doing its job — and all ten
+      arrived the moment the fault was cleared. A signal produced a clean stop, no errors in the
+      log, and the API key nowhere in it.
     </p>
     <p>
-      <b>Part 7 is blocked, and on something that is not a part anywhere.</b> "Break it while it
-      runs" needs an <em>it</em>: <code>cmdRun</code> is still a stub, and nothing connects the
-      listener to the store to the uploader to the sender. That wiring is where shutdown order, the
-      wake channel, the mapping from config onto the sender — the one place the API key is revealed
-      — and the unrecognised-location question all land, so it wants deciding rather than smuggling
-      into a drill.
+      The whole part comes down to one <code>return err</code>. The listener acknowledges a passing
+      if and only if the store said yes, and swallowing that error compiles, passes every other
+      test, and turns the agent into something that acknowledges everything and stores nothing.
+    </p>
+    <p>
+      What is left of the phase is the drills: break both ends while a race is playing, and watch
+      the board come back.
     </p>
   </div>
 </section>
@@ -158,9 +158,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">6 / 7</span>
+      <span class="n">04</span><h3>Uploader and local harness</h3><span class="pct">7 / 8</span>
     </div>
-    <div class="bar"><i style="width:86%"></i></div>
+    <div class="bar"><i style="width:88%"></i></div>
     <p class="gate"><b>Gate:</b> the whole loop watched in a browser, surviving each fault in turn.</p>
     <ul class="parts">
       <li class="done"><span class="dot"></span>The payload shape, in one struct that is cheap to change</li>
@@ -169,6 +169,7 @@
       <li class="done"><span class="dot"></span>Poison payloads: quarantine the item, never the batch</li>
       <li class="done"><span class="dot"></span><code>devserver</code> — an ingestion double and a live board</li>
       <li class="done"><span class="dot"></span><code>fakefeed</code> — a scripted race, faults on a flag</li>
+      <li class="done"><span class="dot"></span>Assemble the program: listener → outbox → uploader</li>
       <li><span class="dot"></span>Break it while it runs, and watch the board recover</li>
     </ul>
     <p class="teaches">Teaches: retries, backoff, at-least-once delivery, poison payloads.</p>
@@ -729,6 +730,57 @@
         will not run it again, so the edit reaches new outboxes only and the two diverge with
         nothing to say so. An outbox from a <em>newer</em> agent is refused rather than opened,
         because guessing what an unknown schema means is how it gets corrupted.
+      </p>
+      <span class="stamp">8 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>The agent's name on the wire is <code>agent_id</code></h3>
+      <p>
+        Every message this agent sends Timing &amp; Scoring begins with its own name, and nothing in
+        the configuration supplied one. Reusing <code>agent_id</code> means the venue names itself
+        once: it is already required, already has no default, and already has to be recognisable in
+        a log at 7am.
+      </p>
+      <p>
+        The alternative was a second optional field defaulting to it, so that the timing software
+        could show something different from the name the web server knows. Refused on the grounds
+        the example config already states: a setting written down is a setting that stops tracking
+        its default, and this is one almost nobody would need on a file that gets emailed to support
+        when something is wrong.
+      </p>
+      <p>
+        It closes a gap open since Phase 1. <code>protocol.NewEncoder</code> refuses a name carrying
+        <code>@</code>, <code>|</code> or <code>$</code>, and now so does
+        <code>config.Validate</code> — through the same <code>protocol.CheckName</code>, because two
+        copies of that rule would agree until the day the format grew a fourth structural character
+        and only one of them was updated. A bad <code>agent_id</code> is now reported at a keyboard
+        rather than at a venue.
+      </p>
+      <span class="stamp">8 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>Shutdown closes the outbox last, and does not try to empty it</h3>
+      <p>
+        <code>Serve</code> returns only once every connection in flight has finished, so waiting for
+        it is what guarantees no goroutine is inside <code>Append</code> when the outbox closes.
+        Closing first would lose nothing — a failed <code>Append</code> means no acknowledgement,
+        and Timing &amp; Scoring resends — but it would turn an orderly stop into a burst of errors
+        at the one moment somebody is reading the log to find out whether it stopped cleanly.
+      </p>
+      <p>
+        There is deliberately no final flush, though an earlier note on the main page promised one.
+        A shutdown that tried to empty the outbox would hang for as long as the server was
+        unreachable, which is precisely when somebody is trying to stop the process. Whatever is
+        queued is on disk and goes on the next start: the outbox is the flush, and that it survives
+        a restart is the reason it exists.
+      </p>
+      <p>
+        Everything that can fail, fails before a socket is held — name, outbox, sender, and the
+        listeners last. A relay that bound one mat and then found it could not open its outbox would
+        have taken the port the operator needs when they restart it. It is the Phase 2 rule about a
+        listener that cannot bind, applied to the whole program.
       </p>
       <span class="stamp">8 Sep 2026</span>
     </div>
@@ -1766,6 +1818,47 @@
           <br><br>
           Seventeen falsifications, all caught after four were rewritten. Nothing has yet run
           against a wired agent, because there is not one.
+        </td>
+      </tr>
+      <tr>
+        <td>8 Sep 2026</td>
+        <td>
+          The assembly, added to the plan as a part of its own rather than smuggled into the drills.
+          Until today the shipped binary was a configuration validator: <code>main</code> imported
+          <code>config</code> and nothing else, and the only place the whole chain ran together was
+          a test file in <code>cmd/devserver</code>.
+          <br><br>
+          It is a hundred lines, and one of them is the program: the listener acknowledges a passing
+          if and only if the sink returns nil, so swallowing <code>Append</code>'s error compiles,
+          passes every other test, and produces an agent that acknowledges everything and stores
+          nothing — after which Timing &amp; Scoring discards them and they are gone. It is a named
+          function rather than an inline closure for that reason alone.
+          <br><br>
+          Three tests could not fail, and all three were caught by falsification rather than by
+          reading. One asserted that a failed assembly released the outbox by reopening it — which
+          SQLite permits whether or not it was released, so it passed with the cleanup deleted; it
+          has been removed and the gap recorded, because an assertion that cannot fail is worse than
+          none. One called <code>prune</code> directly, so deleting the goroutine that starts it
+          changed nothing; it also needed a live context, since <code>Prune</code> runs its DELETE
+          through <code>ExecContext</code> and a cancelled one kills the query rather than the loop,
+          and then it raced the uploader, which delivered the passing it meant to keep. And the
+          <code>agent_id</code> wire check was added with no test at all.
+          <br><br>
+          Two more from the same session. A <code>bufio.Scanner</code> cannot be resumed once
+          <code>Scan</code> has returned false, so the read deadline used to assert silence
+          permanently poisoned the reader and a healthy connection looked dropped — the test blamed
+          the agent for its own bookkeeping. And the shared fixture said
+          <code>listen = ":5000"</code>, harmless while <code>cmdRun</code> was a stub and two
+          problems the moment it was not: a socket on every interface, and port 5000 in particular,
+          which on macOS belongs to Control Center.
+          <br><br>
+          Twelve falsifications, eleven caught; the twelfth is a real non-difference, since
+          <code>Prune</code> refuses a non-positive retention on its own and the guard above it only
+          buys a clearer message.
+          <br><br>
+          Watched through the real binaries afterwards: 36 passings sent and 36 stored, then the
+          server set to refuse the agent — ten queued on disk, none quarantined, all ten delivered
+          when the fault cleared.
         </td>
       </tr>
     </tbody>

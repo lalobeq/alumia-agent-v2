@@ -198,8 +198,8 @@ CREATE INDEX events_undelivered
   </div>
 
   <p class="note">
-    <code>id</code> is a <code>TEXT PRIMARY KEY</code> here and nothing yet decides what goes in
-    it. What goes in it is derived from the record&rsquo;s content rather than
+    <code>id</code> is a <code>TEXT PRIMARY KEY</code>, and what goes in it is decided by
+    <code>EventID</code> below. What goes in it is derived from the record&rsquo;s content rather than
     generated per parse — see below — which is what makes a passing stored twice harmless, and
     which the <a href="pkg-listener.html">acknowledgement path</a> already needs, since a store
     that succeeds followed by a reply that fails leaves the sender resending.
@@ -573,9 +573,11 @@ CREATE INDEX events_undelivered
     <li><b>Durability is untested and untestable here.</b> Only a power cut distinguishes
         <code>synchronous=FULL</code> from <code>OFF</code>, and no test in this project removes
         power from a machine.</li>
-    <li><b>Nothing calls <code>Prune</code>.</b> Retention exists as an operation; no scheduler
-        runs it, so an outbox still grows for as long as the agent does. That wiring belongs with
-        the rest of it in <code>main</code>.</li>
+    <li><b>Nothing verifies the retention actually runs on a long-lived agent.</b>
+        <a href="pkg-main.html"><code>main</code></a> now prunes hourly and once at startup, and a
+        test proves the startup pass happens. The hourly tick is asserted by nothing: a ticker that
+        never fires again after the first hour would look identical for the length of every test in
+        this project.</li>
     <li><b>Quarantined events are never pruned either, and nothing calls <code>Release</code>.</b>
         Keeping them is correct — the event nobody could deliver is the one worth looking at — but
         it means they accumulate for the life of the outbox with no route out except a person, and

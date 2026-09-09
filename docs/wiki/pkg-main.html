@@ -37,10 +37,12 @@
   <p class="lede">
     The only executable in the module. Its job is to be thin: read the command line, load and
     validate the config, build the stages, run them until something says stop, shut them down in
-    the right order, and choose an exit code. No relay logic lives here.
+    the right order, and choose an exit code. No relay logic lives here &mdash; but the wiring
+    does, and wiring is where a working part gets connected to the wrong thing and nothing
+    complains.
   </p>
   <div class="meta">
-    <span><b>Status</b> run waits for a stop signal; nothing relays yet</span>
+    <span><b>Status</b> assembled and relaying end to end</span>
     <span><b>Package</b> main</span>
     <span><b>Binary</b> alumia-relay-agent</span>
     <span><b>Target</b> windows/amd64</span>
@@ -51,8 +53,8 @@
   <h2>What it does today</h2>
   <p>
     Two subcommands. Both load the file named by <code>-config</code>, print it back with the API
-    key redacted, and validate it. There is no relay behind them yet, and <code>run</code> says so
-    rather than pretending.
+    key redacted, and validate it. <code>run</code> then assembles the relay and serves until a
+    signal.
   </p>
 
   <div class="api">
@@ -148,6 +150,90 @@
 </section>
 
 <section>
+  <h2>The assembly</h2>
+  <div class="api">
+    <span class="sig">func <b>assemble</b>(cfg config.Config, log *slog.Logger) (*relay, error)</span>
+    <span class="sig">func (r *relay) <b>Run</b>(ctx context.Context) error</span>
+    <span class="sig">func <b>sink</b>(st *store.Store, wake chan struct{}) listener.Sink</span>
+    <p class="role">Sockets on one side, the <a href="pkg-store.html">outbox</a> in the middle, the
+      web server on the other. No new behaviour: every part was built and tested on its own, and
+      this is only what joins them.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">One <code>return err</code> is the whole program</span>
+    <pre><code>if err := st.Append(ctx, b.Location, b.Function, b.Records); err != nil {
+	return err
+}
+upload.Wake(wake)</code></pre>
+    <p>
+      The <a href="pkg-listener.html">listener</a> acknowledges a Passing if and only if this
+      returns nil. Swallow the error &mdash; write <code>_ = st.Append(...)</code> &mdash; and the
+      code compiles, every other test still passes, and the agent acknowledges every passing while
+      storing none. Timing &amp; Scoring then discards them, and they are gone.
+    </p>
+    <p>
+      It is a named function rather than a closure written inline at the <code>Bind</code> call for
+      that reason alone: it is the line that deserves to be looked at. The wake comes after the
+      store and never before, or a drain starts looking for something that is not there yet.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Everything that can fail, fails before a port is held</span>
+    <p>
+      <code>assemble</code> checks the reply name, opens the outbox, builds the sender, and binds
+      the sockets last &mdash; then starts nothing. A relay that bound one mat and then found it
+      could not open its outbox would have taken the socket the operator needs when they restart
+      it. This is the Phase&nbsp;2 rule about a listener that cannot bind, applied to the whole
+      program.
+    </p>
+    <p>
+      Anything that fails after the outbox is open gives it back, or a failed start leaves a handle
+      on the database and the second attempt fails for a different reason than the first.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">The outbox closes last, and there is no final flush</span>
+    <p>
+      <code>Serve</code> returns only once every connection in flight has finished, so waiting for
+      it is what guarantees no goroutine is inside <code>Append</code> when the outbox closes.
+      Closing first would not lose a passing &mdash; a failed <code>Append</code> means no
+      acknowledgement, and the sender resends &mdash; but it would turn an orderly stop into a
+      burst of errors at the one moment somebody is reading the log to find out whether it stopped
+      cleanly.
+    </p>
+    <p>
+      Nothing tries to empty the outbox on the way out. A shutdown that did would hang for as long
+      as the server was unreachable, which is precisely when somebody is trying to stop the
+      process. Whatever is queued is on disk and goes on the next start: the outbox is the flush,
+      and that it survives a restart is the reason it exists.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>The reply name is <code>agent_id</code>.</b> Every message this agent sends Timing &amp;
+    Scoring begins with it, so the venue names itself once and there is nothing to keep in step.
+    <a href="pkg-config.html">config.Validate</a> applies the same check as
+    <code>protocol.NewEncoder</code>, so an <code>agent_id</code> carrying <code>@</code>,
+    <code>|</code> or <code>$</code> is refused at a keyboard rather than at a race.
+  </p>
+  <p class="note">
+    <b>The API key is revealed exactly once</b>, building the sender.
+    <code>config.Secret</code> redacts itself everywhere else, so that call is the single greppable
+    route from the file to the wire, and <code>upload.HTTPConfig</code> is never logged. A test
+    provokes a failing server and asserts the key appears nowhere in the log the retries produce.
+  </p>
+  <p class="note">
+    <b><code>Prune</code> has a caller at last</b> &mdash; hourly, and once at startup, because an
+    agent restarted daily would never reach the first tick and a machine left running all season
+    would never reclaim anything. A failure there is logged, not returned: running out of disk
+    eventually is bad, and stopping the relay because a <code>DELETE</code> failed is worse.
+  </p>
+</section>
+
+<section>
   <h2>Where it is going</h2>
   <p class="note">
     <span class="tag planned">Planned</span> — the subcommand shape above exists; the rest of
@@ -195,15 +281,18 @@
         exits before anything binds a port or opens a file.</li>
     <li><b>Log what was loaded</b>, through <code>Redacted()</code> so the API key is not in the
         log file that gets emailed to support.</li>
-    <li><b>Open the store first.</b> Nothing may be accepted before there is somewhere durable to
-        put it — the durability contract has to hold from the first passing, not from the second.</li>
-    <li><b>Start the uploader</b>, which drains whatever the last run left behind before any new
-        passing arrives.</li>
-    <li><b>Bind the listeners last.</b> Binding is the moment the agent starts making promises to
-        T&amp;S.</li>
-    <li><b>Block until a signal</b>, then shut down in the reverse order: stop accepting, drain
-        in-flight connections, flush the uploader, close the store.</li>
+    <li><b>Assemble.</b> The reply name, then the outbox, then the sender, and the sockets last.
+        Everything that can fail, fails before a port is held.</li>
+    <li><b>Run.</b> The acceptor, the drain loop and the pruner, until a signal.</li>
+    <li><b>Shut down</b> in the reverse order: stop accepting, wait for every connection in flight,
+        then close the outbox.</li>
   </ol>
+  <p class="note">
+    An earlier version of this page put &ldquo;start the uploader before binding, so it drains what
+    the last run left behind&rdquo; in the list. That ordering does not exist and does not need to:
+    <code>Claim</code> is oldest-first, so a backlog goes before anything that arrives today
+    whenever the drain happens to start. The list above says what the code does.
+  </p>
   <div class="callout trap">
     <span class="label">Trap · signals are not portable</span>
     <p>

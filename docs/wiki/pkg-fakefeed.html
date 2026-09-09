@@ -41,7 +41,7 @@
     this is what talks to the agent.
   </p>
   <div class="meta">
-    <span><b>Status</b> the race and the faults; nothing has run against a wired agent yet</span>
+    <span><b>Status</b> the race and the faults, run against the real agent</span>
     <span><b>Build</b> <code>make fakefeed</code> &middot; both halves: <code>make harness</code></span>
     <span><b>Files</b> main.go, wire.go, race.go, feed.go, faults.go</span>
     <span><b>Coverage</b> 76.6% of statements</span>
@@ -191,10 +191,9 @@
 <section>
   <h2>What this program still lacks</h2>
   <ul class="plain">
-    <li><b>It has never run against the agent.</b> <span class="tag planned">part 7</span>
-        <code>cmdRun</code> is still a stub: nothing connects the listener to the store to the
-        uploader, so there is no agent to play a race at. Everything here is tested against a stub
-        that speaks the protocol, and against the codec.</li>
+    <li><b>Its tests never touch the real agent.</b> A race has been played through the real
+        binaries by hand &mdash; 36 passings, 36 stored at the far end &mdash; but every test here
+        runs against a stub that speaks the protocol. Nothing automated joins the two.</li>
     <li><b>It never reconnects.</b> After <code>drop</code> it exits and says so. Reconnecting is
         the drill&rsquo;s job &mdash; run it again &mdash; but real Timing &amp; Scoring dials back
         by itself, so this is a difference from the thing it imitates.</li>
