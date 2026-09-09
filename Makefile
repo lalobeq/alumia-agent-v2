@@ -22,7 +22,7 @@ FEEDPKG := ./cmd/fakefeed
 FEEDBIN := bin/fakefeed
 
 .DEFAULT_GOAL := check
-.PHONY: help check fmt vet test tidy cross build devserver fakefeed harness cover fuzz crash-canary clean
+.PHONY: help check fmt vet test tidy cross build devserver fakefeed harness drill cover fuzz crash-canary clean
 
 FUZZTIME ?= 30s
 FUZZPKG  := ./internal/protocol
@@ -39,6 +39,7 @@ help:
 	@echo "devserver  build the ingestion double, into $(DEVBIN)"
 	@echo "fakefeed   build the scripted race, into $(FEEDBIN)"
 	@echo "harness    build both halves of the local harness"
+	@echo "drill      run the real binaries against each other and break them"
 	@echo "cover  test coverage, per package"
 	@echo "fuzz   search for new crashes: make fuzz FUZZTIME=5m"
 	@echo "crash-canary  prove the crash test can fail — run by check"
@@ -92,6 +93,15 @@ fakefeed:
 	go build -o $(FEEDBIN) $(FEEDPKG)
 
 harness: devserver fakefeed
+
+# The only tests in this project that run processes rather than packages: three
+# real binaries, real sockets, a real SQLite file, a real signal. They are
+# behind a build tag and out of `check` because they are slow and because a
+# suite that spawns processes has no business running on every save — but they
+# are the only evidence the Phase 4 gate can be built from, since "the whole
+# loop survives each fault" is a claim about the whole loop.
+drill:
+	go test -tags drill -count=1 -timeout 10m ./drills/...
 
 cover:
 	@mkdir -p bin
