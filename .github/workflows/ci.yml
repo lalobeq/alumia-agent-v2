@@ -124,3 +124,218 @@ jobs:
             echo "the API key left the process"
             exit 1
           fi
+
+  # The Phase 7 gate, and the only evidence this project has about Windows that
+  # is not "it compiles". Everything the service does — registering with the
+  # Service Control Manager, running without a console, telling Windows it is
+  # still stopping, writing a log file, putting a sentence in the Event Log —
+  # is written on macOS and cannot be tried there. This is where it is tried.
+  #
+  # A separate job rather than more steps on the one above, because that one is
+  # about a configuration file and this one installs software on the machine.
+  windows-service:
+    needs: checks
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: alumia-relay-agent-windows-amd64
+          path: bin
+
+      # Absolute paths everywhere, and outside the workspace. A service runs as
+      # LocalSystem with its working directory set to C:\Windows\System32, so
+      # anything relative is a path it will not find and anything under the
+      # runner's workspace is a mapped drive it may not reach.
+      - name: a configuration a service can actually use
+        run: |
+          set -eu
+          mkdir -p /c/alumia-ci
+          cp bin/alumia-relay-agent.exe /c/alumia-ci/
+
+          cat > /c/alumia-ci/alumia.toml <<'EOF'
+          agent_id = "ci-windows-service"
+
+          [[source]]
+          name = "start-finish"
+          listen = "127.0.0.1:3097"
+
+          [store]
+          path = 'C:\alumia-ci\outbox.db'
+          retention_days = 14
+
+          [status]
+          listen = "127.0.0.1:8090"
+
+          [log]
+          file = 'C:\alumia-ci\relay.log'
+          level = "debug"
+
+          [upload]
+          # Nothing is listening there, on purpose. The agent must start and
+          # keep running with its uploads failing — that is HOLDING, and it is
+          # the state a venue with bad internet is in for real.
+          endpoint = "http://127.0.0.1:9/v1/passings"
+
+          # In the file, not the environment, and that is the point rather than
+          # a shortcut. A service is started by the Service Control Manager as
+          # LocalSystem: it inherits the machine's environment and knows nothing
+          # of the session that installed it, so a key exported in a shell — or
+          # in a CI step — is a key the service will never see. It would fail to
+          # start with "upload.api_key is required" and the reason would be in
+          # the Event Log, which is exactly the sort of thing this job exists to
+          # find out.
+          api_key = "sk-ci-windows"
+          EOF
+
+          ./bin/alumia-relay-agent.exe validate -config /c/alumia-ci/alumia.toml
+
+      - name: not installed yet, and it says so
+        run: |
+          set -u
+          if /c/alumia-ci/alumia-relay-agent.exe service status > out.txt 2>&1; then
+            echo "service status exited 0 for a service that is not installed"
+            cat out.txt; exit 1
+          fi
+          cat out.txt
+          grep -qi "not installed" out.txt || {
+            echo "the message does not say it is not installed"; exit 1; }
+
+      - name: install
+        run: |
+          set -eu
+          /c/alumia-ci/alumia-relay-agent.exe service install -config /c/alumia-ci/alumia.toml \
+            > out.txt 2>&1 || { cat out.txt; exit 1; }
+          cat out.txt
+
+          # The absolute path has to be on screen next to the command that set
+          # it: a wrong one fails at start, long after anybody remembers.
+          grep -qE 'registering .* with config C:' out.txt || {
+            echo "install did not report an absolute config path"; exit 1; }
+
+      - name: installed and stopped
+        run: |
+          set -u
+          if /c/alumia-ci/alumia-relay-agent.exe service status > out.txt 2>&1; then
+            echo "an installed but stopped service exited 0"
+            cat out.txt; exit 1
+          fi
+          cat out.txt
+          grep -qi "stopped" out.txt || { echo "expected the word stopped"; exit 1; }
+
+      - name: start, and wait for it to mean it
+        run: |
+          set -eu
+          /c/alumia-ci/alumia-relay-agent.exe service start
+          for i in $(seq 1 30); do
+            if /c/alumia-ci/alumia-relay-agent.exe service status | grep -qi running; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "it never reached running:"
+          /c/alumia-ci/alumia-relay-agent.exe service status || true
+          cat /c/alumia-ci/relay.log 2>/dev/null || echo "(no log file)"
+          exit 1
+
+      # The gate's own words: ask the status page whether it really bound.
+      # `service status` says what Windows thinks of the process; only the page
+      # says whether the agent is actually working. A service can be Running
+      # while the agent is FAILING, which is the whole reason these are two
+      # different questions.
+      - name: ask the page whether it really bound
+        run: |
+          set -eu
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 3 http://127.0.0.1:8090/api/status > status.json; then
+              break
+            fi
+            sleep 1
+          done
+          cat status.json
+
+          # It read our configuration, not a default: a service started with
+          # the wrong config file would answer, and answer as somebody else.
+          grep -q '"agent_id":"ci-windows-service"' status.json || {
+            echo "the page is not this configuration's agent"; exit 1; }
+
+          # HOLDING or OK are both fine here. Nothing is uploading, because
+          # nothing is listening on the endpoint, and the agent is right either
+          # way — what must not appear is FAILING, which would mean it cannot
+          # store.
+          grep -qE '"state":"(OK|HOLDING|SILENT)"' status.json || {
+            echo "the agent reports a state it should not have here"; exit 1; }
+
+      - name: it is writing the log file it was told to
+        run: |
+          set -eu
+          [ -s /c/alumia-ci/relay.log ] || {
+            echo "no log file, or an empty one — a service with no console has nowhere else"
+            exit 1; }
+          head -5 /c/alumia-ci/relay.log
+
+      # Closes the gap recorded when the Event Log went in: nothing off Windows
+      # can check that install registered the source, because there both calls
+      # are no-ops.
+      - name: the Event Log has the source, and a started entry
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $key = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\AlumiaRelayAgent"
+          if (-not (Test-Path $key)) {
+            Write-Error "install did not register the Event Log source"
+          }
+          $events = Get-WinEvent -FilterHashtable @{
+            LogName = "Application"; ProviderName = "AlumiaRelayAgent"
+          } -ErrorAction SilentlyContinue
+          if (-not $events) { Write-Error "the agent wrote nothing to the Event Log" }
+          $events | Select-Object -First 5 Id, LevelDisplayName, Message | Format-List
+          if (-not ($events | Where-Object { $_.Id -eq 2 })) {
+            Write-Error "no started entry (id 2): a silent log cannot be told from a service that never ran"
+          }
+
+      - name: stop, and mean it
+        run: |
+          set -eu
+          /c/alumia-ci/alumia-relay-agent.exe service stop
+
+          # stop waits for the service to actually reach stopped, so this is
+          # already true by the time it returns — asserted because the whole
+          # point of waiting is that the next command can rely on it.
+          if /c/alumia-ci/alumia-relay-agent.exe service status > out.txt 2>&1; then
+            echo "still running after stop"; cat out.txt; exit 1
+          fi
+          cat out.txt
+
+          # And the page is gone with it. A status page still answering after a
+          # stop would mean the process is still there.
+          if curl -fsS --max-time 3 http://127.0.0.1:8090/api/status > /dev/null 2>&1; then
+            echo "the status page still answers after the service stopped"; exit 1
+          fi
+
+      - name: remove
+        run: |
+          set -eu
+          /c/alumia-ci/alumia-relay-agent.exe service remove
+          if /c/alumia-ci/alumia-relay-agent.exe service status > out.txt 2>&1; then
+            echo "status exited 0 after remove"; cat out.txt; exit 1
+          fi
+          cat out.txt
+          grep -qi "not installed" out.txt || {
+            echo "it does not report the service as gone"; exit 1; }
+
+      # Runners are thrown away, so this is not about tidiness: a failure in the
+      # middle leaves a service running, and the log it wrote is the only thing
+      # that can explain the failure.
+      - name: what it logged, whatever happened
+        if: always()
+        run: |
+          echo "=== relay.log ==="
+          cat /c/alumia-ci/relay.log 2>/dev/null || echo "(none)"
+          echo "=== service, if it is still there ==="
+          /c/alumia-ci/alumia-relay-agent.exe service status 2>&1 || true
