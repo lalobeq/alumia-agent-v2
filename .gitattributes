@@ -1,0 +1,4 @@
+# Windows batch files must keep CRLF line endings, whatever platform they are
+# checked out on. cmd.exe tolerates LF in most cases and not in all of them, and
+# a demonstration is the wrong place to discover which.
+*.bat text eol=crlf

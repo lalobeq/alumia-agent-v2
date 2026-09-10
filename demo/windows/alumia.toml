@@ -1,0 +1,50 @@
+# The agent's configuration for a demonstration on a Windows laptop.
+#
+# Copy this whole folder to C:\Alumia, drop alumia-relay-agent.exe and
+# demoserver.exe in beside it, and everything below resolves without editing:
+# relative paths resolve against the directory holding *this file*, so the
+# outbox and the log land in C:\Alumia too. One folder to copy, one folder to
+# delete afterwards.
+#
+# This is not a template for a venue. See alumia.example.toml for that, and the
+# Windows setup guide in the wiki for a real installation — a real one keeps the
+# outbox somewhere that is backed up and the key somewhere that is not this.
+
+agent_id = "alumia-demo"
+
+[[source]]
+name = "start-finish"
+# Every interface, so the Mac playing Timing & Scoring can reach it. The venue
+# guide uses 5000; keep whatever the feed is told to dial.
+listen = "0.0.0.0:5000"
+
+[store]
+path = "outbox.db"
+retention_days = 14
+
+[upload]
+# Loopback, and it has to be. upload.endpoint accepts plain http only to the
+# local machine, so the stand-in web server runs on this laptop rather than on
+# the Mac. That is also the better demonstration: cutting the connection then
+# freezes the results page as well as sending the agent to HOLDING, which is
+# what a venue sees when its internet drops.
+endpoint = "http://127.0.0.1:8099/v1/passings"
+
+# In the file rather than the environment, because a Windows service is started
+# by the Service Control Manager and inherits nothing from the session that
+# installed it. This value must match the one in run-demoserver.bat.
+api_key = "demo"
+
+# Five seconds rather than the default sixty. Sixty is right for a race, where a
+# struggling server should not be hammered; in a demonstration it means the page
+# sits still for a minute after the connection is restored and everyone in the
+# room concludes it is broken.
+retry_min = "500ms"
+retry_max = "5s"
+
+[status]
+listen = "127.0.0.1:8090"
+
+[log]
+file = "relay.log"
+level = "info"

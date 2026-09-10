@@ -111,31 +111,49 @@ make cross-demo   <i># bin/demoserver.exe — the stand-in web server</i>
 make harness      <i># bin/fakefeed for your Mac</i></code></pre>
   </div>
   <p>
-    Two <code>.exe</code> files onto a USB stick, and <code>fakefeed</code> stays on your Mac.
-    Note that <code>cross</code> deliberately builds only the agent — nothing else ships, and
+    <code>cross</code> deliberately builds only the agent — nothing else ships — and
     <code>cross-demo</code> is separate so the check that guards a release never touches it.
   </p>
+  <p>
+    <b>What goes on the USB stick is <code>demo/windows/</code> with the two executables dropped
+    into it.</b> That folder is the bundle: a configuration whose paths resolve beside itself, and
+    two batch files that start things with the right arguments.
+  </p>
+  <div class="scroll">
+<pre><code>demo/windows/
+├── alumia.toml                  <i>relative paths, so they land wherever the folder does</i>
+├── run-demoserver.bat           <i>double-click this, not demoserver.exe</i>
+├── run-agent-foreground.bat     <i>the fallback if admin rights are refused</i>
+├── alumia-relay-agent.exe       <i>← copy in from bin/</i>
+└── demoserver.exe               <i>← copy in from bin/</i></code></pre>
+  </div>
+  <p>
+    Copy the whole thing to <code>C:\Alumia</code>. Everything inside refers to itself with
+    <code>%~dp0</code> — the folder the batch file is in — and the config's relative paths resolve
+    against the directory holding it, so the outbox and the log land in <code>C:\Alumia</code> too.
+    One folder to copy, one folder to delete afterwards, and nothing to edit.
+  </p>
   <p class="note">
-    Keep them together. A <code>demoserver.exe</code> built from a different commit than the
-    <code>.exe</code> beside it will still work — the payload contract is stable — but there is no
-    version check anywhere, so it is on you.
+    Keep the two executables together. A <code>demoserver.exe</code> built from a different commit
+    than the agent beside it will still work — the payload contract is stable — but there is no
+    version check anywhere, so it is on you. <code>fakefeed</code> stays on your Mac.
   </p>
 </section>
 
 <section>
   <h2>On their laptop</h2>
   <ol class="steps">
-    <li><b>Copy both files</b> to <code>C:\Alumia\</code>, and make
-        <code>C:\ProgramData\Alumia\</code> for the outbox and the log.</li>
-    <li><b>Write the config.</b> Below. Then
-        <code>alumia-relay-agent.exe validate -config C:\Alumia\alumia.toml</code>, which prints
-        everything it understood and exits 0. Do this before anything else — it is the step that
-        finds a typo while nobody is watching.</li>
+    <li><b>Copy the folder</b> to <code>C:\Alumia</code>. Nothing in it needs editing.</li>
+    <li><b>Check it before Windows does.</b>
+        <code>alumia-relay-agent.exe validate -config C:\Alumia\alumia.toml</code> prints
+        everything it understood and exits 0. Do this first — it is the step that finds a typo
+        while nobody is watching, and it shows you the absolute paths the relative ones became.</li>
     <li><b>Open two ports.</b> 5000 so your Mac can reach the agent, 8099 so your phone can reach
         the results page and the presenter control.</li>
     <li><b>Install and start the service.</b> This is the part worth showing: it is the real
-        deployment, not a program someone is holding open in a window.</li>
-    <li><b>Start the demo server</b> in a terminal you can leave running.</li>
+        deployment, not a program somebody is holding open in a window. Needs an Administrator
+        prompt; if that is refused, double-click <code>run-agent-foreground.bat</code> instead.</li>
+    <li><b>Double-click <code>run-demoserver.bat</code></b> and leave the window open.</li>
   </ol>
 
   <div class="scroll">
@@ -143,14 +161,15 @@ make harness      <i># bin/fakefeed for your Mac</i></code></pre>
 
 [[source]]
 name   = "start-finish"
-listen = "0.0.0.0:5000"                        <i># every interface, so the Mac can reach it</i>
+listen = "0.0.0.0:5000"                         <i># every interface, so the Mac can reach it</i>
 
 [store]
-path = 'C:\ProgramData\Alumia\outbox.db'
+path = "outbox.db"                              <i># beside the config, so C:\Alumia\outbox.db</i>
+retention_days = 14
 
 [upload]
 endpoint = "http://127.0.0.1:8099/v1/passings"  <i># loopback: the only way http is allowed</i>
-api_key  = "demo"                               <i># in the file — a service never sees your shell</i>
+api_key  = "demo"                               <i># in the file -- a service never sees your shell</i>
 retry_min = "500ms"
 retry_max = "5s"                                <i># 60s is right for a race and wrong for a demo</i>
 
@@ -158,7 +177,7 @@ retry_max = "5s"                                <i># 60s is right for a race and
 listen = "127.0.0.1:8090"
 
 [log]
-file  = 'C:\ProgramData\Alumia\relay.log'
+file  = "relay.log"
 level = "info"</code></pre>
   </div>
 
@@ -184,17 +203,53 @@ level = "info"</code></pre>
 netsh advfirewall firewall add rule name="Alumia passings" dir=in action=allow protocol=TCP localport=5000
 netsh advfirewall firewall add rule name="Alumia page"     dir=in action=allow protocol=TCP localport=8099
 
-<i># the service</i>
+<i># the service, in the same Administrator prompt</i>
+cd C:\Alumia
 alumia-relay-agent.exe service install -config C:\Alumia\alumia.toml
 alumia-relay-agent.exe service start
 alumia-relay-agent.exe service status          <i># -&gt; AlumiaRelayAgent: running</i>
 
-<i># the stand-in web server; -open is permission to leave loopback, not an address</i>
-demoserver.exe -open -addr 0.0.0.0:8099 -race "Alumia Race Test" -gun 13:11:00</code></pre>
+<i># the stand-in web server: double-click run-demoserver.bat</i></code></pre>
   </div>
+  <div class="callout trap">
+    <span class="label">Trap &middot; do not double-click <code>demoserver.exe</code></span>
+    <p>
+      It works, which is the problem. Unlike the agent — which prints its usage and exits, so the
+      console flashes and vanishes — <code>demoserver.exe</code> with no arguments <em>starts and
+      keeps serving</em>. The window stays open with a log in it and everything looks right.
+    </p>
+    <p>
+      But with no <code>ALUMIA_UPLOAD_API_KEY</code> in the environment it invents one, and says so
+      in its first line:
+    </p>
+    <div class="scroll">
+<pre><code>WARN  no ALUMIA_UPLOAD_API_KEY set, generated one for this run
+      key=demo-01c9ca46f4d3955236e5827fbd6b2d01</code></pre>
+    </div>
+    <p>
+      The agent is sending <code>demo</code>, so every upload comes back 401 and this is what the
+      two screens say:
+    </p>
+    <div class="scroll">
+<pre><code>agent : HOLDING   stored 60   uploaded 0   pending 60   quarantined 0
+        upload: the server refused this agent: 401 Unauthorized
+page  : 0 passings</code></pre>
+    </div>
+    <p>
+      Nothing is lost — <code>quarantined: 0</code> is the agent being right, because a wrong
+      credential is about the agent and not about the data — but the screen you are presenting is
+      empty. <b><code>run-demoserver.bat</code> exists to make this impossible</b>: it sets the key
+      and passes <code>-open</code>, and it ends with <code>pause</code> so a failure leaves its
+      reason on screen instead of closing the window.
+    </p>
+  </div>
+
   <p class="note">
     Find the laptop's address with <code>ipconfig</code> and write it down. Everything from your
-    Mac and your phone points at it.
+    Mac and your phone points at it. And note the two places the key is written — the
+    <code>api_key</code> line in <code>alumia.toml</code> and the <code>set</code> line in
+    <code>run-demoserver.bat</code>. <b>They must match.</b> They are separate because a Windows
+    service cannot read that variable and demoserver has no configuration file to put it in.
   </p>
 </section>
 
@@ -275,7 +330,10 @@ demoserver.exe -open -addr 0.0.0.0:8099 -race "Alumia Race Test" -gun 13:11:00</
   <ul class="plain">
     <li><b>Rehearse the whole thing once</b> on two machines, not one. Every problem worth finding
         is a problem between them.</li>
-    <li><b>Both <code>.exe</code> files on the stick</b>, plus the config, plus this page.</li>
+    <li><b>The whole <code>demo/windows/</code> folder on the stick</b>, with both
+        <code>.exe</code> files copied into it. Open <code>run-demoserver.bat</code> in a text
+        editor once and check the key in it matches <code>api_key</code> in
+        <code>alumia.toml</code>.</li>
     <li><b>Know the laptop's IP</b> and have tested port 5000 from your Mac.</li>
     <li><b>Admin rights on their laptop</b> — installing a service and adding firewall rules both
         need them. Worth asking for in advance rather than discovering at the table.</li>
@@ -317,7 +375,20 @@ demoserver.exe -open -addr 0.0.0.0:8099 -race "Alumia Race Test" -gun 13:11:00</
       <tr>
         <td class="k">Results page is empty but passings are arriving</td>
         <td>Check the agent's status page. If it says HOLDING, the demo server is not answering —
-            it is not running, or an outage is still switched on at <code>/control</code>.</td>
+            it is not running, an outage is still switched on at <code>/control</code>, or the two
+            keys disagree. The status page names which: <code>401 Unauthorized</code> is the key,
+            <code>EOF</code> is the connection.</td>
+      </tr>
+      <tr>
+        <td class="k">"401 Unauthorized" on the status page</td>
+        <td><code>demoserver.exe</code> was started without the key — almost always because it was
+            double-clicked instead of <code>run-demoserver.bat</code>. Its first log line says
+            whether it invented one.</td>
+      </tr>
+      <tr>
+        <td class="k">A window flashes and disappears</td>
+        <td>That is <code>alumia-relay-agent.exe</code> double-clicked: with no arguments it prints
+            its usage and exits. It is driven from a prompt or by the Service Control Manager.</td>
       </tr>
       <tr>
         <td class="k">Search finds nobody</td>
