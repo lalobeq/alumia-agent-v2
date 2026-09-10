@@ -298,12 +298,76 @@ upload.Wake(wake)</code></pre>
     elsewhere would make the command line a different shape depending on where it runs, so
     <code>service help</code> would be a mystery on the machine this is developed on.
   </p>
+  <h3>The Event Log</h3>
+  <div class="api">
+    <span class="sig">type <b>eventReporter</b> func(id uint32, msg string)</span>
+    <span class="sig">func <b>startupFailure</b>(stderr io.Writer, report eventReporter, format string, args ...any) int</span>
+    <p class="role">Where a failure goes when nothing else exists yet.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">The one window where the program has nothing</span>
+    <p>
+      A service that fails to start has no console, no log file open, and no status page bound.
+      Windows shows an error code in a dialog and nothing about the cause &mdash; a config typo, a
+      port already taken, a disk it cannot write to. The Event Log is the only place it will show a
+      sentence.
+    </p>
+    <p>
+      So the reporter is created <em>first</em>, before anything that can fail. Deciding late would
+      mean the earliest failures, which are the hardest to diagnose, were the ones with nowhere to
+      be reported. Start-up failures go to both stderr and the Event Log, and neither is redundant:
+      one is for a person at a terminal, the other is all a service has.
+    </p>
+  </div>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Id</th><th>When</th><th>Why it is there</th></tr></thead>
+    <tbody>
+      <tr><td><b>1</b></td><td>Start-up failed</td><td>With the reason, which is the whole point.</td></tr>
+      <tr><td><b>2</b></td><td>Started</td><td>Not decoration: an empty log cannot be told apart
+          from a service that started, ran and was stopped tidily, and those want opposite
+          responses.</td></tr>
+      <tr><td><b>3</b></td><td>Stopped</td><td>Asked for, and normal.</td></tr>
+      <tr><td><b>4</b></td><td>Stopped on its own</td><td>Nobody asked. This is the one to wake up
+          for.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p class="note">
+    The ids are small and fixed for the same reason the service name is: somebody will write one
+    into a monitoring rule and expect it to keep working.
+  </p>
+  <p class="note">
+    <b>Registered at install, removed at remove &mdash; and in that order both times.</b> The
+    source goes in before the service and comes out after it, because the source is what would
+    report a failure of the other step. Registering needs the privileges an install already needs;
+    a service that registered its own source at start-up would have nowhere to report the one
+    failure this is for.
+  </p>
+  <p class="note">
+    <b>Best effort throughout.</b> This exists to explain a failure, so a reporter that refused to
+    work &mdash; or worse, stopped the agent &mdash; because it could not open a log would be a
+    diagnostic causing the outage it was meant to describe. When it cannot open, callers get nil
+    and carry on with stderr.
+  </p>
+  <p class="note">
+    Detecting an already-registered source is matched on the words <code>already exists</code>,
+    because the package returns a plain error and offers no sentinel to compare against. Fragile,
+    and the failure if it ever changes is that installing twice reports a problem that is not one
+    &mdash; the safe direction for a guess like this to be wrong in.
+  </p>
+
   <p class="note">
     <b>None of it is verified.</b> It compiles for windows/amd64 on every <code>make check</code>,
-    and that is the whole of the evidence. <code>statusExit</code> is a function of its own for
-    exactly this reason &mdash; the rule can be tested anywhere, and the half that asks Windows
-    cannot be. Installing and starting it for real is
-    <span class="tag planned">part 4</span>, in CI.
+    and that is the whole of the evidence. <code>statusExit</code> and
+    <code>startupFailure</code> are functions of their own for exactly this reason &mdash; the
+    rules can be tested anywhere, and the halves that ask Windows cannot be. Nothing here checks
+    that <code>install</code> actually registers the Event Log source, because off Windows both
+    calls are no-ops and removing one changes nothing observable. Installing and starting it for
+    real is <span class="tag planned">part 4</span>, in CI.
   </p>
 </section>
 

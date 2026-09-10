@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -223,5 +224,109 @@ func TestTheForegroundPathIsTheOnlyOneOffWindows(t *testing.T) {
 	}
 	if runningAsService() {
 		t.Fatalf("runningAsService is true on %s", runtime.GOOS)
+	}
+}
+
+// recorder is somewhere for the Event Log entries to go on a machine that has
+// no Event Log.
+type recorder struct {
+	ids  []uint32
+	msgs []string
+}
+
+func (r *recorder) report(id uint32, msg string) {
+	r.ids = append(r.ids, id)
+	r.msgs = append(r.msgs, msg)
+}
+
+// A start-up failure has to reach both places, and neither is redundant.
+// stderr is what a person at a terminal reads; the Event Log is all a service
+// has, because it has no console, its log file is not open and its status page
+// is not bound.
+func TestAStartupFailureGoesToBothPlaces(t *testing.T) {
+	var errs strings.Builder
+	rec := &recorder{}
+
+	code := startupFailure(&errs, rec.report, "%s: %v", "alumia.toml", errors.New("port in use"))
+
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if !strings.Contains(errs.String(), "port in use") {
+		t.Errorf("stderr does not carry the reason: %q", errs.String())
+	}
+	if len(rec.msgs) != 1 {
+		t.Fatalf("%d event log entries, want 1", len(rec.msgs))
+	}
+	if !strings.Contains(rec.msgs[0], "port in use") {
+		t.Errorf("the event log entry does not carry the reason: %q", rec.msgs[0])
+	}
+	if !strings.Contains(rec.msgs[0], "alumia.toml") {
+		t.Errorf("the entry does not say which file: %q", rec.msgs[0])
+	}
+	if rec.ids[0] != eventStartFailed {
+		t.Errorf("event id %d, want %d", rec.ids[0], eventStartFailed)
+	}
+}
+
+// A nil reporter is a foreground run, or any platform that has no Event Log.
+// It must still say everything it would have said, on the stream a person is
+// looking at.
+func TestWithNoEventLogTheFailureStillReachesStderr(t *testing.T) {
+	var errs strings.Builder
+	code := startupFailure(&errs, nil, "the disk is full")
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if !strings.Contains(errs.String(), "the disk is full") {
+		t.Errorf("stderr: %q", errs.String())
+	}
+}
+
+// The ids are fixed because somebody will write one into a monitoring rule and
+// expect it to keep working. Distinct, because a filter that cannot tell a
+// start from a failure is not a filter.
+func TestTheEventIdsAreDistinctAndFixed(t *testing.T) {
+	// Built at runtime rather than as a map literal: duplicate constant keys
+	// in a literal are a compile error, so the test would not run at all
+	// rather than failing — and a break that will not compile is a break
+	// nobody can measure.
+	named := []struct {
+		id   uint32
+		name string
+	}{
+		{eventStartFailed, "start failed"},
+		{eventStarted, "started"},
+		{eventStopped, "stopped"},
+		{eventDiedAlone, "died alone"},
+	}
+	seen := map[uint32]string{}
+	for _, n := range named {
+		if other, dup := seen[n.id]; dup {
+			t.Errorf("%s and %s are both event id %d", other, n.name, n.id)
+		}
+		seen[n.id] = n.name
+	}
+	if eventStartFailed != 1 || eventStarted != 2 || eventStopped != 3 || eventDiedAlone != 4 {
+		t.Errorf("the ids moved: %d %d %d %d",
+			eventStartFailed, eventStarted, eventStopped, eventDiedAlone)
+	}
+}
+
+// Off Windows there is nothing to register, and saying so with an error would
+// make `service install` fail on a machine where the rest of it is only ever
+// going to refuse anyway.
+func TestRegisteringTheSourceIsANoOpOffWindows(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("there it does something")
+	}
+	if err := registerEventSource("whatever"); err != nil {
+		t.Errorf("registerEventSource: %v", err)
+	}
+	if err := removeEventSource("whatever"); err != nil {
+		t.Errorf("removeEventSource: %v", err)
+	}
+	if r, _ := eventLogReporter("whatever"); r != nil {
+		t.Errorf("a reporter was produced on %s", runtime.GOOS)
 	}
 }

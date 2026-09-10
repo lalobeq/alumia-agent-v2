@@ -61,7 +61,7 @@ func cmdService(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	case "stop":
 		return serviceVerb(stdout, stderr, "stopped", serviceStop)
 	case "remove":
-		return serviceVerb(stdout, stderr, "removed", serviceRemove)
+		return serviceVerb(stdout, stderr, "removed", removeService)
 	case "status":
 		return cmdServiceStatus(stdout, stderr)
 	case "help", "-h", "-help", "--help":
@@ -78,6 +78,52 @@ func cmdService(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		fmt.Fprint(stderr, serviceUsage)
 		return 1
 	}
+}
+
+// Event ids, so that a filter in Event Viewer can pick out one kind of entry.
+// They are small and fixed for the same reason the service name is: somebody
+// will write one of these into a monitoring rule and expect it to keep working.
+const (
+	eventStartFailed = 1
+	eventStarted     = 2
+	eventStopped     = 3
+	eventDiedAlone   = 4
+)
+
+// eventReporter writes one line where Windows will show it. A nil one means
+// nobody is watching that way — a foreground run, or any other platform.
+//
+// It is passed rather than reached for. A package-level hook would be one more
+// thing that is different under test than it is in production, and the whole
+// point of this code is what happens when nothing else is available.
+type eventReporter func(id uint32, msg string)
+
+// startupFailure reports a failure that happens before anything else can.
+//
+// Both places, always, and neither is redundant. stderr is what a person at a
+// terminal sees and is where every other subcommand reports; the Event Log is
+// the only thing a service has, because it has no console, its log file is not
+// open yet and its status page is not bound. Windows will otherwise show a
+// number in a dialog and nothing else.
+func startupFailure(stderr io.Writer, report eventReporter, format string, args ...any) int {
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintln(stderr, msg)
+	if report != nil {
+		report(eventStartFailed, msg)
+	}
+	return 1
+}
+
+// removeService takes the service away and then the Event Log source.
+//
+// That order, because the source is what would report a failure to remove the
+// service. Unregistering first would mean the one thing that could explain the
+// problem was gone before the problem happened.
+func removeService(name string) error {
+	if err := serviceRemove(name); err != nil {
+		return err
+	}
+	return removeEventSource(name)
 }
 
 func serviceVerb(stdout, stderr io.Writer, done string, do func(string) error) int {
@@ -132,6 +178,16 @@ func cmdServiceInstall(args []string, stdout, stderr io.Writer) int {
 	// install — by which time nobody remembers what was typed. Saying it here
 	// means the absolute path is on screen next to the command that set it.
 	fmt.Fprintf(stdout, "registering %s with config %s\n", serviceName, abs)
+
+	// The Event Log source first, because it is what explains a failure of
+	// everything after it. Registering it needs the privileges an install
+	// already needs, which is why it belongs here rather than at first use: a
+	// service that registered its own source at start-up would have nowhere to
+	// report the one failure this is for.
+	if err := registerEventSource(serviceName); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 
 	if err := serviceInstall(serviceName, serviceDisplayName, serviceDescription, abs); err != nil {
 		fmt.Fprintln(stderr, err)

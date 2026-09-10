@@ -27,7 +27,7 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>50 of 53 parts · Phase 7 of 7</span></div>
+    <div class="row"><b>Overall</b><span>51 of 53 parts · Phase 7 of 7</span></div>
     <div class="bar lg"><i style="width:83%"></i></div>
   </div>
 </header>
@@ -35,28 +35,24 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 7 · part 51 — report start-up failure to the Windows Event Log</h3>
+    <h3>Phase 7 · part 52 — log to a rotating file when there is no console</h3>
     <p>
-      <b>The service verbs exist.</b> <code>service install | start | stop | remove | status</code>,
-      grouped under one word so that <code>status</code> means the Service Control Manager's view
-      and nothing else — a service can be Running while the agent is FAILING, and those are
-      different questions. <code>run</code> is unchanged: it asks only who is doing the cancelling.
+      <b>A failed start can now say why.</b> Windows shows an error code in a dialog and nothing
+      about the cause, and a service that has not started yet has no console, no log file and no
+      status page — so the Event Log is the only place a sentence can go. The reporter is built
+      before anything that can fail, because deciding late would leave the earliest failures, which
+      are the hardest to diagnose, with nowhere to be reported.
     </p>
     <p>
-      The trap that is specific to this program is stopping. Windows kills a service that takes too
-      long, and a clean shutdown here waits for connections that end when Timing &amp; Scoring
-      closes them or the idle watchdog fires three minutes later. The handler reports progress with
-      an increasing checkpoint while the relay drains, which is what buys the time.
+      Four fixed ids, including one for a start that worked: an empty Event Log cannot be told
+      apart from a service that started, ran and stopped tidily, and those want opposite responses.
+      The source is registered before the service is created and removed after it is deleted, both
+      times because the source is what would report a failure of the other step.
     </p>
     <p>
-      <b>None of it is verified.</b> It compiles for windows/amd64 on every <code>make check</code>
-      and that is the whole of the evidence, which is why <code>statusExit</code> is a function of
-      its own — the rule can be tested here and the half that asks Windows cannot.
-    </p>
-    <p>
-      Next is the thing that makes a failed start diagnosable at all. Windows reports one as a
-      number in a dialog; the Event Log is the only place it will show a sentence, and it is the
-      only place available before the log file exists.
+      Next is the rest of the running life. Past start-up the Event Log is the wrong place for
+      routine lines, and a service has no console — so <code>log.file</code>, parsed since Phase 0
+      and wired to nothing, finally has to mean something.
     </p>
   </div>
 </section>
@@ -204,14 +200,14 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">07</span><h3>Service wrapper</h3><span class="pct">1 / 4</span>
+      <span class="n">07</span><h3>Service wrapper</h3><span class="pct">2 / 4</span>
     </div>
-    <div class="bar"><i style="width:25%"></i></div>
+    <div class="bar"><i style="width:50%"></i></div>
     <p class="gate"><b>Gate:</b> install, start, verify it <em>works</em>, stop, remove — on the
       real operating system.</p>
     <ul class="parts">
       <li><span class="dot"></span>Service verbs: <code>install</code>, <code>start</code>, <code>stop</code>, <code>uninstall</code>, <code>status</code></li>
-      <li><span class="dot"></span>Report start-up failure to the Windows Event Log — the only place Windows will show it</li>
+      <li class="done"><span class="dot"></span>Report start-up failure to the Windows Event Log — the only place Windows will show it</li>
       <li><span class="dot"></span>Log to a rotating file when there is no console</li>
       <li><span class="dot"></span>CI: install, start, ask the status page whether it really bound, stop, remove</li>
     </ul>
@@ -2227,6 +2223,28 @@
           <code>go mod tidy</code> insists on it. That is not the mistake fixed then: that was
           <code>go 1.26.1</code>, which excludes anyone on an earlier patch. <code>1.26.0</code> is
           the canonical spelling of the same minimum and excludes nobody.
+        </td>
+      </tr>
+      <tr>
+        <td>9 Sep 2026</td>
+        <td>
+          The Event Log, which exists for one window: a service that has failed to start has no
+          console, no log file open and no status page bound, and Windows will show an error code
+          and nothing else. The reporter is therefore built before anything that can fail.
+          <br><br>
+          Three findings, all from falsification. A test asserting the event ids are distinct used
+          a map literal — and duplicate constant keys in one are a compile error, so the break
+          produced no test run rather than a failure. A break nobody can measure is not a
+          falsification, so the map is built at runtime now.
+          <br><br>
+          Detecting an already-registered source is matched on the words "already exists", because
+          the package returns a plain error with no sentinel. Written down as fragile: if the text
+          changes, installing twice reports a problem that is not one, which is the safe direction.
+          <br><br>
+          And nothing catches install failing to register the source at all, because off Windows
+          both calls are no-ops and removing one changes nothing observable. That belongs to the CI
+          gate in part 4, which can check the source exists after an install — recorded rather than
+          papered over.
         </td>
       </tr>
     </tbody>

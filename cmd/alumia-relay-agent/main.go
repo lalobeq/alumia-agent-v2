@@ -146,14 +146,28 @@ func cmdValidate(args []string, stdout, stderr io.Writer) int {
 // are cheaper to read than a helper shaped around a similarity that is
 // temporary.
 func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	// First, before anything that can fail.
+	//
+	// Started by Windows there is no console, no log file yet and no status
+	// page, so a failure between here and the moment the relay is serving has
+	// exactly one place to go. Deciding that late would mean the earliest
+	// failures — the ones hardest to diagnose — were the ones with nowhere to
+	// be reported.
+	asService := runningAsService()
+	var report eventReporter
+	if asService {
+		var closeLog func()
+		report, closeLog = eventLogReporter(serviceName)
+		defer closeLog()
+	}
+
 	cfg, path, err := loadConfig("run", args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		fmt.Fprint(stdout, usage)
 		return 0
 	case err != nil:
-		fmt.Fprintln(stderr, err)
-		return 1
+		return startupFailure(stderr, report, "%v", err)
 	}
 
 	fmt.Fprint(stdout, cfg.Redacted())
@@ -163,6 +177,12 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	// passings are arriving and nobody is watching.
 	if err := cfg.Validate(); err != nil {
 		reportProblems(stderr, path, err)
+		if report != nil {
+			// The count and the problems, in one line, because Event Viewer
+			// shows one entry rather than a stream and somebody reading it
+			// needs the whole answer in it.
+			report(eventStartFailed, fmt.Sprintf("%s is not valid: %v", path, err))
+		}
 		return 1
 	}
 
@@ -173,8 +193,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	// refuses and says why.
 	r, err := assemble(cfg, log)
 	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", path, err)
-		return 1
+		return startupFailure(stderr, report, "%s: %v", path, err)
 	}
 
 	fmt.Fprintf(stdout, "\nrelaying. listening on %s\n", strings.Join(r.Addrs(), ", "))
@@ -193,11 +212,27 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	// This is the decision from 25 Aug arriving: the service verbs drive the
 	// same code path as run, the lifecycle owner changes, the program does not.
 	serve := r.Run
-	if runningAsService() {
+	if asService {
 		log.Info("started by the Service Control Manager", "service", serviceName)
-		if err := runService(ctx, serviceName, serve); err != nil {
+		if report != nil {
+			// A started entry is not decoration. Without it, an Event Log
+			// showing nothing at all cannot be told apart from a service that
+			// started, ran, and was stopped tidily — and those want opposite
+			// responses.
+			report(eventStarted, fmt.Sprintf("relaying, listening on %s",
+				strings.Join(r.Addrs(), ", ")))
+		}
+
+		err := runService(ctx, serviceName, serve)
+		if err != nil {
+			if report != nil {
+				report(eventDiedAlone, fmt.Sprintf("the service stopped: %v", err))
+			}
 			log.Error("the service stopped", "err", err)
 			return 1
+		}
+		if report != nil {
+			report(eventStopped, "stopped")
 		}
 		return 0
 	}
