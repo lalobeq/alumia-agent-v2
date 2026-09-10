@@ -93,8 +93,8 @@
   </p>
   <div class="scroll">
 <pre><code>mkdir C:\Alumia
-mkdir C:\ProgramData\Alumia          <i># the agent would create this itself; made</i>
-                                    <i># first so permissions can be set before use</i>
+mkdir C:\ProgramData\Alumia          <i># see the note below — made first so that</i>
+                                    <i># permissions can be set before anything runs</i>
 copy alumia-relay-agent.exe C:\Alumia\</code></pre>
   </div>
   <p>
@@ -103,6 +103,32 @@ copy alumia-relay-agent.exe C:\Alumia\</code></pre>
     Splitting them is not required, but it means a backup policy or a disk-space alarm can point at
     one directory without also watching the executable.
   </p>
+  <div class="callout rule">
+    <span class="label">When directories get made, and when they do not</span>
+    <p>
+      The agent creates the parent directories of the two files it was told to write —
+      <code>store.path</code> and <code>log.file</code> — but only <b>when it starts relaying</b>:
+      a foreground <code>run</code>, or the service starting. Nothing else does.
+    </p>
+    <p>
+      In particular, <b>double-clicking the .exe does nothing at all.</b> With no arguments it
+      prints its usage and exits, and because it is a console program Windows closes the window
+      immediately — so you see a black box flash and disappear. It never reads a configuration
+      file. This program is driven from a command prompt or by the Service Control Manager, and
+      there is no window to open.
+    </p>
+    <p>
+      <code>validate</code> and <code>service install</code> create nothing either. Install checks
+      the file and registers the service; the first thing to touch the disk is
+      <code>service start</code>. That is why a wrong or unwritable path shows up at <em>start</em>
+      rather than at install, and why the only place it is reported is the Event Log.
+    </p>
+    <p>
+      <code>C:\Alumia</code> is yours to create — it is where you are copying the executable to,
+      so nothing could have made it for you.
+    </p>
+  </div>
+
   <p class="note">
     <b>Do not put the outbox on a network drive or in a synced folder</b> (OneDrive, Dropbox). It is
     a SQLite database in WAL mode being written to during a race; a sync client copying it mid-write
@@ -462,9 +488,10 @@ alumia-relay-agent.exe service remove</code></pre>
       </tr>
       <tr>
         <td class="k">No log file appears at all</td>
-        <td>Not a missing directory — the agent creates the parent directories for both the log
-            and the outbox. So it is a path LocalSystem cannot write to, or a drive letter that
-            does not exist on this machine. Check the Event Log.</td>
+        <td>Not a missing directory: the agent creates the parents of both files when it starts
+            relaying. So it is a path LocalSystem cannot write to, or a drive letter that does not
+            exist on this machine. Check the Event Log — and check the service actually reached
+            running, because a service that never started wrote nothing by definition.</td>
       </tr>
       <tr>
         <td class="k">Status page does not answer</td>
