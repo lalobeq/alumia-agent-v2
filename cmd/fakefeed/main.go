@@ -26,6 +26,7 @@ func main() {
 		runners   = flag.Int("runners", 40, "how many runners are in the race")
 		matList   = flag.String("mats", "5KM,10KM,FINISH", "the mats, in course order")
 		length    = flag.Duration("length", 30*time.Second, "how long the race takes to play")
+		claim     = flag.Duration("claim", 0, "the duration the passings claim to span; empty means the same as -length")
 		seed      = flag.Uint64("seed", 1, "the race is deterministic given this")
 		window    = flag.Int("window", 10, "unacknowledged messages before the feed stalls")
 		resend    = flag.Duration("resend", 20*time.Second, "how long before an unacknowledged message goes again")
@@ -38,14 +39,14 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 	if err := run(*addr, *name, *matList, *faults, *runners, *window, *after,
-		*length, *resend, *keepalive, *seed, log); err != nil {
+		*length, *claim, *resend, *keepalive, *seed, log); err != nil {
 		log.Error("fakefeed stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
 func run(addr, name, matList, faultList string, runners, window, after int,
-	length, resend, keepalive time.Duration, seed uint64, log *slog.Logger) error {
+	length, claim, resend, keepalive time.Duration, seed uint64, log *slog.Logger) error {
 
 	mats := splitMats(matList)
 	if len(mats) == 0 {
@@ -87,7 +88,14 @@ func run(addr, name, matList, faultList string, runners, window, after int,
 	// cross together. One message per crossing would exercise less — a Passing
 	// carries up to a hundred records, and storing them as one transaction is
 	// the reason an acknowledgement can be trusted.
-	msgs := batches(script(runners, mats, length, seed), 300*time.Millisecond, 50)
+	// The times on the wire are stretched to -claim while the sending stays at
+	// -length, so a demonstration can run for five minutes and show a marathon.
+	// Left alone the two are equal and nothing is scaled at all.
+	scale := 1.0
+	if claim > 0 && length > 0 {
+		scale = float64(claim) / float64(length)
+	}
+	msgs := batches(script(runners, mats, length, seed, scale), 300*time.Millisecond, 50)
 
 	f := &feed{
 		conn: conn, name: name, log: log, faults: plan,

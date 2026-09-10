@@ -326,7 +326,7 @@ func TestTheSplitPutsTheTerminatorAcrossTwoWrites(t *testing.T) {
 // was down.
 func TestBadArgumentsAreReportedBeforeAnythingIsOpened(t *testing.T) {
 	err := run("127.0.0.1:1", "FakeFeed", "5KM", "explode",
-		1, 1, 0, time.Second, time.Second, time.Second, 1, quietLog())
+		1, 1, 0, time.Second, 0, time.Second, time.Second, 1, quietLog())
 	if err == nil {
 		t.Fatal("run accepted an unknown fault")
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -112,9 +113,9 @@ func TestParseAck(t *testing.T) {
 // A drill that plays a different race every run cannot be compared with the run
 // before it, so "the board shows 412" would mean nothing.
 func TestTheRaceIsTheSameEveryTimeForASeed(t *testing.T) {
-	a := script(10, []string{"5KM", "10KM"}, 20*time.Second, 7)
-	b := script(10, []string{"5KM", "10KM"}, 20*time.Second, 7)
-	c := script(10, []string{"5KM", "10KM"}, 20*time.Second, 8)
+	a := script(10, []string{"5KM", "10KM"}, 20*time.Second, 7, 1)
+	b := script(10, []string{"5KM", "10KM"}, 20*time.Second, 7, 1)
+	c := script(10, []string{"5KM", "10KM"}, 20*time.Second, 8, 1)
 
 	if len(a) != 20 {
 		t.Fatalf("scripted %d crossings, want 10 runners across 2 mats", len(a))
@@ -149,7 +150,7 @@ func sameScript(a, b []crossing) bool {
 // A Passing carries up to a hundred records, and one message per crossing would
 // never exercise that — which is the case Append is one transaction for.
 func TestCrossingsAreGroupedIntoMessages(t *testing.T) {
-	cs := script(40, []string{"5KM"}, time.Second, 3)
+	cs := script(40, []string{"5KM"}, time.Second, 3, 1)
 	msgs := batches(cs, 300*time.Millisecond, 50)
 
 	if len(msgs) >= len(cs) {
@@ -170,4 +171,74 @@ func TestCrossingsAreGroupedIntoMessages(t *testing.T) {
 	if total != len(cs) {
 		t.Errorf("%d crossings went into messages, want %d — batching lost some", total, len(cs))
 	}
+}
+
+// The whole safety property of -claim: with no scaling, the bytes are what they
+// were before it existed.
+//
+// Every drill and the soak call script with a scale of 1, and the times they
+// produce feed the agent's content-derived identity — so a shift of a single
+// nanosecond would quietly change what "run it twice and watch the duplicates"
+// means. This pins the outcome, not the mechanism: it passes whether or not
+// claimScale short-circuits, because at these durations the float round-trip
+// is exact anyway. What it would catch is scaling applied where it does not
+// belong.
+func TestAScaleOfOneChangesNothing(t *testing.T) {
+	cs := script(20, []string{"START", "5KM", "FINISH"}, 30*time.Second, 11, 1)
+	if len(cs) != 60 {
+		t.Fatalf("%d crossings", len(cs))
+	}
+	for _, c := range cs {
+		if want := timeOfDay(c.At); c.Record.Time != want {
+			t.Fatalf("scale 1 changed a time: got %s, want %s", c.Record.Time, want)
+		}
+	}
+}
+
+// And what it is for: the times stretch, the schedule does not. A five-minute
+// run has to be able to carry a two-and-a-half-hour marathon.
+func TestClaimStretchesTheTimesAndNotTheSchedule(t *testing.T) {
+	mats := []string{"START", "5KM", "FINISH"}
+	plain := script(10, mats, time.Minute, 5, 1)
+	long := script(10, mats, time.Minute, 5, 60) // a minute claiming an hour
+
+	if len(plain) != len(long) {
+		t.Fatalf("different crossing counts: %d and %d", len(plain), len(long))
+	}
+	moved := 0
+	for i := range plain {
+		if plain[i].At != long[i].At {
+			t.Errorf("crossing %d is sent at a different time: %s vs %s",
+				i, plain[i].At, long[i].At)
+		}
+		if plain[i].Record.Time != long[i].Record.Time {
+			moved++
+		}
+	}
+	if moved == 0 {
+		t.Error("scaling changed no times at all")
+	}
+
+	// The last crossing should claim roughly an hour after the start rather
+	// than roughly a minute. Roughly, because pace and jitter move it.
+	last := long[len(long)-1]
+	at, err := parseClaimed(last.Record.Time)
+	if err != nil {
+		t.Fatalf("parsing %q: %v", last.Record.Time, err)
+	}
+	if at < 30*time.Minute {
+		t.Errorf("the last crossing claims %s after the start; expected tens of minutes", at)
+	}
+}
+
+// parseClaimed reads hh:mm:ss.mmm back into an offset from raceStart, so the
+// test can assert on what the wire actually says rather than on the input.
+func parseClaimed(s string) (time.Duration, error) {
+	var h, m, sec, ms int
+	if _, err := fmt.Sscanf(s, "%d:%d:%d.%d", &h, &m, &sec, &ms); err != nil {
+		return 0, err
+	}
+	d := time.Duration(h)*time.Hour + time.Duration(m)*time.Minute +
+		time.Duration(sec)*time.Second + time.Duration(ms)*time.Millisecond
+	return d - raceStart, nil
 }

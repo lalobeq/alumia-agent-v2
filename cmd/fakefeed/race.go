@@ -25,7 +25,30 @@ type crossing struct {
 // out by the finish, and the bunching is the interesting part: it is where
 // batches fill up, where the window matters, and where an agent that only
 // works one passing at a time falls over.
-func script(runners int, mats []string, length time.Duration, seed uint64) []crossing {
+// claimScale stretches the times a passing *claims* without changing when it
+// is *sent*, so a five-minute run can carry the times of a two-and-a-half-hour
+// marathon.
+//
+// It exists for demonstrations and for nothing else. A leaderboard reading 0:25
+// for a marathon is not a leaderboard anyone believes, and waiting two and a
+// half hours to show one is not a demonstration anyone sits through.
+//
+// A multiplier of exactly 1 returns early. Measured rather than assumed: at
+// race-length durations float64 round-trips a Duration exactly, so removing
+// this branch changes nothing today — the test that scale 1 is a no-op still
+// passes without it. It stays because what it protects is worth not having to
+// think about again. Every drill and the soak call this with no scale, and a
+// shift of one nanosecond would change the bytes on the wire, and therefore
+// the agent's content-derived identity, and therefore what "run it twice and
+// watch the duplicates" means.
+func claimScale(at time.Duration, scale float64) time.Duration {
+	if scale == 1 {
+		return at
+	}
+	return time.Duration(float64(at) * scale)
+}
+
+func script(runners int, mats []string, length time.Duration, seed uint64, scale float64) []crossing {
 	r := rand.New(rand.NewPCG(seed, 0x9E3779B97F4A7C15))
 
 	// A pace per runner, so the field spreads out down the course rather than
@@ -51,7 +74,7 @@ func script(runners int, mats []string, length time.Duration, seed uint64) []cro
 				At:       at,
 				Location: mat,
 				Record: record{
-					Time:    timeOfDay(at),
+					Time:    timeOfDay(claimScale(at, scale)),
 					Chip:    fmt.Sprintf("%07d", 1000+i),
 					Type:    "UH",
 					Date:    "120606",
