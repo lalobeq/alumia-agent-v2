@@ -29,7 +29,7 @@ DEMOPKG := ./cmd/demoserver
 DEMOBIN := bin/demoserver
 
 .DEFAULT_GOAL := check
-.PHONY: help check fmt vet test tidy cross build devserver fakefeed demoserver harness drill soak cover fuzz crash-canary clean
+.PHONY: help check fmt vet test tidy cross cross-demo build devserver fakefeed demoserver harness drill soak cover fuzz crash-canary clean
 
 FUZZTIME ?= 30s
 FUZZPKG  := ./internal/protocol
@@ -42,6 +42,7 @@ help:
 	@echo "test   go test -race ./..."
 	@echo "tidy   fail if go.mod or go.sum would change"
 	@echo "cross  compile for windows/amd64 — proves it builds, nothing more"
+	@echo "cross-demo  build demoserver for windows/amd64, for a demonstration"
 	@echo "build  build for this machine, into $(BIN)"
 	@echo "devserver  build the ingestion double, into $(DEVBIN)"
 	@echo "fakefeed   build the scripted race, into $(FEEDBIN)"
@@ -104,6 +105,21 @@ fakefeed:
 demoserver:
 	@mkdir -p bin
 	go build -o $(DEMOBIN) $(DEMOPKG)
+
+# demoserver for Windows, and deliberately not part of `cross`.
+#
+# `cross` is about the thing that ships, and this does not ship — it is the
+# stand-in web server, for showing the agent to somebody on a machine that is
+# not this one. It gets a target of its own because the alternative is typing
+# the GOOS line from memory on the morning of a demonstration, and because
+# nothing about it belongs in the check that guards the release.
+#
+# The agent must still reach it over loopback: upload.endpoint refuses plain
+# http to anything but the local machine, so the demo server runs on the same
+# Windows laptop as the agent. See the client demo page in the wiki.
+cross-demo:
+	@mkdir -p bin
+	GOOS=windows GOARCH=amd64 go build -o $(DEMOBIN).exe $(DEMOPKG)
 
 harness: devserver fakefeed demoserver
 

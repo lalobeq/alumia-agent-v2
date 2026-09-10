@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Showing it to a client — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="reading-guide.html">Reading guide</a>
+    <a href="windows-setup.html">Windows setup</a>
+    <a href="client-demo.html" class="here">Client demo</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="glossary.html">Glossary</a>
+    <details class="menu">
+      <summary>Code</summary>
+      <div class="panel">
+        <span class="group">The map</span>
+        <a href="codemap.html">Code map</a>
+        <span class="group">Packages</span>
+        <a href="pkg-config.html">config</a>
+        <a href="pkg-protocol.html">protocol</a>
+        <a href="protocol-reference.html">V2 reference</a>
+        <a href="pkg-listener.html">listener</a>
+        <a href="pkg-store.html">store</a>
+        <a href="pkg-upload.html">upload</a>
+        <a href="pkg-main.html">main</a>
+        <span class="group">Harness</span>
+        <a href="pkg-devserver.html">devserver</a>
+        <a href="pkg-fakefeed.html">fakefeed</a>
+        <a href="drills.html">drills</a>
+      </div>
+    </details>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Guide</p>
+  <h1>Showing it to a client</h1>
+  <p class="lede">
+    The agent installed on their Windows laptop, a race played at it from your Mac over the
+    network, and results on a screen. What to install, in what order, what to say while it runs —
+    and the one configuration rule that decides the whole layout.
+  </p>
+  <div class="meta">
+    <span><b>Two machines</b> your Mac plays the timing system</span>
+    <span><b>Setup</b> about 20 minutes</span>
+    <span><b>The demo itself</b> 10 minutes</span>
+  </div>
+</header>
+
+<section>
+  <h2>The shape of it</h2>
+  <div class="scroll">
+<pre><code>   YOUR MAC                             CLIENT'S WINDOWS LAPTOP
+   ┌────────────────┐                   ┌──────────────────────────────┐
+   │  fakefeed      │ ──── TCP 5000 ───▶│  alumia-relay-agent          │
+   │  plays T&amp;S     │    the passings   │      │                       │
+   └────────────────┘                   │      ▼  127.0.0.1:8099       │
+                                        │  demoserver.exe              │
+   your phone ──────────── :8099 ──────▶│  results page  +  /control   │
+                                        └──────────────────────────────┘</code></pre>
+  </div>
+  <p>
+    <b>Your Mac plays the timing system and their laptop is the venue.</b> That is the real shape
+    rather than a convenient one: Timing &amp; Scoring dials the agent and the agent never dials out
+    to it, so a race arriving over a network from another machine is exactly what happens on the
+    day. Everything on one laptop would demonstrate less.
+  </p>
+
+  <div class="callout rule">
+    <span class="label">Why the demo server has to be on <em>their</em> machine</span>
+    <p>
+      The obvious arrangement — demo server on your Mac, so it feels like "the internet" you can
+      cut — does not work, and the agent will tell you so before it starts:
+    </p>
+    <div class="scroll">
+<pre><code>upload.endpoint "http://192.168.1.50:8099/v1/passings" uses http,
+which sends the API key in plaintext; use https</code></pre>
+    </div>
+    <p>
+      Plain <code>http</code> is accepted only to loopback. The API key travels in a request
+      header, and over http on somebody else's network that header is readable by anyone on it,
+      with nothing anywhere reporting that it happened. The rule is not relaxed for demonstrations
+      because a demonstration is exactly when a configuration gets copied and kept.
+    </p>
+    <p>
+      So the demo server runs beside the agent and the agent uploads to
+      <code>127.0.0.1</code>. This is better anyway: cutting the connection then freezes the
+      <em>results page</em> as well as sending the agent to HOLDING, which is what a venue actually
+      sees when its internet drops — the website goes away and the passings keep landing on disk.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Build what you are taking</h2>
+  <div class="scroll">
+<pre><code>make cross        <i># bin/alumia-relay-agent.exe — the product</i>
+make cross-demo   <i># bin/demoserver.exe — the stand-in web server</i>
+make harness      <i># bin/fakefeed for your Mac</i></code></pre>
+  </div>
+  <p>
+    Two <code>.exe</code> files onto a USB stick, and <code>fakefeed</code> stays on your Mac.
+    Note that <code>cross</code> deliberately builds only the agent — nothing else ships, and
+    <code>cross-demo</code> is separate so the check that guards a release never touches it.
+  </p>
+  <p class="note">
+    Keep them together. A <code>demoserver.exe</code> built from a different commit than the
+    <code>.exe</code> beside it will still work — the payload contract is stable — but there is no
+    version check anywhere, so it is on you.
+  </p>
+</section>
+
+<section>
+  <h2>On their laptop</h2>
+  <ol class="steps">
+    <li><b>Copy both files</b> to <code>C:\Alumia\</code>, and make
+        <code>C:\ProgramData\Alumia\</code> for the outbox and the log.</li>
+    <li><b>Write the config.</b> Below. Then
+        <code>alumia-relay-agent.exe validate -config C:\Alumia\alumia.toml</code>, which prints
+        everything it understood and exits 0. Do this before anything else — it is the step that
+        finds a typo while nobody is watching.</li>
+    <li><b>Open two ports.</b> 5000 so your Mac can reach the agent, 8099 so your phone can reach
+        the results page and the presenter control.</li>
+    <li><b>Install and start the service.</b> This is the part worth showing: it is the real
+        deployment, not a program someone is holding open in a window.</li>
+    <li><b>Start the demo server</b> in a terminal you can leave running.</li>
+  </ol>
+
+  <div class="scroll">
+<pre><code>agent_id = "alumia-demo"
+
+[[source]]
+name   = "start-finish"
+listen = "0.0.0.0:5000"                        <i># every interface, so the Mac can reach it</i>
+
+[store]
+path = 'C:\ProgramData\Alumia\outbox.db'
+
+[upload]
+endpoint = "http://127.0.0.1:8099/v1/passings"  <i># loopback: the only way http is allowed</i>
+api_key  = "demo"                               <i># in the file — a service never sees your shell</i>
+retry_min = "500ms"
+retry_max = "5s"                                <i># 60s is right for a race and wrong for a demo</i>
+
+[status]
+listen = "127.0.0.1:8090"
+
+[log]
+file  = 'C:\ProgramData\Alumia\relay.log'
+level = "info"</code></pre>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; two settings that are wrong for a venue and right for this</span>
+    <p>
+      <code>api_key</code> is in the file rather than the environment. For a service that is the
+      only workable route — the Service Control Manager starts the agent as LocalSystem with the
+      machine's environment and nothing from the session that installed it — and it is the failure
+      that would otherwise happen with a client watching. See
+      <a href="windows-setup.html">Windows setup</a>.
+    </p>
+    <p>
+      <code>retry_max = "5s"</code> instead of the default sixty. Sixty seconds is correct for a
+      real race, where a struggling server should not be hammered. In a demonstration it means the
+      page sits still for a minute after you restore the connection and everyone in the room
+      concludes it is broken.
+    </p>
+  </div>
+
+  <div class="scroll">
+<pre><code><i># two inbound rules, in an Administrator prompt</i>
+netsh advfirewall firewall add rule name="Alumia passings" dir=in action=allow protocol=TCP localport=5000
+netsh advfirewall firewall add rule name="Alumia page"     dir=in action=allow protocol=TCP localport=8099
+
+<i># the service</i>
+alumia-relay-agent.exe service install -config C:\Alumia\alumia.toml
+alumia-relay-agent.exe service start
+alumia-relay-agent.exe service status          <i># -&gt; AlumiaRelayAgent: running</i>
+
+<i># the stand-in web server; -open is permission to leave loopback, not an address</i>
+demoserver.exe -open -addr 0.0.0.0:8099 -race "Alumia Race Test" -gun 13:11:00</code></pre>
+  </div>
+  <p class="note">
+    Find the laptop's address with <code>ipconfig</code> and write it down. Everything from your
+    Mac and your phone points at it.
+  </p>
+</section>
+
+<section>
+  <h2>From your Mac</h2>
+  <div class="scroll">
+<pre><code>bin/fakefeed -addr &lt;their-ip&gt;:5000 \
+             -runners 400 -length 8m -claim 4h \
+             -mats START,5KM,10KM,HALF,30KM,FINISH -seed 2026</code></pre>
+  </div>
+  <ul class="plain">
+    <li><b><code>-length 8m -claim 4h</code></b> — eight minutes of your time carrying a four-hour
+        race. Without <code>-claim</code> the leaderboard reads 0:25 for a marathon and nobody
+        believes a word of it.</li>
+    <li><b><code>-seed 2026</code></b> — the same race every run, so your rehearsal and the meeting
+        show the same names in the same order. Worth more than it sounds when you are talking over
+        it.</li>
+    <li><b>400 runners over six mats</b> is 2,400 passings. Enough that the counts look like a real
+        event and the paging has something to page through.</li>
+  </ul>
+  <p class="note">
+    Confirm the path before the meeting starts: <code>nc -vz &lt;their-ip&gt; 5000</code> from your
+    Mac. A firewall rule that did not take is a two-minute fix beforehand and a dead demonstration
+    in the room.
+  </p>
+</section>
+
+<section>
+  <h2>What to show, in order</h2>
+  <p>
+    Three screens: the results page on theirs, the agent's status page on theirs, your phone on
+    <code>/control</code>. The whole argument is in the moment the first two disagree.
+  </p>
+
+  <ol class="steps">
+    <li><b>Start the feed and say nothing for thirty seconds.</b> Runners appear, the counts climb,
+        the ticker runs. Let it be boring — this is the baseline that makes the next part mean
+        something.</li>
+    <li><b>Search.</b> A surname from the board, then a bib, then a category like
+        <code>F45</code>. One box, and it reaches name, bib and transponder at once. Then page to
+        the back of the field with the arrows, and back.</li>
+    <li><b>Show the two views.</b> The results page is what the public sees. The status page is what
+        the person at the timing table sees, and it says one word. Right now both say everything is
+        fine.</li>
+    <li><b>Cut the connection</b> from your phone. Say what you are doing: <em>this is the venue's
+        internet going down mid-race.</em></li>
+    <li><b>Let it sit for a minute.</b> The results page stops moving. The status page turns to
+        <b>HOLDING</b> and says the passings are safe on this machine and the race is not affected.
+        The pending count climbs — that is runners crossing mats with nowhere to send them.
+        <b>This is the product.</b> Everything else is a results page.</li>
+    <li><b>Restore it.</b> The backlog lands in one go. Pending drops to zero. Nothing is missing
+        and nothing is duplicated, because a passing is written to disk before it is acknowledged
+        and is named by its own content, so sending it twice is the same row.</li>
+    <li><b>Optional, and the strongest one if they are technical.</b> Stop the service outright
+        mid-race — <code>service stop</code>, or kill it — then start it again. It picks up where it
+        left off. Nothing is lost, because nothing was ever held in memory that had not already
+        been written down.</li>
+  </ol>
+
+  <div class="callout rule">
+    <span class="label">The sentence the whole thing exists to earn</span>
+    <p>
+      <b>A passing cannot be asked for again — the runner has already gone past.</b> Everything
+      else in the design follows from that: the acknowledgement to Timing &amp; Scoring is a promise
+      that the data is on disk, so it cannot be sent from memory, and nothing is ever uploaded from
+      anywhere but the disk.
+    </p>
+    <p>
+      HOLDING is worth naming out loud before it happens, because it looks alarming and is not. It
+      is the state a venue with bad internet is in for an entire event, and every passing is still
+      recorded and still going to arrive.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Before you go</h2>
+  <ul class="plain">
+    <li><b>Rehearse the whole thing once</b> on two machines, not one. Every problem worth finding
+        is a problem between them.</li>
+    <li><b>Both <code>.exe</code> files on the stick</b>, plus the config, plus this page.</li>
+    <li><b>Know the laptop's IP</b> and have tested port 5000 from your Mac.</li>
+    <li><b>Admin rights on their laptop</b> — installing a service and adding firewall rules both
+        need them. Worth asking for in advance rather than discovering at the table.</li>
+    <li><b>Have the foreground fallback ready.</b> If admin rights are refused,
+        <code>alumia-relay-agent.exe run -config C:\Alumia\alumia.toml</code> in a terminal does
+        everything except prove the service story, and needs no privileges at all.</li>
+    <li><b>Delete the outbox between runs</b> — <code>C:\ProgramData\Alumia\outbox.db</code> — or
+        the second rehearsal starts with the first one's passings still in it.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>When something is wrong</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>What you see</th><th>What it is</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="k">fakefeed: "connection refused"</td>
+        <td>The agent is not running, is on another port, or bound loopback only. Check
+            <code>service status</code> and that <code>listen</code> is
+            <code>0.0.0.0:5000</code>.</td>
+      </tr>
+      <tr>
+        <td class="k">fakefeed: hangs, then times out</td>
+        <td>The firewall rule, almost always. A refused connection is an answer; a silent one is a
+            packet being dropped.</td>
+      </tr>
+      <tr>
+        <td class="k">The service will not start</td>
+        <td>Event Viewer, Application log, source <code>AlumiaRelayAgent</code>, event id 1 — the
+            whole reason is in one entry. Usually the config path or the API key.</td>
+      </tr>
+      <tr>
+        <td class="k">"uses http … use https" at validate</td>
+        <td><code>upload.endpoint</code> is pointing somewhere that is not loopback. The demo server
+            belongs on the same laptop.</td>
+      </tr>
+      <tr>
+        <td class="k">Results page is empty but passings are arriving</td>
+        <td>Check the agent's status page. If it says HOLDING, the demo server is not answering —
+            it is not running, or an outage is still switched on at <code>/control</code>.</td>
+      </tr>
+      <tr>
+        <td class="k">Search finds nobody</td>
+        <td>The standings are built from crossings, so a runner who has not passed a mat yet is not
+            there to find. Early in the race most of the field has not started.</td>
+      </tr>
+      <tr>
+        <td class="k">Everyone's finish time looks wrong</td>
+        <td><code>-claim</code> spans START to FINISH across the whole course, so the winner's time
+            is roughly five sixths of it. <code>-claim 4h</code> gives finishers around 3:00.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>What this does not prove</h2>
+  <p>
+    Worth knowing, in case they ask, and worth saying before they do.
+  </p>
+  <ul class="plain">
+    <li><b>No MYLAPS hardware has ever been involved.</b> The feed is a program written from the
+        vendor's protocol manual. It speaks V2 correctly and can misbehave on demand, but the first
+        real exporter is still the first real exporter.</li>
+    <li><b>The web server is a stand-in.</b> It accepts what the agent sends and stores it in
+        memory; stop it and the race is gone. What the real Alumia server does with a payload is
+        its own business, and the two have never met.</li>
+    <li><b>Everything is on a private network.</b> No certificate, no real credential, no internet
+        between the halves.</li>
+    <li><b>What it does prove</b> is the part that is hard: passings arrive, are on disk before
+        they are acknowledged, survive the server disappearing and the process being killed, and
+        reconcile by identity afterwards. That has been run for four hours unattended with faults
+        injected on both sides, and the sets matched exactly.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/client-demo.html</code> · see also
+  <a href="windows-setup.html">Installing on the timing PC</a>,
+  <a href="pkg-devserver.html">devserver</a>, <a href="pkg-fakefeed.html">fakefeed</a> and the
+  <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>
