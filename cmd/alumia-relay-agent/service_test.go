@@ -1,0 +1,227 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("writing %s: %v", path, err)
+	}
+}
+
+func serviceCmd(t *testing.T, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var out, errs strings.Builder
+	code = cmdService(context.Background(), args, &out, &errs)
+	return code, out.String(), errs.String()
+}
+
+// The surface exists on every platform, and on the wrong one it says so.
+//
+// Leaving the verbs out elsewhere would make the command line a different shape
+// depending on where it runs: "service help" would be a mystery on the machine
+// somebody develops on, and the documentation would describe a program they
+// cannot try.
+func TestServiceVerbsExistEverywhereAndExplainThemselves(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this is about what the other platforms say")
+	}
+
+	for _, verb := range []string{"start", "stop", "remove", "status"} {
+		code, _, errs := serviceCmd(t, verb)
+		if code == 0 {
+			t.Errorf("service %s succeeded on %s", verb, runtime.GOOS)
+		}
+		if !strings.Contains(errs, "Windows") {
+			t.Errorf("service %s: the refusal does not say why: %q", verb, errs)
+		}
+		// And it says what to do instead, on the machine somebody is actually
+		// sitting at.
+		if !strings.Contains(errs, "alumia-relay-agent run") {
+			t.Errorf("service %s: no alternative offered: %q", verb, errs)
+		}
+	}
+}
+
+func TestServiceHelpIsASuccessAndGoesToStdout(t *testing.T) {
+	for _, verb := range []string{"help", "-h", "--help"} {
+		code, out, errs := serviceCmd(t, verb)
+		if code != 0 {
+			t.Errorf("service %s exited %d", verb, code)
+		}
+		if !strings.Contains(out, "service install") {
+			t.Errorf("service %s printed no usage to stdout: %q", verb, out)
+		}
+		if errs != "" {
+			t.Errorf("service %s wrote to stderr: %q", verb, errs)
+		}
+	}
+}
+
+func TestNoVerbIsAUsageError(t *testing.T) {
+	code, out, errs := serviceCmd(t)
+	if code == 0 {
+		t.Errorf("exit 0 with no verb")
+	}
+	if out != "" {
+		t.Errorf("usage went to stdout on an error: %q", out)
+	}
+	if !strings.Contains(errs, "service install") {
+		t.Errorf("stderr does not show what the verbs are: %q", errs)
+	}
+}
+
+// Somebody typing this knows exactly what they want, and the useful answer is
+// the word that does it rather than a list to search.
+func TestUninstallIsNamedRatherThanGuessedAt(t *testing.T) {
+	for _, verb := range []string{"uninstall", "delete"} {
+		code, _, errs := serviceCmd(t, verb)
+		if code == 0 {
+			t.Errorf("service %s exited 0", verb)
+		}
+		if !strings.Contains(errs, "service remove") {
+			t.Errorf("service %s does not name the word that works: %q", verb, errs)
+		}
+		// Not merely the usage, which also contains those words. This test
+		// passed with the case deleted, because falling through to the default
+		// prints the whole list and the list mentions remove — proving that a
+		// verb was rejected and nothing about it being answered.
+		if !strings.Contains(errs, "is not a verb here") {
+			t.Errorf("service %s got the generic usage rather than an answer: %q", verb, errs)
+		}
+		if strings.Contains(errs, "service install") {
+			t.Errorf("service %s printed the whole usage instead of the one word: %q", verb, errs)
+		}
+	}
+}
+
+func TestAnUnknownVerbShowsTheVerbs(t *testing.T) {
+	code, _, errs := serviceCmd(t, "frobnicate")
+	if code == 0 {
+		t.Errorf("exit 0 on an unknown verb")
+	}
+	if !strings.Contains(errs, "frobnicate") {
+		t.Errorf("stderr does not quote what was typed: %q", errs)
+	}
+	if !strings.Contains(errs, "service status") {
+		t.Errorf("stderr does not list the verbs: %q", errs)
+	}
+}
+
+// install refuses before it registers anything. A service that cannot start is
+// the worst of both: Windows reports a failure with a number, and the thing
+// that would have explained it never ran.
+func TestInstallValidatesBeforeItRegistersAnything(t *testing.T) {
+	code, _, errs := serviceCmd(t, "install")
+	if code == 0 || !strings.Contains(errs, "-config is required") {
+		t.Errorf("install without -config: exit %d, stderr %q", code, errs)
+	}
+
+	missing := filepath.Join(t.TempDir(), "nope.toml")
+	code, _, errs = serviceCmd(t, "install", "-config", missing)
+	if code == 0 {
+		t.Errorf("install accepted a config file that is not there")
+	}
+	if !strings.Contains(errs, missing) {
+		t.Errorf("the error does not name the path tried: %q", errs)
+	}
+
+	// A file that is there and is wrong is reported as a config problem, with
+	// the count — the same report `validate` gives, because it is the same
+	// question and somebody should not have to learn it twice.
+	bad := filepath.Join(t.TempDir(), "alumia.toml")
+	writeFile(t, bad, "agent_id = \"\"\n")
+	code, _, errs = serviceCmd(t, "install", "-config", bad)
+	if code == 0 {
+		t.Errorf("install accepted a config that does not validate")
+	}
+	if !strings.Contains(errs, "problem") {
+		t.Errorf("the refusal is not the validator's report: %q", errs)
+	}
+}
+
+// The service runs with its working directory set to C:\Windows\System32, so a
+// relative path installed today is a service that cannot find its
+// configuration tomorrow — and the error names a directory nobody typed.
+func TestInstallStoresAnAbsolutePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the refusal below is the non-Windows one")
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "alumia.toml")
+	writeFile(t, path, goodConfig(t))
+
+	// Run from inside the directory, so a path that was not resolved would
+	// still find the file and every other assertion would pass.
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	defer os.Chdir(cwd)
+
+	code, out, errs := serviceCmd(t, "install", "-config", "alumia.toml")
+	if code == 0 {
+		t.Fatalf("install succeeded on %s", runtime.GOOS)
+	}
+	if !strings.Contains(errs, "Windows") {
+		t.Errorf("it failed before reaching the platform: %q", errs)
+	}
+
+	// The path it says it is registering has to be absolute, or the service
+	// would look for it in C:\Windows\System32.
+	if !strings.Contains(out, "registering") {
+		t.Fatalf("nothing was reported before the attempt: %q", out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "registering") {
+			continue
+		}
+		got := line[strings.LastIndex(line, " ")+1:]
+		if !filepath.IsAbs(got) {
+			t.Errorf("registering a relative path %q; the service would look in System32", got)
+		}
+	}
+}
+
+// The half of `service status` that can be exercised on a machine without a
+// Service Control Manager. The other half — asking Windows — cannot be, and
+// that is why this is a function of its own.
+func TestStatusExitSaysWhetherItIsRunning(t *testing.T) {
+	if got := statusExit("running"); got != 0 {
+		t.Errorf("running exited %d, want 0", got)
+	}
+	if got := statusExit("Running"); got != 0 {
+		t.Errorf("the state's case decided the exit code: got %d", got)
+	}
+	for _, state := range []string{"stopped", "starting", "stopping", "paused", "state 9"} {
+		if got := statusExit(state); got == 0 {
+			t.Errorf("%q exited 0; only running should", state)
+		}
+	}
+}
+
+// The lifecycle owner changes; the program does not.
+//
+// On anything but Windows, runningAsService is false and cmdRun takes the
+// foreground path — which is what lets one function serve both, and what makes
+// every test in this package about the real code path rather than a
+// development-only one.
+func TestTheForegroundPathIsTheOnlyOneOffWindows(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("on Windows this depends on how the process was started")
+	}
+	if runningAsService() {
+		t.Fatalf("runningAsService is true on %s", runtime.GOOS)
+	}
+}

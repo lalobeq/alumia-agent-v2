@@ -43,7 +43,7 @@
     complains.
   </p>
   <div class="meta">
-    <span><b>Status</b> relaying end to end, with a status page and reconciliation</span>
+    <span><b>Status</b> relaying, with a status page, reconciliation and the service verbs</span>
     <span><b>Package</b> main</span>
     <span><b>Binary</b> alumia-relay-agent</span>
     <span><b>Target</b> windows/amd64</span>
@@ -231,6 +231,79 @@ upload.Wake(wake)</code></pre>
     agent restarted daily would never reach the first tick and a machine left running all season
     would never reclaim anything. A failure there is logged, not returned: running out of disk
     eventually is bad, and stopping the relay because a <code>DELETE</code> failed is worse.
+  </p>
+</section>
+
+<section>
+  <h2>The Windows service</h2>
+  <div class="api">
+    <span class="sig">alumia-relay-agent service install -config &lt;file&gt; | start | stop | remove | status</span>
+    <p class="role">The lifecycle, grouped under one verb. Everything Windows-specific is behind a
+      build tag; the dispatcher, its refusals and its rules are not.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">The lifecycle owner changes; the program does not</span>
+    <p>
+      <code>run</code> is unchanged. It asks only <em>who is cancelling</em>: started by a person
+      that is a signal, started by Windows it is the Service Control Manager, and
+      <code>runService</code> owns the context instead. Two things able to stop the relay would be
+      two things able to stop it halfway.
+    </p>
+    <p>
+      That is the decision from 25 August arriving: the service verbs drive the same code path as
+      <code>run</code>, no installer, no second executable.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; Windows kills a service that takes too long to stop</span>
+    <p>
+      The Service Control Manager gives a service a limited time and then ends the process. A
+      clean shutdown here waits for every connection in flight, and a connection ends when Timing
+      &amp; Scoring closes it or the idle watchdog fires &mdash; three minutes by default. Left
+      alone the process would be killed in the middle of storing a passing.
+    </p>
+    <p>
+      A service is allowed as long as it likes provided it keeps saying so, so the handler reports
+      <code>StopPending</code> every two seconds while the relay drains. The checkpoint has to
+      <em>increase</em> on each one or the Service Control Manager stops believing the progress,
+      which is why it is a loop and not a single message.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a service's working directory is C:\Windows\System32</span>
+    <p>
+      <code>install</code> resolves <code>-config</code> to an absolute path and prints it
+      <em>before</em> registering anything. A relative path installed today is a service that
+      cannot find its configuration tomorrow, and it fails at <em>start</em> &mdash; long after
+      anybody remembers what was typed.
+    </p>
+    <p>
+      It also loads and validates the file first. Registering a service that cannot start is the
+      worst of both: Windows reports a failure with a number, and the thing that would have
+      explained it never ran.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>Grouped rather than top-level</b>, which is a deliberate departure from what the plan wrote
+    down. <code>status</code> would otherwise mean two things &mdash; what the Service Control
+    Manager thinks, and what the page says &mdash; and they answer different questions: a service
+    can be <b>Running</b> while the agent is <b>FAILING</b>.
+  </p>
+  <p class="note">
+    The verbs exist on every platform and refuse with a sentence on the wrong one. Leaving them out
+    elsewhere would make the command line a different shape depending on where it runs, so
+    <code>service help</code> would be a mystery on the machine this is developed on.
+  </p>
+  <p class="note">
+    <b>None of it is verified.</b> It compiles for windows/amd64 on every <code>make check</code>,
+    and that is the whole of the evidence. <code>statusExit</code> is a function of its own for
+    exactly this reason &mdash; the rule can be tested anywhere, and the half that asks Windows
+    cannot be. Installing and starting it for real is
+    <span class="tag planned">part 4</span>, in CI.
   </p>
 </section>
 

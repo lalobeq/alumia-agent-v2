@@ -53,6 +53,7 @@ usage:
   alumia-relay-agent validate -config <file>   check a config file and show what it means
   alumia-relay-agent reconcile -config <file>  compare what this agent holds with what the
                                                server holds, by identity rather than by count
+  alumia-relay-agent service <verb>            the Windows service lifecycle; try "service help"
 
 -config is required and takes an explicit path. There is no search path and no
 default location, so a file that is not there reports the exact path tried.
@@ -72,6 +73,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return cmdValidate(args[1:], stdout, stderr)
 	case "reconcile":
 		return cmdReconcile(ctx, args[1:], stdout, stderr)
+	case "service":
+		return cmdService(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -176,10 +179,30 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	fmt.Fprintf(stdout, "\nrelaying. listening on %s\n", strings.Join(r.Addrs(), ", "))
 
-	// Run is the program. It serves until the signal cancels ctx and then shuts
+	// Run is the program. It serves until something cancels ctx and then shuts
 	// down in the reverse of the order things were started; see relay.Run for
 	// why the order matters and why there is no final flush.
-	if err := r.Run(ctx); err != nil {
+	//
+	// Who does the cancelling is the only thing the service changes. Started by
+	// a person, it is a signal; started by Windows, it is the Service Control
+	// Manager, and runService owns the context instead — which is why the
+	// signal context above is ignored in that branch rather than combined with
+	// it. Two things able to stop the relay would be two things able to stop it
+	// halfway.
+	//
+	// This is the decision from 25 Aug arriving: the service verbs drive the
+	// same code path as run, the lifecycle owner changes, the program does not.
+	serve := r.Run
+	if runningAsService() {
+		log.Info("started by the Service Control Manager", "service", serviceName)
+		if err := runService(ctx, serviceName, serve); err != nil {
+			log.Error("the service stopped", "err", err)
+			return 1
+		}
+		return 0
+	}
+
+	if err := serve(ctx); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

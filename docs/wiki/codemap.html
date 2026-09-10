@@ -54,11 +54,15 @@
 │   │   ├── status.html        <i>one word, big, and what to do about it</i>
 │   │   ├── ping.go            <i>the same word pushed out; the key stays home</i>
 │   │   ├── reconcile.go       <i>sets, never counts — and guards before it repairs</i>
+│   │   ├── service.go         <i>the verbs, and the rules that can be tested anywhere</i>
+│   │   ├── service_windows.go <i>the SCM, and telling it we are still stopping</i>
+│   │   ├── service_other.go   <i>refusals that say what to run instead</i>
 │   │   ├── main_test.go       <i>every exit path, in process</i>
 │   │   ├── relay_test.go      <i>a passing from socket to web server, and what stops it</i>
 │   │   ├── status_test.go     <i>every word, and a page that answers with the disk broken</i>
 │   │   ├── ping_test.go       <i>where the credential goes, and what a failure must not do</i>
-│   │   └── reconcile_test.go  <i>equal counts that are not agreement</i>
+│   │   ├── reconcile_test.go  <i>equal counts that are not agreement</i>
+│   │   └── service_test.go    <i>the surface, off the platform it is for</i>
 ├── <b>internal/</b>
 │   ├── <b>config/</b>
 │   │   ├── config.go          <i>types, defaults, Load, Validate, Secret, Redacted</i>
@@ -175,7 +179,7 @@
             one place the project's rule is enforced: the listener acknowledges a passing if and
             only if the store said yes. Everything that can fail, fails before a port is held; the
             outbox closes last; there is no final flush, because the outbox is the flush. Still to
-            come: the Windows service verbs. A reconcile subcommand compares what this agent
+            come: nothing, once the service is proved on Windows. A reconcile subcommand compares what this agent
             holds with what the server holds, by identity rather than by count, and can requeue
             what is missing.</td>
       </tr>

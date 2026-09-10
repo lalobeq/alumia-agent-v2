@@ -27,7 +27,7 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>49 of 53 parts · Phase 7 of 7</span></div>
+    <div class="row"><b>Overall</b><span>50 of 53 parts · Phase 7 of 7</span></div>
     <div class="bar lg"><i style="width:83%"></i></div>
   </div>
 </header>
@@ -35,23 +35,28 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 6 is done — the gate passed on 9 Sep 2026</h3>
+    <h3>Phase 7 · part 51 — report start-up failure to the Windows Event Log</h3>
     <p>
-      <b>Four hours unattended, and the sets match exactly.</b> 7,638 races, 3,438 server faults,
-      5,639 feed faults, 984 restarts, 711 kills — then 69,251 passings reconciled on both sides
-      <em>by identity</em>. Goroutines 13 to 15 across 13,837 steps; memory settling at 32 MB; the
-      outbox at 18.5 MB with its slowest read 33 ms.
+      <b>The service verbs exist.</b> <code>service install | start | stop | remove | status</code>,
+      grouped under one word so that <code>status</code> means the Service Control Manager's view
+      and nothing else — a service can be Running while the agent is FAILING, and those are
+      different questions. <code>run</code> is unchanged: it asks only who is doing the cancelling.
     </p>
     <p>
-      The phase also gave the agent a face and a voice. One word on a loopback page — OK, HOLDING,
-      SILENT, FAILING — with a line under it saying what to do; the same reading pushed to the
-      server so a website can say it without anybody in the room; and now
-      <code>reconcile</code>, which answers "did everything get through?" by comparing identities
-      rather than totals, because two counts can agree while the two sides hold different events.
+      The trap that is specific to this program is stopping. Windows kills a service that takes too
+      long, and a clean shutdown here waits for connections that end when Timing &amp; Scoring
+      closes them or the idle watchdog fires three minutes later. The handler reports progress with
+      an increasing checkpoint while the relay drains, which is what buys the time.
     </p>
     <p>
-      Phase 5 stays skipped by decision. What is left is Phase 7: the Windows service verbs, and
-      the first evidence this program has ever had about Windows beyond the fact that it compiles.
+      <b>None of it is verified.</b> It compiles for windows/amd64 on every <code>make check</code>
+      and that is the whole of the evidence, which is why <code>statusExit</code> is a function of
+      its own — the rule can be tested here and the half that asks Windows cannot.
+    </p>
+    <p>
+      Next is the thing that makes a failed start diagnosable at all. Windows reports one as a
+      number in a dialog; the Event Log is the only place it will show a sentence, and it is the
+      only place available before the log file exists.
     </p>
   </div>
 </section>
@@ -199,9 +204,9 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">07</span><h3>Service wrapper</h3><span class="pct">0 / 4</span>
+      <span class="n">07</span><h3>Service wrapper</h3><span class="pct">1 / 4</span>
     </div>
-    <div class="bar"><i style="width:0%"></i></div>
+    <div class="bar"><i style="width:25%"></i></div>
     <p class="gate"><b>Gate:</b> install, start, verify it <em>works</em>, stop, remove — on the
       real operating system.</p>
     <ul class="parts">
@@ -899,6 +904,29 @@
         The window is not optional: retention prunes delivered events, so comparing sets outside
         what both sides still remember says nothing. Quarantined events are excluded, since the
         agent has decided those will never be sent and the server not having one is correct.
+      </p>
+      <span class="stamp">9 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>The service verbs are grouped under <code>service</code>, not top-level</h3>
+      <p>
+        <code>service install | start | stop | remove | status</code>, which is a departure from
+        the flat list this plan wrote down in August. The reason is <code>status</code>: at the top
+        level it would mean the Service Control Manager's view of the process, while everywhere
+        else in this project it means the page that says OK or HOLDING. Those answer different
+        questions, and a service can be Running while the agent is FAILING.
+      </p>
+      <p>
+        Grouping also keeps the top level at four words on a program that runs on two operating
+        systems, and makes the Windows-only part of the surface visibly Windows-only. The cost is a
+        second word to type in instructions somebody follows at a venue.
+      </p>
+      <p>
+        The verbs exist on every platform and refuse with a sentence on the wrong one. Leaving them
+        out elsewhere would make the command line a different shape depending on where it runs, so
+        <code>service help</code> would be a mystery on the machine this is developed on and the
+        documentation would describe a program nobody could try.
       </p>
       <span class="stamp">9 Sep 2026</span>
     </div>
@@ -2166,6 +2194,39 @@
           Demonstrated against the real binaries, including a first attempt that hit a 404 because
           the running devserver predated the endpoint — which is the guard chain working: it
           reported an endpoint problem rather than concluding the race was lost.
+        </td>
+      </tr>
+      <tr>
+        <td>9 Sep 2026</td>
+        <td>
+          Phase 7 opens with the service verbs. <code>golang.org/x/sys</code> was already in the
+          tree as an indirect dependency of the SQLite driver, so Windows service support costs no
+          new module — only a promotion to direct.
+          <br><br>
+          The interesting problem is stopping. The Service Control Manager kills a service that
+          takes too long, and this one waits for connections that end when Timing &amp; Scoring
+          closes them or the idle watchdog fires after three minutes. A service is allowed as long
+          as it likes provided it keeps saying so, so the handler reports StopPending with an
+          increasing checkpoint every two seconds while the relay drains.
+          <br><br>
+          Two rules could not be tested on the machine they were written on, and both got better
+          for being made testable rather than being left. The exit code of <code>service
+          status</code> is now <code>statusExit</code>, a function of its own, because a rule that
+          only runs on the operating system nobody here has is a rule nothing checks. And
+          <code>install</code> prints the absolute config path before it registers anything, which
+          is genuinely useful — a wrong path fails at start, long after anybody remembers what was
+          typed — and lets a test run from inside the directory, where an unresolved path would
+          still have found the file and passed everything else.
+          <br><br>
+          A third test passed for the wrong reason: the check that "uninstall" is answered with the
+          word "remove" also passed when the case was deleted, because falling through prints the
+          usage and the usage contains those words.
+          <br><br>
+          One note for whoever reads the 25 Aug entry about a patch-level pin in go.mod.
+          <code>go get</code> rewrote the directive to <code>go 1.26.0</code> and
+          <code>go mod tidy</code> insists on it. That is not the mistake fixed then: that was
+          <code>go 1.26.1</code>, which excludes anyone on an earlier patch. <code>1.26.0</code> is
+          the canonical spelling of the same minimum and excludes nobody.
         </td>
       </tr>
     </tbody>
