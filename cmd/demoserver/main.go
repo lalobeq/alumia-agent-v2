@@ -96,8 +96,13 @@ func run(addr, name, matList, gunAt, list string, every time.Duration, open bool
 	o := &outage{log: log}
 
 	mux := http.NewServeMux()
-	mux.Handle("POST /v1/passings", &ingester{race: r, board: b, outage: o, key: key, log: log})
-	mux.HandleFunc("GET /v1/passings/ids", (&ingester{race: r, outage: o, key: key, log: log}).ids)
+	// One ingester for both routes. The second one used to be built inline for
+	// the ids handler, with no board in it — harmless, because ids does not
+	// touch the board, and exactly the shape of a nil dereference waiting for
+	// somebody to add a line to it.
+	in := &ingester{race: r, board: b, outage: o, key: key, log: log}
+	mux.Handle("POST /v1/passings", in)
+	mux.HandleFunc("GET /v1/passings/ids", in.ids)
 	mux.HandleFunc("GET /{$}", page)
 	mux.HandleFunc("GET /api/state", b.state)
 	// The table: a window into the standings, optionally filtered. Search and

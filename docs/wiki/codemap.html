@@ -32,6 +32,7 @@
         <a href="pkg-main.html">main</a>
         <span class="group">Harness</span>
         <a href="pkg-devserver.html">devserver</a>
+        <a href="pkg-demoserver.html">demoserver</a>
         <a href="pkg-fakefeed.html">fakefeed</a>
         <a href="drills.html">drills</a>
       </div>
@@ -152,6 +153,17 @@
 │   ├── wire_test.go        <i>the vendor's example, and the agent's own codec</i>
 │   ├── feed_test.go        <i>the stall, and what it takes to clear it</i>
 │   └── faults_test.go      <i>each fault does what its name says</i>
+├── <b>cmd/demoserver/</b>       <i>the stand-in web server — for showing, not testing</i>
+│   ├── main.go             <i>flags, routes, loopback unless -open</i>
+│   ├── race.go             <i>the model: crossings into standings, no HTTP in it</i>
+│   ├── wire.go             <i>the payload, read forgivingly</i>
+│   ├── ingest.go           <i>accepts everything but a body that is not JSON</i>
+│   ├── board.go            <i>snapshots on a stream; the table on request</i>
+│   ├── outage.go           <i>the presenter's control: drops, never refuses</i>
+│   ├── startlist.go        <i>who a bib belongs to — the wire does not say</i>
+│   ├── page.go             <i>the page, embedded so the binary is the program</i>
+│   ├── page.html           <i>leaderboard, splits, ticker, search, paging</i>
+│   └── race_test.go        <i>the model; the transport is untested</i>
 ├── <b>drills/</b>               <i>the three binaries, broken on purpose — <code>make drill</code></i>
 │   ├── harness_test.go     <i>starts processes, reads the outbox with SQL</i>
 │   ├── drills_test.go      <i>twelve faults; every passing still arrives</i>
@@ -263,6 +275,19 @@
             that reconnects by itself when this process dies and comes back. Six faults can be
             injected from the board &mdash; 500, 429, slow, hang, 401, 400 &mdash; and none of them
             touches anything but the ingest endpoint.</td>
+      </tr>
+      <tr>
+        <td class="k"><a href="pkg-demoserver.html">cmd/demoserver/</a></td>
+        <td class="k">main</td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
+        <td>The stand-in web server: the same ingestion contract as devserver, and the opposite
+            posture. That one is a double built to be stricter than the real server because
+            strictness finds bugs; this is built to be forgiving, because a rejection makes the
+            agent bisect a batch and quarantine a runner — correct behaviour, and a catastrophe in
+            front of a client. It turns passings into a results page: standings with a split at
+            every mat, a live ticker, search across name, bib and chip, paging through the field,
+            and a presenter's control that drops the connection rather than refusing politely.
+            Everything in memory; stop it and the race is gone.</td>
       </tr>
       <tr>
         <td class="k"><a href="pkg-fakefeed.html">cmd/fakefeed/</a></td>

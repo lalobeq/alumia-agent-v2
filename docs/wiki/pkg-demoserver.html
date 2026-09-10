@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cmd/demoserver — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="reading-guide.html">Reading guide</a>
+    <a href="windows-setup.html">Windows setup</a>
+    <a href="client-demo.html">Client demo</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="glossary.html">Glossary</a>
+    <details class="menu here">
+      <summary>Code</summary>
+      <div class="panel">
+        <span class="group">The map</span>
+        <a href="codemap.html">Code map</a>
+        <span class="group">Packages</span>
+        <a href="pkg-config.html">config</a>
+        <a href="pkg-protocol.html">protocol</a>
+        <a href="protocol-reference.html">V2 reference</a>
+        <a href="pkg-listener.html">listener</a>
+        <a href="pkg-store.html">store</a>
+        <a href="pkg-upload.html">upload</a>
+        <a href="pkg-main.html">main</a>
+        <span class="group">Harness</span>
+        <a href="pkg-devserver.html">devserver</a>
+        <a href="pkg-demoserver.html" class="here">demoserver</a>
+        <a href="pkg-fakefeed.html">fakefeed</a>
+        <a href="drills.html">drills</a>
+      </div>
+    </details>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Package</p>
+  <h1>cmd/demoserver</h1>
+  <p class="lede">
+    A stand-in for the Alumia web server, for showing the agent to somebody rather than testing it.
+    It accepts what the agent sends and turns it into a race: standings with a split at every mat,
+    a live ticker, search, and a control that makes the server disappear on purpose.
+  </p>
+  <div class="meta">
+    <span><b>Status</b> built — 9 files, about 900 lines</span>
+    <span><b>Ships</b> no. <code>make cross</code> builds only the agent</span>
+    <span><b>State</b> entirely in memory</span>
+  </div>
+</header>
+
+<section>
+  <h2>What it is not</h2>
+  <p>
+    <b>It is not <a href="pkg-devserver.html">devserver</a>, and the difference is the reason it
+    exists as a second program rather than a flag on the first.</b>
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th></th><th>devserver</th><th>demoserver</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Job</td>
+          <td>find bugs in the agent</td>
+          <td>make the agent's behaviour visible</td></tr>
+      <tr><td class="k">Posture</td>
+          <td><b>stricter</b> than the real server will be</td>
+          <td><b>more forgiving</b> than the real server will be</td></tr>
+      <tr><td class="k">Bad event</td>
+          <td>rejected, loudly — that is the point</td>
+          <td>counted, skipped, answered 200</td></tr>
+      <tr><td class="k">Page</td>
+          <td>a board of raw events and fault controls</td>
+          <td>a results page a client would recognise</td></tr>
+      <tr><td class="k">Audience</td>
+          <td>the drills, the soak, and whoever is debugging</td>
+          <td>somebody in the room</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Why forgiving is not laziness here</span>
+    <p>
+      A <code>400</code> tells the agent its data is wrong, and the agent responds by doing exactly
+      what it was designed to do: bisect the batch to find the offending event, quarantine it, and
+      carry on. That is correct against a real server and a catastrophe in front of a client — one
+      field this program did not expect and a runner disappears from the race on screen, with
+      nothing anywhere behaving incorrectly.
+    </p>
+    <p>
+      So the only content rejection this server ever makes is a body that is not JSON, because a
+      body that is not JSON cannot be anything else. Everything past that point is accepted, and
+      what could not be used is counted and logged at debug.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>The model, which has no HTTP in it</h2>
+  <p>
+    <code>race.go</code> turns a stream of passings into standings and knows nothing about sockets.
+    It is the only part of this program with any judgment in it; the rest is transport and
+    presentation.
+  </p>
+
+  <div class="api">
+    <span class="sig">func <b>parseTimeOfDay</b>(s string) (time.Duration, error)</span>
+    <span class="sig">func <b>elapsed</b>(start, end time.Duration) time.Duration</span>
+    <p class="role">A duration since midnight, not a <code>time.Time</code> — and that is the whole
+      point of the pair.</p>
+  </div>
+  <p>
+    The wire gives <code>t</code>, a time of day with no date and no zone, and <code>d</code>, a
+    date with a two-digit year. <a href="pkg-upload.html">The agent refuses to combine them</a>
+    because it would need a timezone it has not been told and a century it would have to guess.
+  </p>
+  <p>
+    <b>This program does not have to guess either, and the reason is worth stating plainly:</b>
+    every number on a results page except the clock in the corner is a <em>difference</em> between
+    two times of day, and a difference has no timezone in it. Working in durations since midnight
+    is not a shortcut around missing information — it is the observation that the information is
+    not needed.
+  </p>
+  <p>
+    <code>elapsed</code> exists because that leaves one case where subtraction is wrong: a race
+    starting at 22:00 and finishing at 01:30 produces a finish smaller than its start, and plain
+    subtraction gives a runner minus twenty and a half hours.
+  </p>
+
+  <div class="api">
+    <span class="sig">func (r *race) <b>add</b>(c crossing) bool</span>
+    <p class="role">Records one crossing and says whether it was new. The answer is returned rather
+      than logged because the caller wants to know whether to wake the page, and a duplicate must
+      not.</p>
+  </div>
+  <p>
+    Deduplication is on the agent's content-derived <code>ID</code> and nothing else. The same
+    passing arrives more than once by design — a retry, a reconnect, an acknowledgement that failed
+    to send — and without this the page would show a runner finishing twice after any interruption,
+    displaying a bug that is not one.
+  </p>
+
+  <div class="api">
+    <span class="sig">func (r *race) <b>standings</b>(limit int) []standing</span>
+    <span class="sig">func (r *race) <b>standingsLocked</b>(limit int) []standing</span>
+    <p class="role">The whole leaderboard, recomputed from everything held, sorted furthest-along
+      first and fastest among equals.</p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; recomputed, never accumulated</span>
+    <p>
+      Passings do not arrive in course order. After the agent has been holding for twenty minutes
+      with no connection, the backlog lands in one burst and a runner's FINISH can be processed
+      before the 30KM in front of it. A leaderboard that adjusts itself as each passing arrives is
+      correct in rehearsal and wrong in exactly the moment this program exists to show.
+    </p>
+    <p>
+      It costs O(runners × mats) per call, which at a few thousand runners is microseconds. The
+      alternative is a class of bug that only appears in front of an audience.
+    </p>
+  </div>
+
+  <p>
+    A live leaderboard cannot sort by finish time, because most of the field has not finished. The
+    key is how far along the course a runner is, then how fast they got there. Their clock starts
+    at their own crossing of the first mat if there is one and the gun otherwise — chip time over
+    gun time, which is what a runner starting eight minutes back in the field expects to see.
+  </p>
+</section>
+
+<section>
+  <h2>Search and paging are one operation</h2>
+  <div class="api">
+    <span class="sig">func (r *race) <b>rows</b>(q string, offset, limit int) (out []standing, total int)</span>
+    <span class="sig">func <b>matches</b>(s standing, q string) bool</span>
+    <p class="role">A window into the standings, optionally filtered. Both the search box and the
+      pager go through here.</p>
+  </div>
+  <p>
+    They look like two features and are not: both are <em>give me this slice of the ranking</em>,
+    differing only in whether the ranking was filtered first. Written twice they would disagree
+    about ranks the first time either changed.
+  </p>
+
+  <div class="callout rule">
+    <span class="label">Order, then filter, then window — in that order</span>
+    <p>
+      Ranking after filtering would number the three runners a search found 1, 2, 3 and tell
+      somebody looking for their friend that she is winning. Ranks on the page are always the whole
+      field's ranks: page four starts at 151, and a search for one runner shows the position they
+      actually hold.
+    </p>
+  </div>
+
+  <p>
+    One box reaches name, bib and transponder together, because the person typing has a number or a
+    name in front of them and should not have to say which kind it is. Each field gets the rule
+    that suits its shape:
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Field</th><th>Rule</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td class="k">bib</td><td>prefix</td>
+          <td>a whole bib finds one runner; part of one finds the family that starts with it</td></tr>
+      <tr><td class="k">chip</td><td>the whole number, leading zeros ignored</td>
+          <td>a chip prints as <code>0001354</code> and is read aloud as <code>1354</code></td></tr>
+      <tr><td class="k">name</td><td>substring</td>
+          <td>how people look for a name, and names do not collide with the numbers</td></tr>
+      <tr><td class="k">category</td><td>exact</td>
+          <td>substring would make <code>M2</code> pull in every M20 and M25</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a substring match on a zero-padded number matches almost everything</span>
+    <p>
+      Chip was a substring match at first. A transponder is seven digits with leading zeros, so a
+      short run of digits sits inside nearly all of them: searching bib <code>354</code> also
+      returned the runner carrying chip <code>0001354</code>, and <code>35</code> returned
+      twenty-four people, most for no reason a human would accept.
+    </p>
+    <p>
+      Found by somebody using the page, not by a test. There is now a test that numbers the field
+      the way <a href="pkg-fakefeed.html">fakefeed</a> does — bib 41+i, chip <code>%07d</code> of
+      1000+i — because the overlap between those two ranges is what made the first version wrong.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>What is broadcast and what is asked for</h2>
+  <div class="api">
+    <span class="sig">func (r *race) <b>snapshot</b>() snapshot</span>
+    <span class="sig">func (b *board) <b>stream</b>(w http.ResponseWriter, r *http.Request)</span>
+    <span class="sig">func (b *board) <b>rows</b>(w http.ResponseWriter, r *http.Request)</span>
+    <p class="role">The stream carries the counts and the ticker. The table is fetched.</p>
+  </div>
+  <p>
+    Whole snapshots rather than deltas, which is <a href="pkg-devserver.html">devserver's rule</a>
+    and holds for the same reason: a browser that misses one message is then wrong for ever with no
+    way to discover it, and the burst that lands when a connection is restored is exactly when a
+    message gets dropped. A snapshot that arrives late is merely late.
+  </p>
+  <p>
+    <b>The table left the snapshot when paging and search arrived.</b> It could have stayed — the
+    top rows are cheap — but then the same leaderboard would be produced by two paths, one for the
+    first page and one for every other, and two paths that must agree are two paths that drift.
+    What is broadcast is what every viewer sees identically; which slice of four hundred runners
+    you are reading, and what you typed, is yours.
+  </p>
+  <p>
+    The page re-fetches its rows on every snapshot, so a runner somebody has searched for keeps
+    updating while they watch. Freezing the table during a search would leave stale the one row
+    they went looking for. Two guards make that safe: never more than one request in flight, and an
+    answer for a query the user has since changed is discarded rather than drawn.
+  </p>
+  <p class="note">
+    <code>publish</code> discards a stale message before sending to a client whose reader has
+    stalled, so a slow page gets the newest snapshot rather than a queue of old ones — safe
+    precisely because a snapshot is whole. <code>Run</code> coalesces changes to at most one
+    snapshot per <code>-refresh</code>, which is what makes a burst of two hundred passings look
+    like a burst rather than a freeze.
+  </p>
+</section>
+
+<section>
+  <h2>The presenter's control</h2>
+  <div class="api">
+    <span class="sig">func (o *outage) <b>hijack</b>(w http.ResponseWriter) bool</span>
+    <span class="sig">func (o *outage) <b>control</b>(w http.ResponseWriter, r *http.Request)</span>
+    <p class="role">Makes this server stop working, on purpose, in front of an audience.</p>
+  </div>
+  <p>
+    It exists because the most persuasive thing the relay agent does cannot be shown by a working
+    system. A page filling up with passings proves the happy path; what a client is buying is what
+    happens when the venue's internet drops in the middle of a race.
+  </p>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a polite refusal demonstrates the wrong failure</span>
+    <p>
+      <code>hijack</code> panics with <code>http.ErrAbortHandler</code>: the response is dropped
+      with no status line at all, and the agent sees the transport error it would really see —
+      <code>Post "http://…/v1/passings": EOF</code>.
+    </p>
+    <p>
+      A <code>503</code> with a JSON body would be a <em>working</em> server saying no. The agent
+      would read it, log a clean refusal and back off: a tidy conversation between two healthy
+      programs, and not what a venue's internet failing looks like. Showing the audience a graceful
+      degradation path the real event will never take is worse than showing them nothing.
+    </p>
+  </div>
+  <p>
+    The control is a page of its own at <code>/control</code>, deliberately not linked from the
+    results page. A client reading the screen must not find a button that breaks the
+    demonstration, and must not be told the outage was staged unless the presenter chooses to say
+    so. A phone or a second window is how it gets used.
+  </p>
+</section>
+
+<section>
+  <h2>Who a bib belongs to</h2>
+  <div class="api">
+    <span class="sig">func <b>startList</b>() map[string]entrant</span>
+    <span class="sig">func <b>loadStartList</b>(path string) (map[string]entrant, error)</span>
+    <span class="sig">func <b>generated</b>(bib string) entrant</span>
+    <span class="sig">func (r *race) <b>nameFromWire</b>(bib, name string)</span>
+    <p class="role">The results site's own information, and none of it comes off the wire.</p>
+  </div>
+  <p>
+    The timing system reports that transponder 0001011 crossed a mat. That this is bib 52, and that
+    bib 52 is a person who signed up in March, is something only the entry system knows. The wire
+    has an <code>n</code> field, but it carries whatever Timing &amp; Scoring was configured with —
+    often the bib again, which on a page reads as "52 — 52", so <code>wireName</code> discards a
+    name that is only the bib.
+  </p>
+  <p>
+    Invented names are deterministic on the bib rather than counted out, so a rehearsal and the
+    performance show the same people in the same order — worth more than it sounds when you are
+    talking over it — and so any bib that turns up gets one. <code>-startlist</code> takes a CSV of
+    the real event instead, and then none of the invented data is used.
+  </p>
+</section>
+
+<section>
+  <h2>The command</h2>
+  <div class="api">
+    <span class="sig">demoserver [-addr 127.0.0.1:8099] [-race NAME] [-mats A,B,C] [-gun hh:mm:ss]</span>
+    <span class="sig">          [-startlist FILE] [-refresh 500ms] [-open]</span>
+  </div>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Route</th><th>What it is</th></tr></thead>
+    <tbody>
+      <tr><td class="k">POST /v1/passings</td><td>ingestion — the agent's contract, bearer token required</td></tr>
+      <tr><td class="k">GET /v1/passings/ids</td><td>what the server holds, for <code>reconcile</code></td></tr>
+      <tr><td class="k">GET /</td><td>the results page, embedded in the binary</td></tr>
+      <tr><td class="k">GET /api/rows</td><td>the table: <code>?q=&amp;offset=&amp;limit=</code></td></tr>
+      <tr><td class="k">GET /api/state</td><td>the snapshot, for anyone who prefers JSON</td></tr>
+      <tr><td class="k">GET /events</td><td>the snapshot stream, server-sent events</td></tr>
+      <tr><td class="k">/control</td><td>the presenter's outage toggle, linked from nowhere</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">
+    <b><code>-open</code> is permission, not an address</b> — the same rule the agent's status page
+    follows. Loopback by default because the page shows live race data, and a demonstration laptop
+    on somebody's wifi would otherwise publish it to everyone there with nothing saying so. The
+    API key comes from <code>ALUMIA_UPLOAD_API_KEY</code>, the same variable the agent reads, or is
+    generated and printed at startup.
+  </p>
+  <p class="note">
+    The page is embedded with <code>go:embed</code> so the binary is the whole program. A
+    demonstration that depends on a file being next to the executable is a demonstration that
+    fails on the one machine nobody rehearsed on.
+  </p>
+</section>
+
+<section>
+  <h2>What this program still lacks</h2>
+  <ul class="plain">
+    <li><b>The entire HTTP layer is untested.</b> Coverage is 34%, and every function in
+        <code>board.go</code>, <code>ingest.go</code>, <code>outage.go</code> and
+        <code>main.go</code> is at zero. The model is well covered and none of the transport is. It
+        has been exercised by hand against a real agent, which is evidence and not a test.</li>
+    <li><b><code>authorised</code> in particular.</b> A constant-time bearer comparison with no test
+        is the shape of a bug that silently accepts everything, and nothing here would notice.</li>
+    <li><b><code>loopbackOnly</code> is untested</b>, and it is the guard that stops a demonstration
+        publishing live race data onto somebody's network.</li>
+    <li><b>Nothing tests <code>page.html</code>.</b> The JSON keys the page reads are pinned from
+        the Go side — after a mismatch rendered a blank table and was caught by looking at the
+        screen — but no test runs the JavaScript at all.</li>
+    <li><b>Nothing persists.</b> Stop it and the race is gone. Deliberate, and worth writing down
+        rather than discovering.</li>
+    <li><b>A runner who has not crossed a mat does not exist here</b>, so searching for them says
+        "nobody matches". Early in a race that is most of the field. A commercial results site
+        seeds its standings from the start list; this one would then have to stop reporting the
+        runner count as a live measure of the timing system working.</li>
+    <li><b>The first mat's column is <code>0:00</code> for everybody</b>, because chip time is
+        measured from a runner's own crossing of it. Either the column should show a time of day or
+        it should not be there.</li>
+    <li><b>The results page has no authentication of any kind.</b> On loopback that is the
+        protection; with <code>-open</code> there is none, which is the whole reason
+        <code>-open</code> has to be asked for.</li>
+    <li><b>Markers are dropped.</b> <code>toCrossing</code> keeps only <code>Passing</code>. The
+        real server may well want them; nothing here does.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/pkg-demoserver.html</code> · source: <code>cmd/demoserver/</code> ·
+  see also <a href="pkg-devserver.html">devserver</a>, <a href="pkg-fakefeed.html">fakefeed</a>,
+  <a href="client-demo.html">Showing it to a client</a> and the
+  <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>
