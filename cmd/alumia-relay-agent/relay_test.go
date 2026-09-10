@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -538,6 +539,91 @@ func TestTheLogGoesToTheFileAndTheConsole(t *testing.T) {
 	}
 	if !strings.Contains(console.String(), "a passing arrived") {
 		t.Errorf("the console does not have the line: %q", console.String())
+	}
+}
+
+// deadHandle is a writer that is not there: every write fails, the way
+// os.Stderr does in a process the Service Control Manager started. It counts
+// its writes so a test can prove it was actually reached — a test that fails
+// to fail proves nothing.
+type deadHandle struct {
+	err    error
+	writes int
+}
+
+func (d *deadHandle) Write(p []byte) (int, error) {
+	d.writes++
+	return 0, d.err
+}
+
+// The regression CI found on 9 Sep, and the only test here that could have
+// caught it. Every other log test runs on a machine where stderr always
+// works, so they pass whether the two writers are chained by an io.MultiWriter
+// — where the first failure skips the rest — or fanned out. This one makes the
+// console fail the way a service's does.
+func TestADeadConsoleDoesNotSilenceTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.log")
+
+	cfg := config.Defaults()
+	cfg.Log.File = path
+	cfg.Log.Level = "info"
+
+	console := &deadHandle{err: errors.New("write /dev/stderr: The handle is invalid.")}
+	log, closer := logger(cfg, console)
+	log.Info("a passing arrived", "chip", "0000041")
+	log.Warn("and the one after it")
+	if err := closer.Close(); err != nil {
+		t.Fatalf("closing the log: %v", err)
+	}
+
+	if console.writes == 0 {
+		t.Fatal("the console was never written to, so nothing here was tested")
+	}
+
+	onDisk, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("a failing console stopped the file existing at all: %v", err)
+	}
+	// Both lines: a first write that got through before the console was
+	// touched would look like success if only one were checked.
+	for _, want := range []string{"a passing arrived", "and the one after it"} {
+		if !strings.Contains(string(onDisk), want) {
+			t.Errorf("the file is missing %q: %q", want, onDisk)
+		}
+	}
+}
+
+// The error that comes back is the record's. A console that has gone away is
+// not news and there is nowhere to report it to; a file that cannot be written
+// is the thing that matters.
+func TestTheRecordsErrorIsTheOneReturned(t *testing.T) {
+	var file strings.Builder
+	dead := &deadHandle{err: errors.New("The handle is invalid.")}
+	if _, err := (logWriter{record: &file, console: dead}).Write([]byte("x\n")); err != nil {
+		t.Errorf("a healthy file with a dead console reported %v", err)
+	}
+	if file.String() != "x\n" {
+		t.Errorf("the file got %q", file.String())
+	}
+
+	full := errors.New("no space left on device")
+	var console strings.Builder
+	w := logWriter{record: &deadHandle{err: full}, console: &console}
+	if _, err := w.Write([]byte("x\n")); !errors.Is(err, full) {
+		t.Errorf("the record's error did not come back: %v", err)
+	}
+	if console.String() != "x\n" {
+		t.Errorf("a failing record stopped the console: %q", console.String())
+	}
+
+	// The console is the optional half, so a logWriter without one has to
+	// write rather than panic.
+	var alone strings.Builder
+	if _, err := (logWriter{record: &alone}).Write([]byte("x\n")); err != nil {
+		t.Errorf("with no console at all: %v", err)
+	}
+	if alone.String() != "x\n" {
+		t.Errorf("the file got %q with no console", alone.String())
 	}
 }
 

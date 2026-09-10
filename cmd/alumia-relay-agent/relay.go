@@ -25,16 +25,18 @@ const pruneEvery = time.Hour
 
 // logger builds the one logger everything shares, and returns what closes it.
 //
-// A Windows service has no console: stderr is a handle that goes nowhere, so
-// everything between "started" and "stopped" — a quarantined passing, a refused
-// batch, an idle disconnect, the reason the board says HOLDING — would be
-// written into a void. The file is what makes a service observable at all,
-// which is why `service install` refuses without one.
+// A Windows service has no console: stderr is an invalid handle, and writing
+// to it does not vanish quietly — it fails. Everything between "started" and
+// "stopped" — a quarantined passing, a refused batch, an idle disconnect, the
+// reason the board says HOLDING — has nowhere to go. The file is what makes a
+// service observable at all, which is why `service install` refuses without
+// one.
 //
 // When a file is configured it gets everything, and the console gets it too if
 // there is one. Both rather than either: a person running this in a terminal
-// wants to see it happening and wants the record afterwards, and a service's
-// copy to stderr costs nothing because nobody is reading it.
+// wants to see it happening and wants the record afterwards.
+//
+// Which one is allowed to fail is the whole of it; see logWriter.
 func logger(cfg config.Config, console io.Writer) (*slog.Logger, io.Closer) {
 	level := slog.LevelInfo
 	switch strings.ToLower(cfg.Log.Level) {
@@ -66,7 +68,7 @@ func logger(cfg config.Config, console io.Writer) (*slog.Logger, io.Closer) {
 			// one is already bounded by size and count.
 			Compress: false,
 		}
-		out = io.MultiWriter(console, rotating)
+		out = logWriter{record: rotating, console: console}
 		closer = rotating
 	}
 
@@ -75,6 +77,49 @@ func logger(cfg config.Config, console io.Writer) (*slog.Logger, io.Closer) {
 		return slog.New(slog.NewJSONHandler(out, opts)), closer
 	}
 	return slog.New(slog.NewTextHandler(out, opts)), closer
+}
+
+// logWriter sends every line to the record, and then, as a courtesy, to the
+// console. The two are not equals and the type exists to say so.
+//
+// This was an io.MultiWriter until 9 Sep, when the first CI run that ever
+// started this program as a Windows service found that it produced no log
+// file at all. MultiWriter is ordered and fails fast:
+//
+//	for _, w := range t.writers {
+//		n, err = w.Write(p)
+//		if err != nil {
+//			return          // every later writer is skipped
+//		}
+//
+// A process started by the Service Control Manager has no console, and its
+// stderr is not a sink that discards — it is an invalid handle that returns an
+// error on every write. So the console failed, MultiWriter stopped there, and
+// the file never received a byte. lumberjack creates the file on its first
+// write, so there was not even an empty one to notice. slog discards a
+// handler's write error, so nothing anywhere complained.
+//
+// Ordering alone would have fixed that instance. This does not rely on
+// ordering: the console cannot stop the record whatever it does, whatever
+// order they are in, and a future third destination cannot either. The error
+// returned is the record's, because the record is the thing that must survive
+// — a console that has gone away is not a fact worth propagating, and there is
+// nowhere to propagate it to anyway.
+type logWriter struct {
+	record  io.Writer // the file; its failure is the one that means something
+	console io.Writer // best effort, and on a service usually a dead handle
+}
+
+// No lock: slog's handler holds one across the whole write, so lines arrive
+// here one at a time, and lumberjack takes its own for rotation.
+func (w logWriter) Write(p []byte) (int, error) {
+	n, err := w.record.Write(p)
+	if w.console != nil {
+		// Deliberately unchecked. There is no useful action, and taking one
+		// here is exactly the mistake this type replaced.
+		_, _ = w.console.Write(p)
+	}
+	return n, err
 }
 
 type noopCloser struct{}
