@@ -14,6 +14,7 @@ import (
 	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 	"github.com/lalobeq/alumia-agent-v2/internal/store"
 	"github.com/lalobeq/alumia-agent-v2/internal/upload"
+	"gopkg.in/natefinch/lumberjack.v2"
 )
 
 // pruneEvery is how often delivered events older than the retention are
@@ -22,15 +23,19 @@ import (
 // restarted to reclaim its disk.
 const pruneEvery = time.Hour
 
-// logger builds the one logger everything shares, from the configured level and
-// format.
+// logger builds the one logger everything shares, and returns what closes it.
 //
-// It writes to stderr and nowhere else. log.file, log.max_size_mb and log.keep
-// are read by the config package and are not wired to anything here: rotation
-// is its own piece of work, and a half-built rotator that silently stops
-// writing is worse than a service whose output the operating system captures.
-// The gap is recorded rather than papered over.
-func logger(cfg config.Config, w io.Writer) *slog.Logger {
+// A Windows service has no console: stderr is a handle that goes nowhere, so
+// everything between "started" and "stopped" — a quarantined passing, a refused
+// batch, an idle disconnect, the reason the board says HOLDING — would be
+// written into a void. The file is what makes a service observable at all,
+// which is why `service install` refuses without one.
+//
+// When a file is configured it gets everything, and the console gets it too if
+// there is one. Both rather than either: a person running this in a terminal
+// wants to see it happening and wants the record afterwards, and a service's
+// copy to stderr costs nothing because nobody is reading it.
+func logger(cfg config.Config, console io.Writer) (*slog.Logger, io.Closer) {
 	level := slog.LevelInfo
 	switch strings.ToLower(cfg.Log.Level) {
 	case "debug":
@@ -41,12 +46,40 @@ func logger(cfg config.Config, w io.Writer) *slog.Logger {
 		level = slog.LevelError
 	}
 
+	var out io.Writer = console
+	var closer io.Closer = noopCloser{}
+
+	if cfg.Log.File != "" {
+		// Rotation is lumberjack's rather than ours, and that is a deliberate
+		// choice about risk. Rotating means renaming a file the process holds
+		// open, and Go does not open files with FILE_SHARE_DELETE — so the
+		// obvious implementation works on macOS and fails on Windows, which is
+		// the one platform this ships to and the one nothing here can test.
+		// A hundred lines of our own file-renaming code, unverified on the
+		// only system that runs it, is the worse risk.
+		rotating := &lumberjack.Logger{
+			Filename:   cfg.Log.File,
+			MaxSize:    cfg.Log.MaxSizeMB,
+			MaxBackups: cfg.Log.Keep,
+			// No MaxAge. Age is the wrong axis here: a quiet season would
+			// delete the record of the last race that mattered, while a busy
+			// one is already bounded by size and count.
+			Compress: false,
+		}
+		out = io.MultiWriter(console, rotating)
+		closer = rotating
+	}
+
 	opts := &slog.HandlerOptions{Level: level}
 	if strings.EqualFold(cfg.Log.Format, "json") {
-		return slog.New(slog.NewJSONHandler(w, opts))
+		return slog.New(slog.NewJSONHandler(out, opts)), closer
 	}
-	return slog.New(slog.NewTextHandler(w, opts))
+	return slog.New(slog.NewTextHandler(out, opts)), closer
 }
+
+type noopCloser struct{}
+
+func (noopCloser) Close() error { return nil }
 
 // relay is the assembled program: sockets on one side, the outbox in the
 // middle, the web server on the other.

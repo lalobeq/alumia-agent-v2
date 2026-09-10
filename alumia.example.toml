@@ -159,11 +159,20 @@ listen = ":5000"    # every interface on this machine, port 5000
 # One of: text, json.
 # format = "text"
 
-# Empty means the console. A path resolves against this file's directory, the
-# same as store.path — and a file is what you want once this runs as a service,
-# which has no console to write to.
+# Where the log goes. A path resolves against this file's directory, the same as
+# store.path. When it is set, the file gets everything and the console gets it
+# too if there is one.
+#
+# `service install` refuses without this, and not to be difficult: a Windows
+# service has no console, so everything the agent has to say between "started"
+# and "stopped" would go nowhere at all — a quarantined passing, a refused
+# batch, the reason the status page says HOLDING. The Event Log carries four
+# entries and is the wrong place for the rest.
 # file = "alumia-relay-agent.log"
 
-# Rotation. The log is bounded at roughly max_size_mb * (keep + 1).
+# Rotation. The log is bounded at roughly max_size_mb * (keep + 1), so the
+# defaults below cost about 60 MB at worst. There is deliberately no age limit:
+# a quiet season would delete the record of the last race that mattered, and
+# size and count already bound it.
 # max_size_mb = 10
 # keep = 5

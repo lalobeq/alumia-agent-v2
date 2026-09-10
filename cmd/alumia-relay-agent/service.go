@@ -173,6 +173,23 @@ func cmdServiceInstall(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	// A service with no log file is a program nobody can debug. It has no
+	// console, so everything between "started" and "stopped" goes to a stderr
+	// that does not exist — a quarantined passing, a refused batch, the reason
+	// the board says HOLDING, all of it. The Event Log carries four entries and
+	// is the wrong place for the rest.
+	//
+	// Refused here rather than at validate time, because `run` in a terminal is
+	// perfectly usable without one and only an install knows a service is being
+	// made. Loud, once, at a keyboard, naming the setting to add.
+	if cfg.Log.File == "" {
+		fmt.Fprintf(stderr, "%s sets no log.file, and a service has no console to write to.\n"+
+			"Everything the agent has to say would go nowhere. Add one, for example:\n\n"+
+			"  [log]\n  file = \"C:\\\\ProgramData\\\\Alumia\\\\relay.log\"\n\n"+
+			"then run this again.\n", abs)
+		return 1
+	}
+
 	// Printed before the attempt, not after it. The path being wrong is the
 	// classic way a Windows service fails, and it fails at start rather than at
 	// install — by which time nobody remembers what was typed. Saying it here

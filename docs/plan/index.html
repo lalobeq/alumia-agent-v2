@@ -27,7 +27,7 @@
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>51 of 53 parts · Phase 7 of 7</span></div>
+    <div class="row"><b>Overall</b><span>52 of 53 parts · Phase 7 of 7</span></div>
     <div class="bar lg"><i style="width:83%"></i></div>
   </div>
 </header>
@@ -35,24 +35,25 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 7 · part 52 — log to a rotating file when there is no console</h3>
+    <h3>Phase 7 · part 53 — CI: install, start, ask the page whether it really bound, stop, remove</h3>
     <p>
-      <b>A failed start can now say why.</b> Windows shows an error code in a dialog and nothing
-      about the cause, and a service that has not started yet has no console, no log file and no
-      status page — so the Event Log is the only place a sentence can go. The reporter is built
-      before anything that can fail, because deciding late would leave the earliest failures, which
-      are the hardest to diagnose, with nowhere to be reported.
+      <b>A service can now be watched.</b> <code>log.file</code>, parsed since Phase 0 and wired to
+      nothing, is the file a service writes everything to — and <code>service install</code>
+      refuses without one, because a Windows service has no console and everything between
+      "started" and "stopped" would go nowhere.
     </p>
     <p>
-      Four fixed ids, including one for a start that worked: an empty Event Log cannot be told
-      apart from a service that started, ran and stopped tidily, and those want opposite responses.
-      The source is registered before the service is created and removed after it is deleted, both
-      times because the source is what would report a failure of the other step.
+      Rotation is a library's rather than ours, which is a change of mind worth recording:
+      rotating renames a file the process holds open, Go does not open files with
+      FILE_SHARE_DELETE, and the obvious implementation works on macOS and fails on Windows. That
+      is the one platform this ships to and the one nothing here can test.
     </p>
     <p>
-      Next is the rest of the running life. Past start-up the Event Log is the wrong place for
-      routine lines, and a service has no console — so <code>log.file</code>, parsed since Phase 0
-      and wired to nothing, finally has to mean something.
+      <b>What is left is the only part that produces evidence.</b> Everything in this phase
+      compiles for windows/amd64 and nothing has ever run there. The last part installs the
+      service on a real Windows runner, starts it, asks the status page whether it actually bound,
+      stops it and removes it — which is the first thing this project will have that is not an
+      argument.
     </p>
   </div>
 </section>
@@ -200,15 +201,15 @@
 
   <div class="phase-block current">
     <div class="phase-head">
-      <span class="n">07</span><h3>Service wrapper</h3><span class="pct">2 / 4</span>
+      <span class="n">07</span><h3>Service wrapper</h3><span class="pct">3 / 4</span>
     </div>
-    <div class="bar"><i style="width:50%"></i></div>
+    <div class="bar"><i style="width:75%"></i></div>
     <p class="gate"><b>Gate:</b> install, start, verify it <em>works</em>, stop, remove — on the
       real operating system.</p>
     <ul class="parts">
       <li><span class="dot"></span>Service verbs: <code>install</code>, <code>start</code>, <code>stop</code>, <code>uninstall</code>, <code>status</code></li>
       <li class="done"><span class="dot"></span>Report start-up failure to the Windows Event Log — the only place Windows will show it</li>
-      <li><span class="dot"></span>Log to a rotating file when there is no console</li>
+      <li class="done"><span class="dot"></span>Log to a rotating file when there is no console</li>
       <li><span class="dot"></span>CI: install, start, ask the status page whether it really bound, stop, remove</li>
     </ul>
     <p class="teaches">Teaches: deployment as part of the software, not after it.</p>
@@ -923,6 +924,37 @@
         out elsewhere would make the command line a different shape depending on where it runs, so
         <code>service help</code> would be a mystery on the machine this is developed on and the
         documentation would describe a program nobody could try.
+      </p>
+      <span class="stamp">9 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>A service must have a log file, and rotation is a library's</h3>
+      <p>
+        <code>service install</code> refuses when <code>log.file</code> is empty. A Windows service
+        has no console, so everything the agent says between "started" and "stopped" goes to a
+        stderr that does not exist &mdash; a quarantined passing, a refused batch, the reason the
+        board says HOLDING. The Event Log carries four entries and is the wrong place for the rest.
+        Refused at install rather than at validate time, because <code>run</code> in a terminal is
+        perfectly usable without one and only an install knows a service is being made.
+      </p>
+      <p>
+        The alternative was deriving a path beside the outbox, which needs nobody to know about a
+        second setting. Refused on the grounds this project already took for
+        <code>status.listen</code>: a silent default means the file no longer says where the log
+        is, so an operator reading it &mdash; or emailing it to support &mdash; cannot tell.
+      </p>
+      <p>
+        Rotation is <code>gopkg.in/natefinch/lumberjack.v2</code>, a third direct dependency in a
+        project careful to have two. Rotating means renaming a file the process holds open, and Go
+        does not open files with <code>FILE_SHARE_DELETE</code> &mdash; so the obvious hundred
+        lines work on macOS and fail on Windows, which is the one platform this ships to and the
+        one nothing here can test. Shipping hand-written file-renaming code whose only hard case is
+        unverifiable on the machine writing it is the worse risk.
+      </p>
+      <p>
+        No age limit. The log is bounded at roughly <code>max_size_mb × (keep + 1)</code>; age
+        would delete the record of the last race that mattered after a quiet season.
       </p>
       <span class="stamp">9 Sep 2026</span>
     </div>
@@ -2245,6 +2277,28 @@
           both calls are no-ops and removing one changes nothing observable. That belongs to the CI
           gate in part 4, which can check the source exists after an install — recorded rather than
           papered over.
+        </td>
+      </tr>
+      <tr>
+        <td>9 Sep 2026</td>
+        <td>
+          The log file, and a change of mind about who writes the rotation. The plan had assumed
+          this would be a hundred lines of ours; thinking about the one hard case changed it.
+          Rotating renames a file the process holds open, Go does not open files with
+          FILE_SHARE_DELETE, and the obvious implementation works here and fails on the only
+          platform that ships — which nothing on this machine can test. A library that has done it
+          on Windows for a decade is the smaller risk, even at the cost of a third direct
+          dependency.
+          <br><br>
+          Adding the install refusal broke an existing test, which is the rule working: a fixture
+          with no [log] section now stops at the new check before reaching the path assertion it
+          was written for.
+          <br><br>
+          And a demonstration lied. The first end-to-end run showed the console line and no file,
+          which looked exactly like the feature not working; the binary was stale, because
+          <code>make check</code> cross-compiles the .exe and never rebuilds the host one. Second
+          time in this session a stale artefact has reported something false, after the drills ran
+          against a binary the source no longer described.
         </td>
       </tr>
     </tbody>

@@ -186,7 +186,8 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	log := logger(cfg, stderr)
+	log, logFile := logger(cfg, stderr)
+	defer logFile.Close()
 
 	// Everything that can fail, fails here — before a socket is held or a
 	// passing arrives. A relay that starts halfway is worse than one that

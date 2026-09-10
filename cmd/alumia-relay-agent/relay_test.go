@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/lalobeq/alumia-agent-v2/internal/config"
 	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 	"github.com/lalobeq/alumia-agent-v2/internal/store"
+	"gopkg.in/natefinch/lumberjack.v2"
 )
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -506,4 +508,120 @@ func freePortFor(t *testing.T) string {
 	}
 	defer ln.Close()
 	return ln.Addr().String()
+}
+
+// The file is what makes a service observable, so it has to get everything —
+// and a console, when there is one, has to get it too. Both rather than
+// either: a person in a terminal wants to watch it happen and wants the record
+// afterwards.
+func TestTheLogGoesToTheFileAndTheConsole(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "relay.log")
+
+	cfg := config.Defaults()
+	cfg.Log.File = path
+	cfg.Log.Level = "info"
+
+	var console strings.Builder
+	log, closer := logger(cfg, &console)
+	log.Info("a passing arrived", "chip", "0000041")
+	if err := closer.Close(); err != nil {
+		t.Fatalf("closing the log: %v", err)
+	}
+
+	onDisk, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("the log file was never written: %v", err)
+	}
+	if !strings.Contains(string(onDisk), "a passing arrived") {
+		t.Errorf("the file does not have the line: %q", onDisk)
+	}
+	if !strings.Contains(console.String(), "a passing arrived") {
+		t.Errorf("the console does not have the line: %q", console.String())
+	}
+}
+
+// With no file configured, nothing is created and the console still works —
+// which is `run` in a terminal, and every test in this package.
+func TestWithNoFileNothingIsCreated(t *testing.T) {
+	dir := t.TempDir()
+
+	cfg := config.Defaults()
+	cfg.Log.File = ""
+
+	var console strings.Builder
+	log, closer := logger(cfg, &console)
+	log.Info("hello")
+	if err := closer.Close(); err != nil {
+		t.Errorf("closing a log with no file: %v", err)
+	}
+	if !strings.Contains(console.String(), "hello") {
+		t.Errorf("the console got nothing: %q", console.String())
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("reading the directory: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("%d files appeared with no log.file set", len(entries))
+	}
+}
+
+// The level is honoured on the file as well as the console: a service running
+// at info must not be filling a disk with debug lines nobody asked for.
+func TestTheLevelAppliesToTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.log")
+
+	cfg := config.Defaults()
+	cfg.Log.File = path
+	cfg.Log.Level = "warn"
+
+	log, closer := logger(cfg, io.Discard)
+	log.Info("routine")
+	log.Warn("worth knowing")
+	closer.Close()
+
+	onDisk, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the log: %v", err)
+	}
+	if strings.Contains(string(onDisk), "routine") {
+		t.Errorf("an info line reached a warn-level log: %q", onDisk)
+	}
+	if !strings.Contains(string(onDisk), "worth knowing") {
+		t.Errorf("the warning did not reach the log: %q", onDisk)
+	}
+}
+
+// The rotation settings have to arrive, or a busy race fills a disk. What
+// cannot be checked here is a rotation actually happening on Windows, where
+// renaming a file the process holds open is the hard part.
+func TestTheRotationSettingsAreCarried(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.log")
+
+	cfg := config.Defaults()
+	cfg.Log.File = path
+	if cfg.Log.MaxSizeMB == 0 || cfg.Log.Keep == 0 {
+		t.Fatalf("the defaults are zero, so this test proves nothing: %+v", cfg.Log)
+	}
+
+	_, closer := logger(cfg, io.Discard)
+	defer closer.Close()
+
+	rotating, ok := closer.(*lumberjack.Logger)
+	if !ok {
+		t.Fatalf("the closer is %T, not the rotating writer", closer)
+	}
+	if rotating.MaxSize != cfg.Log.MaxSizeMB {
+		t.Errorf("max size %d, want %d", rotating.MaxSize, cfg.Log.MaxSizeMB)
+	}
+	if rotating.MaxBackups != cfg.Log.Keep {
+		t.Errorf("keep %d, want %d", rotating.MaxBackups, cfg.Log.Keep)
+	}
+	// Age is deliberately not set: a quiet season would delete the record of
+	// the last race that mattered, and size and count already bound it.
+	if rotating.MaxAge != 0 {
+		t.Errorf("MaxAge is %d; logs would be deleted by age", rotating.MaxAge)
+	}
 }

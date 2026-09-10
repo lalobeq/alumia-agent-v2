@@ -360,13 +360,64 @@ upload.Wake(wake)</code></pre>
     &mdash; the safe direction for a guess like this to be wrong in.
   </p>
 
+  <h3>Logging to a file</h3>
+  <div class="api">
+    <span class="sig">func <b>logger</b>(cfg config.Config, console io.Writer) (*slog.Logger, io.Closer)</span>
+    <p class="role">When <code>log.file</code> is set the file gets everything, and the console
+      gets it too if there is one.</p>
+  </div>
+  <p>
+    Both rather than either: a person in a terminal wants to watch it happening <em>and</em> wants
+    the record afterwards, and a service's copy to stderr costs nothing because nobody is reading
+    it.
+  </p>
+
+  <div class="callout rule">
+    <span class="label"><code>service install</code> refuses without a log file</span>
+    <p>
+      A service has no console. Everything the agent has to say between "started" and "stopped"
+      &mdash; a quarantined passing, a refused batch, an idle disconnect, the reason the board says
+      HOLDING &mdash; would go to a stderr that does not exist. The Event Log carries four entries
+      and is the wrong place for the rest.
+    </p>
+    <p>
+      Refused at install rather than at validate time, because <code>run</code> in a terminal is
+      perfectly usable without one and only an install knows a service is being made. The message
+      shows the setting to add, so nobody has to go and find documentation at a venue.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; rotation renames a file the process holds open</span>
+    <p>
+      Go does not open files with <code>FILE_SHARE_DELETE</code>, so the obvious rotation works on
+      macOS and fails on Windows &mdash; which is the one platform this ships to and the one
+      nothing here can test.
+    </p>
+    <p>
+      So rotation is <code>lumberjack</code>'s rather than ours. A hundred lines of hand-written
+      file-renaming code, unverified on the only system that runs it, is the worse risk; the
+      library has no transitive dependencies and has been run on Windows for a decade. It is the
+      third direct dependency in a project that has been careful to have two, and that is the
+      trade.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>No age limit, deliberately.</b> The log is bounded at roughly
+    <code>max_size_mb × (keep + 1)</code> &mdash; about 60 MB at the defaults. Age is the wrong
+    axis: a quiet season would delete the record of the last race that mattered, while a busy one
+    is already bounded by size and count.
+  </p>
+
   <p class="note">
     <b>None of it is verified.</b> It compiles for windows/amd64 on every <code>make check</code>,
     and that is the whole of the evidence. <code>statusExit</code> and
     <code>startupFailure</code> are functions of their own for exactly this reason &mdash; the
     rules can be tested anywhere, and the halves that ask Windows cannot be. Nothing here checks
     that <code>install</code> actually registers the Event Log source, because off Windows both
-    calls are no-ops and removing one changes nothing observable. Installing and starting it for
+    calls are no-ops and removing one changes nothing observable, and nothing has watched a log
+    file rotate on Windows, which is the case the library was chosen for. Installing and starting it for
     real is <span class="tag planned">part 4</span>, in CI.
   </p>
 </section>

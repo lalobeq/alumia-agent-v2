@@ -158,7 +158,8 @@ func TestInstallStoresAnAbsolutePath(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "alumia.toml")
-	writeFile(t, path, goodConfig(t))
+	// With a log file, or the newer refusal fires before the path is reported.
+	writeFile(t, path, goodConfig(t)+"\n[log]\nfile = \"relay.log\"\n")
 
 	// Run from inside the directory, so a path that was not resolved would
 	// still find the file and every other assertion would pass.
@@ -328,5 +329,50 @@ func TestRegisteringTheSourceIsANoOpOffWindows(t *testing.T) {
 	}
 	if r, _ := eventLogReporter("whatever"); r != nil {
 		t.Errorf("a reporter was produced on %s", runtime.GOOS)
+	}
+}
+
+// A service with no log file is a program nobody can debug: no console, so
+// everything between "started" and "stopped" goes to a stderr that does not
+// exist. Refused at install rather than at validate time, because `run` in a
+// terminal is perfectly usable without one and only an install knows a service
+// is being made.
+func TestInstallRefusesAServiceWithNowhereToLog(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "alumia.toml")
+	writeFile(t, path, goodConfig(t)) // no [log] file
+
+	code, _, errs := serviceCmd(t, "install", "-config", path)
+	if code == 0 {
+		t.Fatal("install accepted a service with no log file")
+	}
+	if !strings.Contains(errs, "log.file") {
+		t.Errorf("the refusal does not name the setting: %q", errs)
+	}
+	if !strings.Contains(errs, "no console") {
+		t.Errorf("the refusal does not say why it matters: %q", errs)
+	}
+	// And it shows what to write, because somebody reading this at a venue
+	// should not have to go and find the documentation.
+	if !strings.Contains(errs, "[log]") {
+		t.Errorf("the refusal does not show the setting: %q", errs)
+	}
+}
+
+// And with one, it gets past that check to the platform.
+func TestInstallAcceptsAConfigWithALogFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the refusal below is the non-Windows one")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "alumia.toml")
+	writeFile(t, path, goodConfig(t)+"\n[log]\nfile = \"relay.log\"\n")
+
+	_, _, errs := serviceCmd(t, "install", "-config", path)
+	if strings.Contains(errs, "log.file") {
+		t.Errorf("it still complained about the log file: %q", errs)
+	}
+	if !strings.Contains(errs, "Windows") {
+		t.Errorf("it stopped before reaching the platform: %q", errs)
 	}
 }
