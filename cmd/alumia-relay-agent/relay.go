@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -348,9 +349,19 @@ func (r *relay) prune(ctx context.Context) {
 	defer t.Stop()
 
 	for {
-		if n, err := r.store.Prune(ctx, r.keep); err != nil {
+		n, err := r.store.Prune(ctx, r.keep)
+		switch {
+		// Shutdown arriving mid-DELETE is not a failure, and calling it one
+		// puts an ERROR line at the end of every clean stop — which teaches
+		// whoever reads the log that ERROR lines here are normal. The prune
+		// is a single statement in a single transaction: it either happened
+		// or it did not, and whatever it did not delete this time is deleted
+		// on the next start, which is why prune runs at startup at all.
+		case errors.Is(err, context.Canceled):
+			return
+		case err != nil:
 			r.log.Error("pruning failed", "err", err)
-		} else if n > 0 {
+		case n > 0:
 			r.log.Info("pruned delivered events", "events", n, "olderThan", r.keep)
 		}
 

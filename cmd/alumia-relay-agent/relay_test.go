@@ -542,6 +542,45 @@ func TestTheLogGoesToTheFileAndTheConsole(t *testing.T) {
 	}
 }
 
+// CI found this on 10 Sep and this machine never has: a prune interrupted by
+// shutdown logged ERROR "pruning failed: context canceled". On macOS the
+// startup prune of a small database always finished before the signal, so the
+// window never opened; on a loaded runner under -race it did. A clean stop
+// that ends in an ERROR line is how a log stops being read.
+func TestShutdownDuringAPruneIsNotAnError(t *testing.T) {
+	web, _ := webServer(t, http.StatusOK)
+	cfg := testConfig(t, web.URL)
+	// Port 0, not the default 8090. assemble binds the status page, and a
+	// port already in use logs an ERROR of its own — which this test would
+	// then read as the failure it is looking for.
+	cfg.Status.Listen = "127.0.0.1:0"
+
+	var logged bytes.Buffer
+	r, err := assemble(cfg, slogTo(&logged))
+	if err != nil {
+		t.Fatalf("assemble: %v", err)
+	}
+	defer r.store.Close()
+
+	// Cancelled before prune is entered, so the very first Prune fails this
+	// way every time rather than when the scheduler happens to allow it.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	done := make(chan struct{})
+	go func() { r.prune(ctx); close(done) }()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("prune did not return on a cancelled context")
+	}
+
+	if strings.Contains(logged.String(), "level=ERROR") {
+		t.Errorf("a cancelled prune logged an error:\n%s", logged.String())
+	}
+}
+
 // deadHandle is a writer that is not there: every write fails, the way
 // os.Stderr does in a process the Service Control Manager started. It counts
 // its writes so a test can prove it was actually reached — a test that fails
