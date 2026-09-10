@@ -428,9 +428,10 @@ CREATE INDEX events_undelivered
   </p>
   <p class="note">
     Nothing calls <code>Release</code> yet. The operator&rsquo;s route to it is the status page in
-    <span class="tag planned">Phase 6</span>. It exists now because reversibility is half of what
-    makes quarantine something other than a delete, and a reversal that has never been written is
-    not one.
+    <span class="tag stub">still nothing</span> — Phase 6 shipped the status page and it has no
+    release control, so the operator's route is a SQL client. <code>Release</code> exists because
+    reversibility is half of what makes quarantine something other than a delete, and a reversal
+    that has never been written is not one.
   </p>
 </section>
 
@@ -601,8 +602,8 @@ CREATE INDEX events_undelivered
   <ul class="plain">
     <li><b>Three error paths in <code>Append</code> are untested.</b> Preparing, executing and
         committing can all fail after a transaction has begun, and forcing that needs fault
-        injection at the driver. The crash test in <span class="tag planned">part 6</span> is where
-        that behaviour is actually exercised.</li>
+        injection at the driver. The crash test is where that behaviour is actually exercised,
+        by killing the writer mid-write rather than by simulating the failure.</li>
     <li><b>Durability is untested and untestable here.</b> Only a power cut distinguishes
         <code>synchronous=FULL</code> from <code>OFF</code>, and no test in this project removes
         power from a machine.</li>
@@ -613,9 +614,9 @@ CREATE INDEX events_undelivered
         this project.</li>
     <li><b>Quarantined events are never pruned either, and nothing calls <code>Release</code>.</b>
         Keeping them is correct — the event nobody could deliver is the one worth looking at — but
-        it means they accumulate for the life of the outbox with no route out except a person, and
-        that person has no interface until the status page in
-        <span class="tag planned">Phase 6</span>.</li>
+        it means they accumulate for the life of the outbox with no route out except a person —
+        and that person still has no interface. The status page shows the count and does not act
+        on it; <code>Release</code> has no caller outside its tests.</li>
     <li><b>The migration ladder&rsquo;s failure paths are untested.</b> Begin, Exec and Commit can
         each fail partway up the ladder, and the claim that a rung either happened and was recorded
         or did neither rests on SQLite&rsquo;s transactions rather than on any test here. Same

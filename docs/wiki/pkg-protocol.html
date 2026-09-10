@@ -556,8 +556,8 @@
         a passing, so none is written; the watchdog in Phase&nbsp;2 may want <code>Ping</code>.</li>
     <li><b>The bound is per-message, not per-connection.</b> Filler, a terminator, repeated forever
         is an unbounded sequence of individually legal messages. Framing cannot tell that from a
-        busy race — only silence can, and the idle watchdog is
-        <span class="tag planned">Phase 2</span>.</li>
+        busy race — only silence can, which is why the bound lives in the idle watchdog in
+        <a href="pkg-listener.html"><code>listener</code></a> rather than here.</li>
   </ul>
 </section>
 

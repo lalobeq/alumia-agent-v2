@@ -70,8 +70,10 @@
 <section>
   <h2>Where the code is today</h2>
   <p class="note">
-    This wiki describes both what exists and the shape the rest is being built towards. Everything
-    is tagged, so a reader can tell the two apart at a glance.
+    All 53 parts are written and all seven gates are passed, so nothing in this table is a plan any
+    more. What is still tagged is the difference between <em>written</em> and <em>observed</em>:
+    since 10 Sep 2026 the program has been installed, started, watched and stopped as a service on
+    a real Windows runner in CI, but it has never met a MYLAPS decoder.
   </p>
   <div class="scroll">
   <table>
@@ -86,10 +88,11 @@
       </tr>
       <tr>
         <td class="k">cmd/alumia-relay-agent</td>
-        <td class="nowrap"><span class="tag wip">In progress</span></td>
-        <td><code>run</code> and <code>validate</code>, the <code>-config</code> flag, the exit
-            codes and the stream split. <code>run</code> waits for a stop signal; there is no relay
-            behind it yet.</td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
+        <td>The whole assembly: <code>run</code>, <code>validate</code>, <code>reconcile</code> and
+            the <code>service</code> verbs. Listener into outbox into uploader, a loopback status
+            page, an optional health ping, a rotating log file, and start-up failures reported to
+            the Windows Event Log.</td>
       </tr>
       <tr>
         <td class="k">internal/protocol</td>
@@ -116,20 +119,35 @@
       </tr>
       <tr>
         <td class="k">internal/upload</td>
-        <td class="nowrap"><span class="tag wip">In progress</span></td>
-        <td>Phase 4. The payload shape: the outbox identity so the server can dedupe, the
-            vendor&rsquo;s record keys unrenamed, and no race identity — the server knows which
-            event is live. Batching, retries and quarantine are still ahead.</td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
+        <td>Phase 4. The payload shape — the outbox identity so the server can dedupe, the
+            vendor&rsquo;s record keys unrenamed — then batching, retry with full jitter, and a
+            refusal bisected down to the one event that caused it. <code>ErrRejected</code> is
+            about the data and quarantines; <code>ErrMisconfigured</code> is about the agent and
+            never does.</td>
       </tr>
       <tr>
         <td class="k">status page</td>
-        <td class="nowrap"><span class="tag planned">Planned</span></td>
-        <td>Served over HTTP on loopback so a human can see the thing is working.</td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
+        <td>Phase 6. One word on loopback — OK, HOLDING, SILENT, FAILING — and what to do about
+            it. A non-loopback listen needs <code>status.open</code>, which is permission rather
+            than an address.</td>
+      </tr>
+      <tr>
+        <td class="k">cmd/devserver, cmd/fakefeed</td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
+        <td>The two ends, so the middle can be broken on purpose: an ingestion double stricter than
+            the real server with faults on demand and a live board, and a scripted race that plays
+            Timing &amp; Scoring and can garble, split, duplicate, drop or half-close.</td>
       </tr>
       <tr>
         <td class="k">service wrapper</td>
-        <td class="nowrap"><span class="tag planned">Planned</span></td>
-        <td>Phase 7. Install, start, verify, stop, remove — as a Windows service.</td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
+        <td>Phase 7. <code>install</code>, <code>start</code>, <code>stop</code>,
+            <code>remove</code>, <code>status</code>. Exercised on a Windows runner in CI: it
+            installs, the Service Control Manager starts it, the status page answers as that
+            configuration&rsquo;s agent, the log file and Event Log both have entries, and stop
+            leaves the page silent.</td>
       </tr>
     </tbody>
   </table>

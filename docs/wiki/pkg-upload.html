@@ -169,8 +169,8 @@
     <span class="label">Trap · a failed send must stop the drain, not repeat it</span>
     <p>
       If the server is unreachable every send fails, and a drain that kept trying would burn a core
-      doing it. It stops and falls back to the interval, which is a crude backoff until
-      <span class="tag planned">part 3</span> brings a real one.
+      doing it. It stops and falls back to the interval; the real backoff, bounded and jittered,
+      is in <code>Send</code> below.
     </p>
     <p>
       Nothing is marked when a send fails, so every event is still queued and the next drain
@@ -440,8 +440,8 @@
     <li><b>The server names no ids.</b> Bisection exists because a refusal carries nothing but a
         status. A per-item response would be one request instead of log₂(n) and would carry a real
         reason — worth defining when <code>devserver</code> exists
-        (<span class="tag planned">part 5</span>). It cannot replace bisection: anything refusing
-        the request before the handler runs answers with no such body.</li>
+        — <code>devserver</code> now exists and could carry one. It cannot replace bisection:
+        anything refusing the request before the handler runs answers with no such body.</li>
     <li><b>Thirty seconds is a guess.</b> Long enough that a broken validator shows up as a
         growing backlog rather than an emptied race, short enough that one genuinely poisoned
         passing is out of the way inside a minute. Nothing has measured which end of that it should
@@ -451,9 +451,9 @@
         unrecognised status is never quarantined — and writing
         <a href="pkg-devserver.html">devserver</a> has already moved 409 off it, which is the kind
         of correction only a second implementation produces.</li>
-    <li><b>A server to talk to.</b> <span class="tag planned">parts 5&ndash;7</span> The
-        <code>devserver</code> ingestion double and live board, a <code>fakefeed</code> scripted
-        race, and breaking it while it runs.</li>
+    <li><b>A real server to talk to.</b> <code>devserver</code> and <code>fakefeed</code> exist
+        and the loop has been broken and watched recover, but every server this package has ever
+        met was written in this repository. The venue's own endpoint is still unmet.</li>
     <li><b>No version field, on purpose.</b> The server does not exist, so a negotiation nobody has
         specified would be invention. The struct is small and cheap to change instead.</li>
   </ul>

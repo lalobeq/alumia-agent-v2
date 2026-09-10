@@ -232,6 +232,27 @@ upload.Wake(wake)</code></pre>
     would never reclaim anything. A failure there is logged, not returned: running out of disk
     eventually is bad, and stopping the relay because a <code>DELETE</code> failed is worse.
   </p>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a cancelled prune is not a failed one</span>
+    <p>
+      Shutdown can land while the <code>DELETE</code> is in flight, and <code>store.Prune</code>
+      then returns <code>context.Canceled</code>. Reported as a failure &mdash; which it was until
+      10 Sep 2026 &mdash; every clean stop ends with an <code>ERROR</code> line, and a log that
+      cries wolf on every normal shutdown is a log that stops being read. For a service that
+      matters more than it sounds: the file is the only thing anyone can judge it by afterwards.
+    </p>
+    <p>
+      Safe to ignore because the prune is one statement in one transaction: it happened or it did
+      not, and whatever it did not delete this time is deleted at the next start &mdash; which is
+      why it runs at startup at all.
+    </p>
+    <p>
+      It survived 82 commits because on macOS the startup prune of a small database always
+      finished before the signal arrived. A Linux CI runner under <code>-race</code> was the first
+      machine slow enough to open the window.
+    </p>
+  </div>
 </section>
 
 <section>
@@ -363,14 +384,44 @@ upload.Wake(wake)</code></pre>
   <h3>Logging to a file</h3>
   <div class="api">
     <span class="sig">func <b>logger</b>(cfg config.Config, console io.Writer) (*slog.Logger, io.Closer)</span>
+    <span class="sig">type <b>logWriter</b> struct{ record, console io.Writer }</span>
+    <span class="sig">func (w logWriter) <b>Write</b>(p []byte) (int, error)</span>
     <p class="role">When <code>log.file</code> is set the file gets everything, and the console
       gets it too if there is one.</p>
   </div>
   <p>
     Both rather than either: a person in a terminal wants to watch it happening <em>and</em> wants
-    the record afterwards, and a service's copy to stderr costs nothing because nobody is reading
-    it.
+    the record afterwards. Which of the two is allowed to <em>fail</em> is the whole of it, and it
+    took running on Windows to find out.
   </p>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; io.MultiWriter is ordered, and returns on the first error</span>
+    <p>
+      This was <code>io.MultiWriter(console, rotating)</code> until 10 Sep 2026, when the first CI
+      run that ever started this program as a Windows service found it produced no log file at all
+      &mdash; not an empty one, none.
+    </p>
+    <p>
+      A service has no console, and its stderr is not a sink that discards: it is an invalid handle
+      that <em>fails</em> on every write. <code>MultiWriter</code> stops at the first writer that
+      errors, so the file never received a byte; <code>lumberjack</code> creates the file on its
+      first write, so there was not even an empty one to notice; and <code>slog</code> discards a
+      handler's write error, so nothing anywhere complained.
+    </p>
+    <p>
+      <code>logWriter</code> does not rely on ordering to fix that. The console cannot stop the
+      record whatever it does and whatever order they are in, and a third destination added later
+      cannot either. The error returned is the record's, because the record is the thing that must
+      survive &mdash; a console that has gone away is not a fact worth propagating, and there is
+      nowhere to propagate it to.
+    </p>
+    <p>
+      Its regression test gives <code>logger</code> a console that always fails. With the old
+      chain restored, the four log tests that already existed all still pass: they were never
+      wrong, they were untestable on a machine where stderr always works.
+    </p>
+  </div>
 
   <div class="callout rule">
     <span class="label"><code>service install</code> refuses without a log file</span>
@@ -411,14 +462,17 @@ upload.Wake(wake)</code></pre>
   </p>
 
   <p class="note">
-    <b>None of it is verified.</b> It compiles for windows/amd64 on every <code>make check</code>,
-    and that is the whole of the evidence. <code>statusExit</code> and
-    <code>startupFailure</code> are functions of their own for exactly this reason &mdash; the
-    rules can be tested anywhere, and the halves that ask Windows cannot be. Nothing here checks
-    that <code>install</code> actually registers the Event Log source, because off Windows both
-    calls are no-ops and removing one changes nothing observable, and nothing has watched a log
-    file rotate on Windows, which is the case the library was chosen for. Installing and starting it for
-    real is <span class="tag planned">part 4</span>, in CI.
+    <b>What is verified, and what still is not.</b> A CI job on a Windows runner installs the
+    service, starts it, asks the status page, reads the log file and the Event Log, stops it and
+    removes it &mdash; so installing, starting, binding, logging to a file with no console,
+    registering the Event Log source, writing to it, stopping and removing are all observed rather
+    than argued. <code>statusExit</code> and <code>startupFailure</code> remain functions of their
+    own, because a rule that can be tested anywhere should be.
+    <br><br>
+    Not verified: <b>nothing has yet watched a log file rotate on Windows</b>, which is the case
+    the library was chosen for &mdash; the CI service writes two lines and stops. Nor has a service
+    been asked to stop while connections are still draining, which is what <code>StopPending</code>
+    and its increasing checkpoint exist for; CI stops an idle one.
   </p>
 </section>
 
@@ -640,10 +694,10 @@ upload.Wake(wake)</code></pre>
 </section>
 
 <section>
-  <h2>Where it is going</h2>
+  <h2>The shape of the command line</h2>
   <p class="note">
-    <span class="tag planned">Planned</span> — the subcommand shape above exists; the rest of
-    this section does not. It is written down so it can be argued with before it is typed.
+    Written before any of it was typed, so it could be argued with first; kept because the
+    reasoning is still the reasoning. All of it exists now.
   </p>
 
   <h3>One binary, several subcommands</h3>
@@ -714,10 +768,10 @@ upload.Wake(wake)</code></pre>
       builds.
     </p>
     <p>
-      <span class="tag planned">planned</span> the second-signal path cannot be exercised yet.
-      Shutdown is instantaneous while there is nothing to drain, so there is no window in which a
-      second Ctrl+C could arrive. It is structure without a test until Phase&nbsp;3 gives shutdown
-      something to do.
+      <span class="tag stub">untested</span> the second-signal path still has no test. There is
+      now something to drain, so the window is real — but provoking it means sending a second
+      signal inside a shutdown that is racing to finish, and no test does. It is structure that
+      compiles and has never been taken.
     </p>
   </div>
 
@@ -731,10 +785,15 @@ upload.Wake(wake)</code></pre>
     than about a Mac.
   </p>
   <p class="note">
-    <code>run</code> is never invoked by CI: it blocks until a signal and would hang the job. The
-    signal path is still demonstrated only on macOS, and <code>syscall.SIGTERM</code> compiles on
-    Windows without ever being delivered there — so that half stays
-    <span class="tag planned">Phase 7</span>.
+    <code>run</code> in the foreground is never invoked by CI: it blocks until a signal and would
+    hang the job. So the <em>signal</em> path is still demonstrated only on macOS, and
+    <code>syscall.SIGTERM</code> compiles on Windows without ever being delivered there.
+    <br><br>
+    What CI does now exercise on Windows is the other lifecycle owner: since 10 Sep 2026 the
+    <code>windows-service</code> job installs the service, lets the Service Control Manager start
+    it, watches it bind and answer, and stops it through the SCM. That is the path that matters at
+    a venue — a service is stopped by Windows, not by Ctrl+C — but it is a different path from the
+    signal handler, and this note is about the signal handler.
   </p>
 </section>
 

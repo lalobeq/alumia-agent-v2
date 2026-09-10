@@ -22,38 +22,47 @@
     <span><b>Developed on</b> macOS</span>
     <span><b>Module</b> github.com/lalobeq/alumia-agent-v2</span>
     <span><b>Binary</b> alumia-relay-agent</span>
-    <span><b>Updated</b> 9 Sep 2026</span>
+    <span><b>Updated</b> 10 Sep 2026</span>
     <a href="../wiki/index.html" class="out">Wiki &mdash; what the program is now &rarr;</a>
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>52 of 53 parts · Phase 7 of 7</span></div>
-    <div class="bar lg"><i style="width:83%"></i></div>
+    <div class="row"><b>Overall</b><span>53 of 53 parts · all seven gates passed</span></div>
+    <div class="bar lg"><i style="width:100%"></i></div>
   </div>
 </header>
 
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 7 · part 53 — CI: install, start, ask the page whether it really bound, stop, remove</h3>
+    <h3>Phase 7 · part 53 — done. The program has run on Windows.</h3>
     <p>
-      <b>A service can now be watched.</b> <code>log.file</code>, parsed since Phase 0 and wired to
-      nothing, is the file a service writes everything to — and <code>service install</code>
-      refuses without one, because a Windows service has no console and everything between
-      "started" and "stopped" would go nowhere.
+      <b>Every gate is passed.</b> The last one asked for the only thing this project could not
+      argue its way to: <em>install, start, verify it works, stop, remove — on the real operating
+      system.</em> A CI job on a Windows runner now does exactly that, in eleven steps that are
+      each an assertion rather than a ceremony, and on 10 Sep 2026 it went green.
     </p>
     <p>
-      Rotation is a library's rather than ours, which is a change of mind worth recording:
-      rotating renames a file the process holds open, Go does not open files with
-      FILE_SHARE_DELETE, and the obvious implementation works on macOS and fails on Windows. That
-      is the one platform this ships to and the one nothing here can test.
+      The evidence, rather than the checkmarks. The Service Control Manager started the binary; it
+      read the configuration it was installed with, bound its listener and its status port, and
+      answered <code>/api/status</code> as <code>ci-windows-service</code> — a service started with
+      the wrong config would answer, and answer as somebody else. It wrote
+      <code>C:\alumia-ci\relay.log</code> with no console anywhere. Windows holds an entry from
+      it: <code>Id 2 · Information · relaying, listening on 127.0.0.1:3097</code>. Stop reached
+      stopped and the page went quiet with it. Remove left
+      <code>The specified service does not exist as an installed service.</code>
     </p>
     <p>
-      <b>What is left is the only part that produces evidence.</b> Everything in this phase
-      compiles for windows/amd64 and nothing has ever run there. The last part installs the
-      service on a real Windows runner, starts it, asks the status page whether it actually bound,
-      stops it and removes it — which is the first thing this project will have that is not an
-      argument.
+      <b>The first two runs failed, and that is the part worth keeping.</b> Run one found that a
+      service produced no log file at all — not an empty one, none. Run two found that a clean
+      shutdown ended with an <code>ERROR</code> line. Neither defect was reachable from the
+      machine this was written on, and neither would have been found by more testing here. They
+      are in the log below, with their mechanisms.
+    </p>
+    <p class="note">
+      What remains is not a part. Three open questions became two, the venue test is still to be
+      run on the venue's own machine with a real exporter, and nothing here has yet seen a MYLAPS
+      decoder.
     </p>
   </div>
 </section>
@@ -199,18 +208,19 @@
     <p class="teaches">Teaches: that long-running systems fail differently from short-running ones.</p>
   </div>
 
-  <div class="phase-block current">
+  <div class="phase-block">
     <div class="phase-head">
-      <span class="n">07</span><h3>Service wrapper</h3><span class="pct">3 / 4</span>
+      <span class="n">07</span><h3>Service wrapper</h3><span class="pct">4 / 4</span>
     </div>
-    <div class="bar"><i style="width:75%"></i></div>
+    <div class="bar"><i style="width:100%"></i></div>
     <p class="gate"><b>Gate:</b> install, start, verify it <em>works</em>, stop, remove — on the
-      real operating system.</p>
+      real operating system.
+      <span class="tag done">passed 10 Sep 2026</span></p>
     <ul class="parts">
-      <li><span class="dot"></span>Service verbs: <code>install</code>, <code>start</code>, <code>stop</code>, <code>uninstall</code>, <code>status</code></li>
+      <li class="done"><span class="dot"></span>Service verbs: <code>install</code>, <code>start</code>, <code>stop</code>, <code>uninstall</code>, <code>status</code></li>
       <li class="done"><span class="dot"></span>Report start-up failure to the Windows Event Log — the only place Windows will show it</li>
       <li class="done"><span class="dot"></span>Log to a rotating file when there is no console</li>
-      <li><span class="dot"></span>CI: install, start, ask the status page whether it really bound, stop, remove</li>
+      <li class="done"><span class="dot"></span>CI: install, start, ask the status page whether it really bound, stop, remove</li>
     </ul>
     <p class="teaches">Teaches: deployment as part of the software, not after it.</p>
   </div>
@@ -224,6 +234,56 @@
   </p>
 
   <div class="decisions">
+
+    <div class="d">
+      <h3>The evidence a Windows test must produce is the CI job's eleven assertions</h3>
+      <p>
+        This was an open question — "I ran it and it seemed fine" is explicitly not evidence, and
+        the list was worth writing before the day rather than on it. The list is now written, and
+        it is executable: not installed and says so; install reports an <em>absolute</em> config
+        path; installed but stopped; started, and it reaches running; the status page answers
+        <em>and answers as this configuration's agent</em>; a non-empty log file at the path it was
+        given; the Event Log source registered and a started entry present; stopped, and the page
+        stops answering; removed, and reported gone.
+      </p>
+      <p>
+        The page check is the one that matters most, because it separates two questions that look
+        like one. <code>service status</code> says what Windows thinks of the <em>process</em>;
+        only the page says whether the <em>agent</em> is working. A service can sit at Running
+        while the agent is FAILING.
+      </p>
+      <p>
+        Two things CI cannot supply, so the venue test is not redundant: a real MYLAPS exporter on
+        the other end of the socket, and a real network between the agent and the web server. The
+        venue test runs this same list, plus those. Its upload endpoint is a dead port on purpose
+        here — the agent must start and keep running with uploads failing, which is HOLDING, and
+        the state a venue with bad internet is in for real.
+      </p>
+      <span class="stamp">10 Sep 2026</span>
+    </div>
+
+    <div class="d">
+      <h3>A service reads its API key from the file, not the environment</h3>
+      <p>
+        <code>config.Secret</code> keeps the key out of the file that gets emailed to support, and
+        <code>ALUMIA_UPLOAD_API_KEY</code> is the route that has been recommended since 25 Aug.
+        Writing the CI gate showed that route does not exist for a service, and the reason is not a
+        CI quirk. The Service Control Manager starts the agent as LocalSystem: it inherits the
+        machine's environment and knows nothing of the session that installed it, so a variable
+        exported in a shell — or set for one step of a build — is a variable the service will never
+        see. It would refuse to start with <code>upload.api_key is required</code>, and the only
+        place that sentence would appear is the Event Log.
+      </p>
+      <p>
+        So for a service there are two supported routes and no third: write <code>api_key</code>
+        in the file and protect the file, or set the variable machine-wide with
+        <code>setx /M</code> so it is part of what services inherit. The environment route remains
+        the recommendation for a foreground run. Both are written next to the key in
+        <code>alumia.example.toml</code>, because the person who hits this will be reading that
+        file and not this page.
+      </p>
+      <span class="stamp">10 Sep 2026</span>
+    </div>
 
     <div class="d">
       <h3>Runs as a Windows service, not a desktop application</h3>
@@ -968,7 +1028,6 @@
   <ul class="q">
     <li><b>What happens to a passing tagged with an unrecognised location?</b> Drop, store anyway, or reject the batch. One of these loses a runner's time.</li>
     <li><b>How many exporters will the venue actually configure?</b> One serving every location is supported and is the current assumption; worth confirming with whoever sets up T&amp;S.</li>
-    <li><b>What evidence will the pre-event test on the real Windows machine produce?</b> "I ran it and it seemed fine" is explicitly not evidence. The list is worth writing now, not on the day.</li>
   </ul>
 </section>
 
@@ -2299,6 +2358,71 @@
           <code>make check</code> cross-compiles the .exe and never rebuilds the host one. Second
           time in this session a stale artefact has reported something false, after the drills ran
           against a binary the source no longer described.
+        </td>
+      </tr>
+      <tr>
+        <td>10 Sep 2026</td>
+        <td>
+          <b>The Phase 7 gate, and the first time this program has run on Windows.</b> A CI job
+          installs the service on a Windows runner, starts it, asks the status page whether it
+          actually bound, reads the log file and the Event Log, stops it and removes it. Eleven
+          steps, each an assertion. It is green.
+          <br><br>
+          <b>It was green on the third attempt, and the two failures are the point of the exercise.</b>
+          Before the first push, <code>origin/main</code> was 82 commits behind: everything from
+          the protocol package to the soak had been written, committed and never pushed, so CI had
+          not seen a line of it since Phase 0. The existing Windows job — which runs the
+          <code>.exe</code> on a real runner and has been in the workflow the whole time — had
+          never run against any of it either. Every green result reported until then came from
+          <code>make check</code> on a Mac.
+          <br><br>
+          <b>Run one: a service wrote no log file at all.</b> Not an empty one — none.
+          <code>logger</code> combined the console and the file with an <code>io.MultiWriter</code>,
+          which is ordered and returns on the first error. A service has no console: stderr is not a
+          sink that discards, it is an invalid handle that fails on every write. So the console
+          failed, the chain stopped there, and lumberjack — which creates the file on its first
+          write — never received one. <code>slog</code> discards a handler's write error, so
+          nothing anywhere complained. The comment above that line said a service's copy to stderr
+          "costs nothing because nobody is reading it"; it cost everything.
+          <br><br>
+          <code>logWriter</code> replaces it: the record is written first and the console cannot
+          stop it in any order, and the error returned is the file's. Ordering alone would have
+          fixed the instance; this fixes the class. The regression test gives <code>logger</code> a
+          console that always fails — and with the bug restored, the four existing log tests all
+          still pass. They were never wrong; they were untestable on a machine where stderr always
+          works.
+          <br><br>
+          <b>Run two: a clean shutdown ended with an ERROR line.</b> <code>prune</code> reported
+          every error from <code>store.Prune</code>, including the <code>context.Canceled</code> it
+          gets when the signal lands mid-DELETE. On macOS the startup prune of a small database
+          always finished first, so the window never opened; on a loaded Linux runner under
+          <code>-race</code> it did. An ERROR at the end of every clean stop is how a log stops
+          being read — and for a service the log file is the only thing that can be read
+          afterwards. The prune is one statement in one transaction, so an interrupted one is not a
+          loss: whatever it did not delete is deleted at the next start, which is why prune runs at
+          startup at all.
+          <br><br>
+          The test for it was itself flaky when first written, and was caught before it was
+          committed: <code>assemble</code> binds the status page, the fixture left
+          <code>status.listen</code> at its default 8090, and a port already in use logs an ERROR
+          of its own — which the test would have read as the failure it was hunting. Holding 8090
+          from another process made it fail; pinning the port made it pass with 8090 held. Third
+          time the 8090 default has caused this.
+          <br><br>
+          <b>Both defects are the same species: code whose correctness depended on the development
+          machine's behaviour.</b> stderr that always works. A prune that always finishes first.
+          Neither was an error in reasoning — they were beliefs about the environment that nothing
+          had ever contradicted, because nothing had ever run anywhere else. Writing the job found
+          a third before it ran at all: GitHub's <code>env:</code> sets a variable for the step's
+          process, so a LocalSystem service would never have seen the API key.
+          <br><br>
+          Also closed: the gap recorded on 9 Sep that nothing off Windows can check that
+          <code>install</code> registers the Event Log source, because there both calls are
+          no-ops. The job reads the registry key and the entries, and Windows holds
+          <code>Id 2 · Information · relaying, listening on 127.0.0.1:3097</code>.
+          <br><br>
+          One correction to this page while updating it: the overall progress bar had been stuck at
+          83% since part 44 — the count was being maintained and the bar beside it was not.
         </td>
       </tr>
     </tbody>

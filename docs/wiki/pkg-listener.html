@@ -191,7 +191,7 @@
     <p>
       That duplicate cannot be avoided here, and it is not a bug to fix in this package. It is the
       reason the store derives an event&rsquo;s identity from its content rather than generating one
-      per parse, which is <span class="tag planned">Phase 3</span>.
+      per parse, which is what <a href="pkg-store.html"><code>store</code></a> does.
     </p>
   </div>
 
@@ -445,9 +445,12 @@
 <section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
-    <li><b>The sink goes nowhere.</b> <span class="tag planned">Phase 3</span> It is a parameter,
-        and the tests supply one that succeeds or fails on demand. Until a store exists, "durable"
-        is a promise nothing is keeping.</li>
+    <li><b>The sink is still only a parameter here.</b> The tests supply one that succeeds or
+        fails on demand, and the real one — <code>sink</code> in
+        <a href="pkg-main.html"><code>main</code></a>, which appends to the outbox and returns
+        whatever that returned — is assembled elsewhere. Nothing in this package can tell a
+        durable sink from a lying one, which is the correct division and worth knowing when
+        reading the tests.</li>
     <li><b>Nothing bounds a peer that behaves.</b> A sender that supplies a steady stream of legal
         messages holds its slot indefinitely and should — but nothing distinguishes that from a
         sender doing it to keep everyone else out. The connection cap is the only defence, and it

@@ -213,8 +213,8 @@ listen = ":5000"</code></pre>
             <td class="k">the key itself</td>
             <td>The only route to the real bytes, named to be conspicuous:
                 <code>grep -rn 'Reveal()'</code> is the complete list of places this process can
-                leak the key. <span class="tag planned">planned</span> its one entry, in the
-                Phase&nbsp;4 uploader.</td></tr>
+                leak the key. Its one caller is the uploader, building the
+                <code>Authorization</code> header.</td></tr>
       </tbody>
     </table>
     </div>
@@ -644,9 +644,9 @@ api_key           [not set]</code></pre>
         <code>checkListenAddr</code> and <code>checkHTTPURL</code> directly, never through a
         config file, and <code>status.listen = ""</code> &mdash; which disables the page &mdash;
         is not exercised at all.</li>
-    <li><code>Duration.Std</code> is at 0%, which is not a testing gap: nothing calls it yet.
-        <span class="tag planned">planned</span> its first caller arrives with the listener in
-        Phase&nbsp;2.</li>
+    <li><code>Duration.Std</code> is at 0% and still has no caller. Every consumer reaches for
+        the underlying <code>time.Duration</code> directly, so the method is convenience nobody
+        asked for — a candidate for deletion rather than for a test.</li>
     <li><code>Load</code> at 96% and <code>Redacted</code> at 97% are the
         <code>filepath.Abs</code> error branch and the <code>[[source]] (none)</code> line
         respectively.</li>

@@ -150,7 +150,7 @@
 │   ├── <b>wiki/</b>               <i>this document</i>
 │   └── <b>mylaps-docs/</b>        <i>vendor PDFs — not committed</i>
 ├── <b>bin/</b>                    <i>build output — not committed</i>
-├── <b>.github/workflows/</b>     <i>ci.yml — the two CI jobs</i>
+├── <b>.github/workflows/</b>     <i>ci.yml — the three CI jobs</i>
 ├── Makefile                <i>the checks, and what CI runs</i>
 ├── alumia.example.toml     <i>example config, deliberately incomplete</i>
 ├── go.mod
@@ -188,7 +188,7 @@
       <tr>
         <td class="k"><a href="pkg-config.html">internal/config/config.go</a></td>
         <td class="k">config</td>
-        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
         <td>The whole configuration surface: the struct types the TOML file decodes into, the
             defaults that decide what is optional, loading with environment override and path
             resolution, and validation that reports every problem at once.</td>
@@ -231,13 +231,14 @@
       <tr>
         <td class="k"><a href="pkg-upload.html">internal/upload/</a></td>
         <td class="k">upload</td>
-        <td class="nowrap"><span class="tag wip">In progress</span></td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
         <td>What goes to the web server, and everything about getting it there. The payload
             carries the outbox's content-derived identity so the server can dedupe, the vendor's
             own record keys unrenamed, and no race identity at all. The drain wakes on arrival and
             batches under load; the sender retries what is worth retrying with jittered backoff; a
             refusal is bisected down to the one event that caused it, which is quarantined rather
-            than dropped. Missing: a server to talk to, and a <code>main</code> to wire it up.</td>
+            than dropped. Every server it has met so far was written in this repository; the
+            venue's own endpoint is still unmet.</td>
       </tr>
       <tr>
         <td class="k"><a href="pkg-devserver.html">cmd/devserver/</a></td>
@@ -359,12 +360,22 @@
       </tr>
       <tr>
         <td class="k">.github/workflows/ci.yml</td><td class="nowrap">yes</td>
-        <td>Two jobs. <code>checks</code> runs <code>make check</code> on Linux and uploads the
+        <td>Three jobs. <code>checks</code> runs <code>make check</code> on Linux and uploads the
             cross-compiled <code>.exe</code>; <code>windows</code> downloads that exact artifact
             and executes it on a <code>windows-latest</code> runner — the binary that ships, not
             one built there for the occasion. It asserts on exit codes, on the error messages, on
             <code>store.path</code> resolving to an absolute Windows path, and on the API key
-            appearing nowhere in either stream.</td>
+            appearing nowhere in either stream.
+            <br><br>
+            <code>windows-service</code> is the Phase 7 gate: it installs the service, starts it,
+            asks the status page whether it really bound <em>and answers as this configuration's
+            agent</em>, reads the log file and the Event Log, stops it and confirms the page goes
+            quiet, then removes it. A separate job rather than more steps on the second, because
+            that one is about a configuration file and this one installs software on the machine.
+            Its upload endpoint is a dead port on purpose — the agent must run in HOLDING, which is
+            what a venue with bad internet looks like. A final <code>if: always()</code> step
+            prints the log whatever happened, because a failure in the middle leaves a service
+            running and the log is the only thing that can explain it.</td>
       </tr>
       <tr>
         <td class="k">Makefile</td><td class="nowrap">yes</td>
