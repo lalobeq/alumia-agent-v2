@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to read this codebase — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="reading-guide.html" class="here">Reading guide</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="codemap.html">Code map</a>
+    <a href="pkg-config.html">config</a>
+    <a href="pkg-protocol.html">protocol</a>
+    <a href="protocol-reference.html">V2 reference</a>
+    <a href="pkg-listener.html">listener</a>
+    <a href="pkg-store.html">store</a>
+    <a href="pkg-upload.html">upload</a>
+    <a href="pkg-main.html">main</a>
+    <a href="pkg-devserver.html">devserver</a>
+    <a href="pkg-fakefeed.html">fakefeed</a>
+    <a href="drills.html">drills</a>
+    <a href="glossary.html">Glossary</a>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Guide</p>
+  <h1>How to read this codebase</h1>
+  <p class="lede">
+    A reading order for the whole program, in the order a passing actually travels. Seven sittings,
+    about 7,000 lines, no tests. Each stage says which files, in which order, the question that
+    stage answers, and one thing to look for that is easy to read past.
+  </p>
+  <div class="meta">
+    <span><b>Scope</b> 40 files, 7,044 lines — core logic only</span>
+    <span><b>Order</b> the path of one passing, not the directory listing</span>
+    <span><b>Skipped</b> <code>*_test.go</code>, by request</span>
+  </div>
+</header>
+
+<section>
+  <h2>Before the first file</h2>
+  <p>
+    Two minutes of orientation saves an hour of reading the wrong way round.
+  </p>
+
+  <div class="callout rule">
+    <span class="label">The one rule, and every branch in the program comes back to it</span>
+    <p>
+      <b>Nothing is acknowledged before it is on disk, and nothing is sent from anywhere but the
+      disk.</b> A passing cannot be asked for again — the runner has already gone past and the
+      decoder has moved on.
+    </p>
+    <p>
+      Read it as three obligations: an acknowledgement is a <em>promise about durability</em>, so
+      it cannot be sent from memory; the uploader has <em>no shortcut</em> from the socket to the
+      network; and losing a passing is a different kind of failure from sending one twice — the
+      second is recoverable and the first is not. Whenever a piece of code looks over-careful, this
+      is why.
+    </p>
+  </div>
+
+  <p>
+    Three facts about the shape, so nothing is a surprise:
+  </p>
+  <ul class="plain">
+    <li><b>Timing &amp; Scoring is the TCP client; this agent is the server.</b> The agent binds a
+        port and waits. It never dials the timing system. This inverts the intuition most people
+        bring to "receiving data from a device".</li>
+    <li><b>Dependencies point one way.</b> <code>internal/*</code> never imports <code>cmd/*</code>.
+        <code>protocol</code> does no I/O at all; <code>store</code> knows nothing about HTTP;
+        <code>listener</code> knows nothing about SQLite. Everything is joined in exactly one
+        place, and that place is <code>cmd/alumia-relay-agent/relay.go</code>.</li>
+    <li><b>The comments carry the reasoning.</b> This code was written to be read: most functions
+        explain what failure they prevent and why they are not the obvious shape. The value of this
+        guide is the <em>order</em> and the checkpoints — not a second explanation. Do not skim
+        the comments to get to the code faster; they are the part that is hard to reconstruct.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>The twenty-minute version</h2>
+  <p>
+    If you read nothing else, read these five in this order. They are the spine; everything else is
+    detail hanging off it.
+  </p>
+
+  <div class="api">
+    <span class="sig">internal/listener/conn.go — func (s *session) <b>store</b>(ctx, m protocol.Message) bool</span>
+    <p class="role"><b>The whole program in one function.</b> Parse the records, hand them to the
+      sink, and acknowledge <em>only</em> if the sink returned nil. The comment on the failure
+      branch is the argument for the entire design: no acknowledgement, keep reading, and let the
+      sender hold the passings until the disk comes back.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">cmd/alumia-relay-agent/relay.go — func <b>sink</b>(st *store.Store, wake chan struct{}) listener.Sink</span>
+    <p class="role"><b>The joint.</b> Ten lines of code and a five-line comment about ordering.
+      It appends the batch and returns the error <em>unchanged</em> — and returning it unchanged is what makes the previous function's promise true.
+      Anything that swallowed this error would turn every acknowledgement into a lie, and nothing
+      else in the program would notice.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">internal/store/append.go — func (s *Store) <b>Append</b>(ctx, location, function string, recs []protocol.Record) error</span>
+    <p class="role"><b>Where "durable" is made true.</b> One transaction for the whole batch, so a
+      half-written batch cannot exist. Returning nil here is the fact the acknowledgement reports.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">internal/store/identity.go — func <b>EventID</b>(location, function string, r protocol.Record) string</span>
+    <p class="role"><b>Why sending twice is safe.</b> An event is named by a hash of its content,
+      not by when it arrived — so the same passing stored twice is the same row, and the server can
+      recognise a resend. Read the length-prefixing and ask what a name built by concatenation
+      would collide on.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">internal/upload/uploader.go — func (u *Uploader) <b>drain</b>(ctx) (int, error)</span>
+    <p class="role"><b>The other half of the rule.</b> Claim from the disk, send, mark delivered —
+      in that order, and nowhere is there a path from the listener to the network. Notice that not
+      marking something delivered <em>is</em> the requeue: there is no in-flight state to get stuck
+      in.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Stage 1 · The vocabulary</h2>
+  <p class="note"><b>internal/config/config.go</b> — 557 lines, but skim it. About 15 minutes.</p>
+  <p>
+    Everything downstream takes a piece of this, so read the nouns now and come back for the
+    validation later. Read the type declarations at the top (<code>Source</code>,
+    <code>Store</code>, <code>Upload</code>, <code>Feed</code>, <code>Status</code>,
+    <code>Log</code>, <code>Config</code>) and then <code>Defaults</code>, which is where you learn
+    what is optional and what a venue must supply. Skip <code>Validate</code> and the
+    <code>validate</code> methods on first pass.
+  </p>
+  <p>
+    Two small types deserve a proper look now, because they encode policy rather than data:
+    <code>Duration</code>, which lets the TOML file say <code>"3m"</code>, and <code>Secret</code>,
+    whose <code>String</code> and <code>MarshalText</code> both redact. <code>Reveal()</code> is
+    deliberately ugly so that <code>grep -rn 'Reveal()'</code> is the complete list of places the
+    API key can leave this process. Run it now: three callers, all in
+    <code>cmd/alumia-relay-agent</code> — the uploader's HTTP config, the health ping's, and
+    <code>reconcile</code>. Nothing under <code>internal/</code> can reach the real bytes.
+  </p>
+  <p class="note">
+    <b>Checkpoint.</b> You can say what a minimal working config file contains, and why the API key
+    is the one setting that is <em>not</em> normally in it.
+    <a href="pkg-config.html">Package page &rarr;</a>
+  </p>
+</section>
+
+<section>
+  <h2>Stage 2 · The wire</h2>
+  <p class="note"><b>internal/protocol/</b> — 449 lines, in this order. About 40 minutes.</p>
+  <ol class="steps">
+    <li><b>framing.go</b> — where one message ends. <code>ScanMessages</code> is a
+        <code>bufio.SplitFunc</code>: it finds the <code>@$</code> terminator and nothing else.
+        Note <code>MaxMessageSize</code> and ask what an attacker — or a broken exporter — could do
+        without it.</li>
+    <li><b>parse.go</b> — <code>ParseMessage</code> splits the envelope
+        (<code>SourceName@Function[@Data]</code>), <code>ParseRecord</code> splits
+        <code>key=value|key=value</code>. Records are read <em>by key name</em>, never by position.
+        Find the sentence in the comments that says why.</li>
+    <li><b>encode.go</b> — the replies. <code>AckPong</code>, <code>AckPing</code>,
+        <code>AckPassing</code>, <code>AckMarker</code>. <code>CheckName</code> and the
+        <code>structural</code> constant are the interesting part.</li>
+    <li><b>severity.go</b> — <code>Fatal</code>, <code>Malformed</code>, <code>Unsupported</code>.
+        A taxonomy organised by <em>how much damage a failure does</em>: the connection, one
+        message, or nothing.</li>
+  </ol>
+
+  <div class="callout trap">
+    <span class="label">The thing to notice · there is no escaping anywhere in this format</span>
+    <p>
+      <code>@</code>, <code>|</code> and <code>=</code> separate fields, and the vendor's format
+      offers no way to quote them. A value containing one cannot be represented at all. That is why
+      encoding <em>validates and refuses</em> rather than escaping, and it is the reason
+      <code>AckPassing</code> can return an error — an unacknowledgeable message number is a real
+      case, handled two stages later.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>Checkpoint.</b> You can hand-write a Passing message and its acknowledgement, and say what
+    <code>AckPong@Version2.1</code> does that a bare <code>AckPong</code> does not.
+    <a href="pkg-protocol.html">Package page &rarr;</a> ·
+    <a href="protocol-reference.html">V2 reference &rarr;</a>
+  </p>
+</section>
+
+<section>
+  <h2>Stage 3 · The socket</h2>
+  <p class="note"><b>internal/listener/</b> — 462 lines, in this order. About 45 minutes.</p>
+  <ol class="steps">
+    <li><b>listener.go</b> — <code>Bind</code> takes every configured source and opens all of them
+        or none. Then <code>Serve</code> and <code>accept</code>: one goroutine per connection,
+        under <code>MaxConnections</code>. <code>nextDelay</code> handles a temporary accept
+        failure without spinning.</li>
+    <li><b>conn.go</b> — the session. <code>Handle</code> builds the per-connection loop;
+        <code>dispatch</code> routes by function; <code>store</code> is the function from the
+        twenty-minute list; <code>reply</code> writes under its own deadline; and
+        <code>survivable</code> turns a protocol severity into "keep this connection or drop it".
+        <b>Read this file twice.</b></li>
+    <li><b>idle.go</b> — 33 lines. <code>idleConn</code> wraps the connection so every
+        <code>Read</code> re-arms a deadline. Silence, not inactivity, is what ends a connection.</li>
+  </ol>
+
+  <div class="callout trap">
+    <span class="label">The thing to notice · the duplicate this design accepts on purpose</span>
+    <p>
+      Read the comment above <code>reply</code>. If the store succeeds and the <em>write of the
+      acknowledgement</em> then fails, the passings are on disk and the sender does not know it —
+      so it will send them again. That duplicate cannot be prevented here, at any cost. It is
+      handed to the next stage instead, which is why events are named by their content.
+    </p>
+    <p>
+      This is the shape of the whole program's error handling: decide which failures to prevent and
+      which to make harmless, rather than trying to prevent all of them.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>Checkpoint.</b> You can answer: what happens to a passing if the disk is full? Trace it from
+    <code>store</code> through the sink's error, the missing acknowledgement, and the sender's
+    ten-message window.
+    <a href="pkg-listener.html">Package page &rarr;</a>
+  </p>
+</section>
+
+<section>
+  <h2>Stage 4 · The disk</h2>
+  <p class="note"><b>internal/store/</b> — 809 lines, in this order. About an hour.</p>
+  <ol class="steps">
+    <li><b>store.go</b> — start with the <code>pragmas</code> and <code>migrations</code> slices at
+        the top; they are the durability argument in about forty lines. Then <code>Open</code>,
+        <code>dsn</code> and <code>migrate</code>. The migration ladder is keyed on
+        <code>PRAGMA user_version</code> — the comments explain why
+        <code>CREATE TABLE IF NOT EXISTS</code> is not a migration.</li>
+    <li><b>identity.go</b> — <code>EventID</code>. Short, and the most consequential decision in
+        the package.</li>
+    <li><b>append.go</b> — <code>Append</code>, one transaction. <code>canonical</code> is how a
+        record is turned into stable bytes.</li>
+    <li><b>deliver.go</b> — <code>Claim</code> and <code>MarkDelivered</code>, the pair that makes
+        delivery restartable. There is no "claimed" or "in flight" column: look for what plays that
+        role instead.</li>
+    <li><b>retention.go</b> — <code>Prune</code>. Note what it refuses to delete, and that the
+        refusal is in the SQL rather than in the caller.</li>
+    <li><b>quarantine.go</b> — an event that can never be delivered, taken out of the queue but
+        left on disk. <code>Quarantine</code>, <code>Release</code>, <code>Quarantines</code>,
+        <code>truncate</code>.</li>
+    <li><b>reconcile.go</b> — <code>IDsSince</code> and <code>Requeue</code>, for the after-the-race
+        question "did everything get through?"</li>
+  </ol>
+
+  <div class="callout trap">
+    <span class="label">The thing to notice · not marking something delivered is the requeue</span>
+    <p>
+      Compare <code>Claim</code> and <code>MarkDelivered</code> and notice what is missing: no
+      lease, no status column, no timeout to expire. An event is undelivered until
+      <code>delivered_at</code> is set. If the process dies between claiming and marking, the next
+      <code>Claim</code> returns the same rows — no recovery code required, because there is no
+      state to recover.
+    </p>
+    <p>
+      This is where at-least-once delivery actually comes from. Every other approach needs a
+      cleanup path that only runs after a crash, which is the code least likely to be correct.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>Checkpoint.</b> You can say what survives <code>kill -9</code> between
+    <code>Append</code> returning and the acknowledgement being written — and what does not.
+    <a href="pkg-store.html">Package page &rarr;</a>
+  </p>
+</section>
+
+<section>
+  <h2>Stage 5 · Getting it out</h2>
+  <p class="note"><b>internal/upload/</b> — 684 lines, in this order. About an hour.</p>
+  <ol class="steps">
+    <li><b>payload.go</b> — what actually goes to the server. <code>NewPayload</code> returns the
+        payload <em>and</em> a list of <code>Bad</code> events it could not read, which is a signature
+        worth pausing on: unreadable rows are a normal outcome, not an error.</li>
+    <li><b>http.go</b> — read the two sentinel errors first. <code>ErrRejected</code> is about the
+        <em>data</em>; <code>ErrMisconfigured</code> is about the <em>agent</em>. That distinction
+        decides whether a passing gets quarantined or the agent keeps trying, and
+        <code>rejectsContent</code> is the whole policy in one function. Then <code>Send</code>,
+        <code>attempt</code>, <code>pause</code> and <code>backoff</code>.</li>
+    <li><b>uploader.go</b> — the drain loop. <code>Run</code> waits on a wake channel or the
+        interval; <code>drain</code> is the pass; <code>sendBatch</code> handles a refusal by
+        halving the batch until it finds the one event that caused it. Finish with
+        <code>mayQuarantine</code> and <code>quarantine</code>.</li>
+  </ol>
+
+  <div class="callout trap">
+    <span class="label">The thing to notice · why a wrong credential must not quarantine anything</span>
+    <p>
+      A server answering <code>401</code> is refusing the <em>agent</em>. If that were treated as
+      a content problem, the bisection would run, and one event per pass would be quarantined —
+      the whole race would be destroyed by a typo in a config file, one passing at a time, with
+      every individual step looking reasonable. <code>ErrMisconfigured</code> exists to make that
+      impossible.
+    </p>
+    <p>
+      <code>409</code> is on the misconfigured list for a subtler reason worth finding in the
+      comments: frameworks answer <code>409</code> to a duplicate key, and this agent re-sends by
+      design.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>Checkpoint.</b> You can explain why quarantining is rate-limited by a wall clock rather than
+    by a count per pass, and what went wrong when it was a count. (A four-hour soak put 18 of 36
+    events in quarantine in two seconds.)
+    <a href="pkg-upload.html">Package page &rarr;</a>
+  </p>
+</section>
+
+<section>
+  <h2>Stage 6 · The assembly</h2>
+  <p class="note"><b>cmd/alumia-relay-agent/</b> — 2,212 lines, in this order. Two sittings.</p>
+  <p>
+    Everything so far has been a component with no opinion about how it is used. This is where the
+    opinions are.
+  </p>
+  <ol class="steps">
+    <li><b>main.go</b> — <code>run</code> dispatches the subcommands; <code>cmdRun</code> is the
+        one that matters. Read it as a sequence of refusals: load, print the redacted config,
+        validate, build the logger, assemble, and only then serve.</li>
+    <li><b>relay.go</b> — the file to read most carefully in the whole project.
+        <code>logger</code> and <code>logWriter</code>; then <code>assemble</code>, which builds
+        every part in dependency order and closes what it opened if a later step fails; then
+        <code>sink</code>, the joint of the program; then <code>Run</code>, which
+        starts the goroutines and shuts them down in the reverse order; then
+        <code>prune</code>.</li>
+    <li><b>health.go</b> — how a running agent describes itself. The four states —
+        <code>OK</code>, <code>HOLDING</code>, <code>SILENT</code>, <code>FAILING</code> — and
+        <code>view</code>, which turns counters into one word. <code>watchSink</code>,
+        <code>watchHandler</code> and <code>watchSender</code> are decorators: the parts they wrap
+        do not know they are being observed.</li>
+    <li><b>status.go</b> and <b>status.html</b> — the loopback page. Small. Read
+        <code>bindStatus</code>'s failure path: a page that cannot bind must not stop the relay.</li>
+    <li><b>ping.go</b> — the same word, pushed to the server instead of served. The interesting
+        function is <code>sameHost</code>, and the question it answers is "may I send the API key
+        to this URL?"</li>
+    <li><b>reconcile.go</b> — the after-the-race command. <code>difference</code> is a set
+        comparison; everything around it is guards against acting on a bad answer.
+        <code>resendCeiling</code> is the important constant.</li>
+    <li><b>service.go</b>, <b>service_windows.go</b>, <b>service_other.go</b> — the Windows
+        service. Read <code>cmdService</code> for the verb shape, then <code>handler.Execute</code>
+        and <code>drain</code> in the Windows file: the Service Control Manager kills a service
+        that takes too long to stop, so it reports <code>StopPending</code> with an increasing
+        checkpoint while the relay drains.</li>
+    <li><b>eventlog_windows.go</b>, <b>eventlog_other.go</b> — four event ids, for the one window
+        where a service has no console, no log file open and no status page bound.</li>
+  </ol>
+
+  <div class="callout rule">
+    <span class="label">The pattern to carry away · one code path, two lifecycle owners</span>
+    <p>
+      Started by a person, a signal cancels the context. Started by Windows, the Service Control
+      Manager does. <code>Run</code> is identical either way and knows about neither. Two things
+      able to stop the relay would be two things able to stop it halfway.
+    </p>
+    <p>
+      The same pattern appears in the <code>_windows.go</code> / <code>_other.go</code> pairs: the
+      <em>rules</em> (<code>statusExit</code>, <code>startupFailure</code>) are in the
+      platform-independent file so they can be tested anywhere, and only the calls that genuinely
+      need Windows are behind a build tag.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>Checkpoint.</b> You can name every goroutine a running agent has and say what stops each
+    one. <a href="pkg-main.html">Package page &rarr;</a>
+  </p>
+</section>
+
+<section>
+  <h2>Stage 7 · The two ends, so the middle can be broken</h2>
+  <p class="note"><b>cmd/devserver/</b> and <b>cmd/fakefeed/</b> — 1,871 lines. Optional, and the most fun.</p>
+  <p>
+    Neither ships. They exist so the agent can be run against something that can be told to
+    misbehave. Read them when you want to <em>run</em> the program rather than read it — or when
+    you want to see the protocol written a second time by someone deliberately not looking at the
+    first.
+  </p>
+  <ul class="plain">
+    <li><b>devserver</b> — <code>wire.go</code> (the payload types, written independently of
+        <code>internal/upload</code> on purpose), <code>ingest.go</code> (every status code is an
+        instruction to the agent), <code>memory.go</code>, <code>board.go</code> (server-sent
+        events, whole snapshots so that dropping one is safe), <code>fault.go</code> (500, 429,
+        400, slow, hang, 401 — on demand).</li>
+    <li><b>fakefeed</b> — <code>wire.go</code> and <code>race.go</code> (a deterministic race given
+        a seed), <code>feed.go</code> (a window of ten unacknowledged messages, which is what makes
+        an acknowledgement <em>mean</em> something), <code>faults.go</code> (garbage, split,
+        duplicate, drop, half-close, unknown — added to a valid stream, never replacing it).</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Reading it while it runs</h2>
+  <p>
+    Three terminals. This is worth doing after Stage 5 — watching the drain loop recover from a
+    fault teaches more than re-reading it.
+  </p>
+  <div class="scroll">
+<pre><code>make build harness            <i># bin/alumia-relay-agent, bin/devserver, bin/fakefeed</i>
+
+cp alumia.example.toml alumia.toml
+<i># the example is deliberately incomplete; validate names all three problems</i>
+bin/alumia-relay-agent validate -config alumia.toml
+<i># in alumia.toml: set agent_id, point upload.endpoint at</i>
+<i># http://127.0.0.1:8099/v1/passings, and change the source's</i>
+<i># listen from ":5000" to "127.0.0.1:3097" — which is fakefeed's</i>
+<i># default, and avoids port 5000, which macOS itself is using.</i>
+
+<i># both processes read the same variable and must agree: devserver does check</i>
+<i># the bearer token, and generates its own (printed at startup) if this is unset</i>
+export ALUMIA_UPLOAD_API_KEY=dev-local
+
+bin/devserver                 <i># the fake web server + live board on 127.0.0.1:8099</i>
+bin/alumia-relay-agent run -config alumia.toml
+bin/fakefeed -addr 127.0.0.1:3097 -runners 40 -length 60s</code></pre>
+  </div>
+  <p>
+    Open <code>http://127.0.0.1:8099/</code> for the board and
+    <code>http://127.0.0.1:8090/</code> — the agent's own status page — for the one-word answer. Then break things and watch: <code>POST /api/fault</code> on the devserver
+    makes the server refuse, hang or return 500; <code>-faults garbage,drop</code> on the feed
+    corrupts the wire. Kill the agent mid-race and start it again — nothing should be lost, and
+    <code>reconcile</code> will tell you so by comparing identities rather than counts.
+  </p>
+  <p class="note">
+    The drills do all of this without a human: <code>make drill</code>. They are tests, so they are
+    out of scope here, but <a href="drills.html">the drills page</a> describes what each one breaks.
+  </p>
+</section>
+
+<section>
+  <h2>Questions to hold while reading</h2>
+  <p>
+    Not rhetorical. Each has an answer in the code, and finding it is a better test of understanding
+    than any summary.
+  </p>
+  <ul class="plain">
+    <li>Where <em>exactly</em> is the boundary between "we have it" and "we have promised we have
+        it"? How many lines apart are those two events?</li>
+    <li>What happens to a passing that arrives while the SQLite file is locked by a backup tool?</li>
+    <li>Why does the agent never dial Timing &amp; Scoring, even to reconnect?</li>
+    <li>If the same passing is stored twice, where does the second one stop being a problem?</li>
+    <li>What is the difference between an event that is <em>pending</em> and one that is
+        <em>quarantined</em>, in terms of what a human has to do about it?</li>
+    <li>Which single function, if it silently swallowed an error, would break the one rule with
+        nothing else in the program noticing?</li>
+  </ul>
+</section>
+
+<section>
+  <h2>What this guide leaves out</h2>
+  <ul class="plain">
+    <li><b>The tests</b>, by request — but they are where most of the falsification lives, and
+        several of them exist because a plausible-looking implementation passed them for the wrong
+        reason. When a comment says a decision was corrected, the test is usually the record.</li>
+    <li><b>The reasoning behind decisions, and when it changed.</b> That is the
+        <a href="../plan/index.html">build plan</a>: dated, with the failure each choice defends
+        against. This wiki says what the program does; the plan says how it came to.</li>
+    <li><b>The vendor protocol manual.</b> <code>docs/mylaps-docs/</code> is git-ignored vendor
+        material. <a href="protocol-reference.html">The V2 reference page</a> carries what the code
+        depends on.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/reading-guide.html</code> · a reading order, not a summary ·
+  see also <a href="architecture.html">Architecture</a>, <a href="codemap.html">Code map</a> and the
+  <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>
