@@ -21,8 +21,15 @@ DEVBIN := bin/devserver
 FEEDPKG := ./cmd/fakefeed
 FEEDBIN := bin/fakefeed
 
+# The stand-in for the web server, for showing the agent to somebody rather
+# than testing it. Not a second devserver: that one is a double built to be
+# stricter than the real server, and this one is built to be forgiving, because
+# a rejection in front of an audience makes the agent quarantine a runner.
+DEMOPKG := ./cmd/demoserver
+DEMOBIN := bin/demoserver
+
 .DEFAULT_GOAL := check
-.PHONY: help check fmt vet test tidy cross build devserver fakefeed harness drill soak cover fuzz crash-canary clean
+.PHONY: help check fmt vet test tidy cross build devserver fakefeed demoserver harness drill soak cover fuzz crash-canary clean
 
 FUZZTIME ?= 30s
 FUZZPKG  := ./internal/protocol
@@ -38,7 +45,8 @@ help:
 	@echo "build  build for this machine, into $(BIN)"
 	@echo "devserver  build the ingestion double, into $(DEVBIN)"
 	@echo "fakefeed   build the scripted race, into $(FEEDBIN)"
-	@echo "harness    build both halves of the local harness"
+	@echo "demoserver build the stand-in web server, into $(DEMOBIN)"
+	@echo "harness    build all three halves of the local harness"
 	@echo "drill      run the real binaries against each other and break them"
 	@echo "soak       break both ends at random: make soak SOAKTIME=4h"
 	@echo "cover  test coverage, per package"
@@ -93,7 +101,11 @@ fakefeed:
 	@mkdir -p bin
 	go build -o $(FEEDBIN) $(FEEDPKG)
 
-harness: devserver fakefeed
+demoserver:
+	@mkdir -p bin
+	go build -o $(DEMOBIN) $(DEMOPKG)
+
+harness: devserver fakefeed demoserver
 
 # The only tests in this project that run processes rather than packages: three
 # real binaries, real sockets, a real SQLite file, a real signal. They are

@@ -1,0 +1,50 @@
+# A configuration for watching the agent work, on this machine, with nothing
+# real at either end. Not a template for a venue — see alumia.example.toml for
+# that, and the Windows setup guide for a real installation.
+#
+#   make harness build
+#   ALUMIA_UPLOAD_API_KEY=demo bin/demoserver -race "Oslo Marathon" -gun 13:11:00
+#   ALUMIA_UPLOAD_API_KEY=demo bin/alumia-relay-agent run -config demo/alumia.toml
+#   bin/fakefeed -addr 127.0.0.1:3097 -runners 400 -length 5m -claim 2h30m \
+#                -mats START,5KM,10KM,HALF,30KM,FINISH
+#
+# Results   http://127.0.0.1:8099/          what the client would see
+# Agent     http://127.0.0.1:8090/          what the venue would see
+# Presenter http://127.0.0.1:8099/control   cut and restore the connection
+
+agent_id = "oslo-marathon-01"
+
+[[source]]
+name = "start-finish"
+# 3097 rather than the example's 5000, because macOS Control Center owns 5000
+# and this is a file meant to work when you run it.
+listen = "127.0.0.1:3097"
+
+[store]
+# Beside this file, and git-ignored. Delete it between runs to start a fresh
+# race; leave it to watch the agent pick up where it left off.
+path = "outbox.db"
+retention_days = 14
+
+[upload]
+endpoint = "http://127.0.0.1:8099/v1/passings"
+# No api_key here on purpose: export ALUMIA_UPLOAD_API_KEY and both the agent
+# and the server read the same variable, which is what makes them agree.
+
+# Short, so a burst is visible as a burst rather than as a wait.
+batch_max_wait = "300ms"
+
+# The one setting tuned for watching rather than for a venue. The default
+# ceiling is 60s, which is right for a race — a struggling server should not be
+# hammered — but it means that after the connection is restored the page can sit
+# still for a minute while the agent is in backoff, and everyone in the room
+# concludes it is broken. Five seconds makes the recovery visible.
+retry_min = "500ms"
+retry_max = "5s"
+
+[status]
+listen = "127.0.0.1:8090"
+
+[log]
+file = "relay.log"
+level = "info"

@@ -4,3 +4,10 @@ bin/
 *.exe
 .DS_Store
 keymaps.md
+
+# Everything the demo writes when it runs, beside demo/alumia.toml. The config
+# is the only file in that directory worth keeping; the rest is one race.
+demo/outbox.db
+demo/outbox.db-*
+demo/*.log
+demo/*.log.*
