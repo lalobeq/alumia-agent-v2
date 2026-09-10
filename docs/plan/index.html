@@ -2425,6 +2425,40 @@
           83% since part 44 — the count was being maintained and the bar beside it was not.
         </td>
       </tr>
+      <tr>
+        <td>10 Sep 2026</td>
+        <td>
+          Two guides, because the wiki explained every package and never said where to start or how
+          to install the thing.
+          <br><br>
+          <b>A reading order</b> for the whole program, in the order a passing travels rather than
+          the order the directories list: seven stages, each naming its files in sequence, the
+          question that stage answers, one trap that is easy to read past, and a checkpoint. Tests
+          excluded by request, and the page says so rather than implying the codebase is 7,044
+          lines.
+          <br><br>
+          <b>An installation guide for the timing PC</b> — nine steps, each producing something to
+          look at, then the four status words and a troubleshooting table. Writing it turned the
+          LocalSystem environment decision into instructions somebody can follow at a venue, and
+          made the point that has to be made early: <em>Timing &amp; Scoring dials this agent</em>,
+          so the firewall rule is an inbound one.
+          <br><br>
+          Both were checked by running them rather than by rereading them, and both were wrong in
+          ways only that catches. The reading guide claimed <code>devserver</code> ignores the API
+          key — it compares a bearer token in constant time — and omitted that the example config
+          listens on <code>:5000</code> while <code>fakefeed</code> dials 3097, so nothing would
+          have connected. Four line counts were estimates. The Windows guide said the agent does
+          not create parent directories; both the store and lumberjack call
+          <code>os.MkdirAll</code>. Its example configuration is one that has been through
+          <code>validate</code>, not one that looks right.
+          <br><br>
+          The wiki nav had grown to fifteen entries over two rows. The eleven code pages are now
+          one <code>Code</code> menu, built from <code>&lt;details&gt;</code> rather than a script:
+          these pages open straight off the filesystem with no build step, and a menu needing
+          JavaScript is a menu that breaks the first time somebody opens one over a
+          <code>file://</code> URL.
+        </td>
+      </tr>
     </tbody>
   </table>
   </div>

@@ -85,6 +85,40 @@ nav.site a.here { color: var(--accent); font-weight: 650; }
 nav.site .spacer { flex: 1 1 auto; }
 nav.site a.out { font-size: .78rem; }
 
+/* ---- nav: the code pages, grouped ---- */
+/* <details> rather than a script: the wiki opens straight from the filesystem
+   and has no build step, so a menu that needs JavaScript is a menu that breaks
+   the first time someone saves the page or opens it over a file:// URL. */
+nav.site details.menu { position: relative; }
+nav.site details.menu > summary {
+  /* display:block as well as list-style:none — a summary is display:list-item
+     by default, and engines differ over which of the two removes the triangle. */
+  display: block; list-style: none;
+  font-size: .84rem; color: var(--ink-3); cursor: pointer;
+  border-bottom: 1px solid transparent;
+}
+nav.site details.menu > summary::-webkit-details-marker { display: none; }
+nav.site details.menu > summary::marker { content: ""; }
+nav.site details.menu > summary::after { content: "\00a0\25be"; font-size: .68rem; }
+nav.site details.menu > summary:hover { color: var(--ink); }
+nav.site details.menu[open] > summary { color: var(--ink); }
+nav.site details.menu.here > summary { color: var(--accent); font-weight: 650; }
+nav.site details.menu .panel {
+  position: absolute; top: calc(100% + .6rem); left: -.75rem; z-index: 10;
+  display: flex; flex-direction: column; min-width: 11.5rem;
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 6px;
+  padding: .4rem 0; box-shadow: 0 10px 28px rgba(0,0,0,.18);
+}
+nav.site details.menu .panel a {
+  padding: .3rem 1rem; border-bottom: 0; white-space: nowrap; color: var(--ink-2);
+}
+nav.site details.menu .panel a:hover { color: var(--ink); background: var(--panel-2); }
+nav.site details.menu .panel a.here { color: var(--accent); font-weight: 650; }
+nav.site details.menu .panel .group {
+  padding: .5rem 1rem .2rem; font-size: .68rem; text-transform: uppercase;
+  letter-spacing: .07em; color: var(--ink-3); font-weight: 700;
+}
+
 /* ---- page head ---- */
 header.page { border-bottom: 1px solid var(--rule); padding: 3rem 0 1.75rem; margin-bottom: 2.5rem; }
 header.page .kicker {
