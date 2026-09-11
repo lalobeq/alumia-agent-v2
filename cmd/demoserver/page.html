@@ -57,13 +57,28 @@ tbody tr.new{animation:flash 1.1s ease-out}
 @keyframes flash{from{background:rgba(224,138,76,.14)}to{background:transparent}}
 
 .feed{list-style:none;margin:0;padding:0;max-height:36rem;overflow-y:auto}
-.feed li{display:flex;align-items:baseline;gap:.6rem;padding:.6rem .95rem;
+/* Two lines per entry: who, then when. One line was enough until the crossing
+   clock and the delivery lag arrived, at which point six things competed for
+   twenty-one rems and the name — the only flexible one — collapsed to "H. F…".
+   Stacking gives every field room and stops the column width deciding what a
+   person is allowed to read. */
+.feed li{display:flex;flex-direction:column;gap:.2rem;padding:.55rem .95rem;
          border-bottom:1px solid var(--rule);font-size:.85rem}
+.feed .top,.feed .bot{display:flex;align-items:baseline;gap:.5rem}
 .feed li:last-child{border-bottom:0}
 .feed .bib{font-family:var(--mono);color:var(--ink-3);font-size:.78rem;min-width:2.8rem}
-.feed .who{color:var(--ink);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.feed .who{color:var(--ink);flex:1;min-width:0;white-space:nowrap;
+           overflow:hidden;text-overflow:ellipsis}
 .feed .mat{font-size:.68rem;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
-.feed .el{font-family:var(--mono);color:var(--ink-2);font-size:.8rem}
+.feed .el{font-family:var(--mono);color:var(--ink-2);font-size:.8rem;margin-left:auto}
+/* The decoder's own reading — the time the runner actually crossed. Dimmer than
+   the elapsed time because it is the reference, not the result. */
+.feed .clk{font-family:var(--mono);color:var(--ink-3);font-size:.74rem}
+/* Shown only when a passing was slow to arrive, which on a healthy loop is
+   never. When it appears it is the most important thing on the page. */
+.feed .lag{font-family:var(--mono);font-size:.7rem;color:var(--accent);
+           border:1px solid var(--accent);border-radius:4px;padding:.05rem .3rem}
+.counts .lagbox b{color:var(--accent)}
 .feed li.fresh{animation:flash 1.1s ease-out}
 
 .empty{padding:3rem 1rem;text-align:center;color:var(--ink-3);font-size:.9rem}
@@ -100,6 +115,7 @@ footer{padding:0 2rem 2.5rem;color:var(--ink-3);font-size:.75rem}
     <div><b id="c-runners">0</b><span>runners</span></div>
     <div><b id="c-passings">0</b><span>passings</span></div>
     <div><b id="c-finished">0</b><span>finished</span></div>
+    <div class="lagbox" id="lagbox" hidden><b id="c-lag">–</b><span>delivery lag</span></div>
   </div>
 </header>
 
@@ -265,6 +281,12 @@ function drawHeader(s){
   $('c-passings').textContent = s.passings.toLocaleString();
   $('c-finished').textContent = s.finished.toLocaleString();
 
+  // Hidden while deliveries are prompt, which is almost always. When it appears
+  // it means passings are reaching this server long after the agent had them —
+  // the connection was down and the backlog is arriving now.
+  $('lagbox').hidden = !s.lag;
+  $('c-lag').textContent = s.lag || '';
+
   if (mats.join() !== s.mats.join()){ mats = s.mats; head(); }
 
   const recent = s.recent || [];
@@ -274,11 +296,20 @@ function drawHeader(s){
       const key = t.bib + '@' + t.location + '@' + t.clock;
       now.add(key);
       const fresh = !first && !seenTicks.has(key) ? ' class="fresh"' : '';
+      // Both times, not one or the other. The elapsed time is the runner's
+      // result; the clock is when the decoder actually saw them, which is the
+      // question a person asks when they are standing at the mat.
       return '<li' + fresh + '>' +
-        '<span class="bib">#' + esc(t.bib) + '</span>' +
-        '<span class="who">' + esc(t.name) + '</span>' +
-        '<span class="mat">' + esc(t.location) + '</span>' +
-        '<span class="el">' + esc(t.elapsed || t.clock) + '</span></li>';
+        '<div class="top">' +
+          '<span class="bib">#' + esc(t.bib) + '</span>' +
+          '<span class="who">' + esc(t.name) + '</span>' +
+          '<span class="mat">' + esc(t.location) + '</span>' +
+        '</div>' +
+        '<div class="bot">' +
+          '<span class="clk">' + esc(t.clock) + '</span>' +
+          (t.lag ? '<span class="lag">+' + esc(t.lag) + '</span>' : '') +
+          '<span class="el">' + esc(t.elapsed || '—') + '</span>' +
+        '</div></li>';
     }).join('');
     seenTicks = now;
   }

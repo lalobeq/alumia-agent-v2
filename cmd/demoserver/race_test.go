@@ -471,3 +471,98 @@ func TestTrimZeros(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatLag(t *testing.T) {
+	for _, c := range []struct {
+		d    time.Duration
+		want string
+		note string
+	}{
+		{0, "", "a prompt delivery says nothing"},
+		{900 * time.Millisecond, "", "under the threshold"},
+		{-30 * time.Second, "", "clock skew is swallowed rather than shown as negative"},
+		{2 * time.Second, "0:02", "at the threshold"},
+		{22 * time.Minute, "22:00", "an outage"},
+		{hms(1, 5, 30), "1:05:30", "a long one"},
+	} {
+		if got := formatLag(c.d); got != c.want {
+			t.Errorf("formatLag(%s) = %q, want %q (%s)", c.d, got, c.want, c.note)
+		}
+	}
+}
+
+// The lag reaches the page: on the ticker line and in the header.
+//
+// The header one is separate because during an outage it is the single number
+// that says what is happening, and it has to be readable from across a room
+// rather than found in a list.
+func TestTheLagReachesTheSnapshot(t *testing.T) {
+	r := demoRace(hms(9, 0, 0))
+
+	// Two crossings: one prompt, one that spent twenty minutes in the outbox.
+	prompt := cross("a", "41", "START", hms(9, 0, 0))
+	prompt.Lag = 50 * time.Millisecond
+	r.add(prompt)
+
+	late := cross("b", "41", "FINISH", hms(9, 40, 0))
+	late.Lag = 20 * time.Minute
+	r.add(late)
+
+	s := r.snapshot()
+	if s.Lag != "20:00" {
+		t.Errorf("the header lag is %q, want the worst in the window (20:00)", s.Lag)
+	}
+	if len(s.Recent) != 2 {
+		t.Fatalf("%d ticker lines", len(s.Recent))
+	}
+	// Newest first.
+	if s.Recent[0].Lag != "20:00" {
+		t.Errorf("the newest line reports lag %q, want 20:00", s.Recent[0].Lag)
+	}
+	if s.Recent[1].Lag != "" {
+		t.Errorf("a prompt delivery reports lag %q, want nothing", s.Recent[1].Lag)
+	}
+	// And the crossing time is carried regardless, because that is the one
+	// time in here that is about the runner.
+	if s.Recent[0].Clock != "09:40:00" {
+		t.Errorf("the crossing clock is %q, want 09:40:00", s.Recent[0].Clock)
+	}
+}
+
+// The header lag survives the recovery, which the first version did not.
+//
+// Measured, not guessed: a forty-second outage left no trace on the page by the
+// time it was looked at, because the header reported the *newest* lag and the
+// newest passing is prompt again within a second of the connection returning.
+// The worst of the retained window stays up while the evidence is still on
+// screen, and decays as the ticker turns over.
+func TestTheHeaderLagOutlivesTheRecovery(t *testing.T) {
+	r := demoRace(hms(9, 0, 0))
+
+	late := cross("late", "41", "START", hms(9, 0, 0))
+	late.Lag = 40 * time.Second
+	r.add(late)
+
+	// Everything after it arrives promptly, as it does the moment a connection
+	// comes back.
+	for i := 0; i < 5; i++ {
+		c := cross(fmt.Sprintf("p%d", i), "41", "5KM", hms(9, 20, 0)+time.Duration(i)*time.Second)
+		c.Lag = 10 * time.Millisecond
+		r.add(c)
+	}
+
+	if got := r.snapshot().Lag; got != "0:40" {
+		t.Errorf("after five prompt deliveries the header reports %q, want the outage still visible at 0:40", got)
+	}
+
+	// Until the slow one falls out of the ticker, at which point it is gone
+	// from the page and should be gone from the header too.
+	for i := 0; i < r.maxRecent; i++ {
+		c := cross(fmt.Sprintf("q%d", i), "41", "10KM", hms(10, 0, 0)+time.Duration(i)*time.Second)
+		c.Lag = 10 * time.Millisecond
+		r.add(c)
+	}
+	if got := r.snapshot().Lag; got != "" {
+		t.Errorf("the header still reports %q after the slow passing left the ticker", got)
+	}
+}

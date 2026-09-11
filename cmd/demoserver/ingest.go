@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const maxBody = 8 << 20
@@ -49,6 +50,12 @@ func (in *ingester) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// One reading of the clock for the whole batch. Taking it per event would
+	// make two passings that arrived in the same request report different
+	// lags, which would be a measurement of this loop rather than of the
+	// delivery.
+	arrived := time.Now()
+
 	added, skipped := 0, 0
 	for _, e := range p.Events {
 		c, why := toCrossing(e)
@@ -71,6 +78,12 @@ func (in *ingester) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			in.log.Debug("skipped an event", "id", e.ID, "why", why)
 			continue
 		}
+		// How long it spent between the agent having it safe and this server
+		// being handed it. Both ends are real instants, so this needs no
+		// timezone — unlike anything involving the crossing time, which the
+		// wire gives without one.
+		c.Lag = arrived.Sub(e.Received)
+
 		if name := wireName(e, c.Bib); name != "" {
 			in.race.nameFromWire(c.Bib, name)
 		}

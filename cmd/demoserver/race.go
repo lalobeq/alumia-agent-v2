@@ -48,6 +48,19 @@ type crossing struct {
 	// it happened. Kept for the ticker, which wants arrival order, and used
 	// nowhere in the timing.
 	Received time.Time
+
+	// Lag is how long the passing spent between the agent having it safe on
+	// disk and this server being given it.
+	//
+	// Exact, unlike anything involving the crossing time: both ends of this
+	// subtraction are real instants with zones on them, so nothing has to be
+	// guessed. The crossing time cannot join in — "t" is a time of day with no
+	// zone and the agent refuses to invent one, which is the right refusal.
+	//
+	// Normally milliseconds. During an outage it becomes the whole story: a
+	// passing that crossed twenty minutes ago and has only just arrived is the
+	// product working, expressed as a number.
+	Lag time.Duration
 }
 
 // race is everything the page shows, and the lock that lets one goroutine write
@@ -390,7 +403,15 @@ type tick struct {
 	Name     string `json:"name"`
 	Location string `json:"location"`
 	Elapsed  string `json:"elapsed"`
-	Clock    string `json:"clock"`
+
+	// Clock is the time of day the decoder recorded — the vendor calls this
+	// field "the result", and it is the only time in here that is about the
+	// runner rather than about the plumbing.
+	Clock string `json:"clock"`
+
+	// Lag is how late this passing was in reaching the server, empty when it
+	// was prompt enough not to be worth saying.
+	Lag string `json:"lag"`
 }
 
 // snapshot is everything the page draws, complete, every time.
@@ -407,7 +428,21 @@ type snapshot struct {
 	Runners  int      `json:"runners"`
 	Passings int      `json:"passings"`
 	Finished int      `json:"finished"`
-	Recent   []tick   `json:"recent"`
+
+	// Lag is the worst delivery lag among the passings still in the ticker,
+	// empty when none of them is worth reporting.
+	//
+	// The worst rather than the newest, and that distinction was measured
+	// rather than guessed. The newest is prompt again within a second of a
+	// connection coming back, so a header showing it flashes and is gone at
+	// exactly the moment somebody is meant to notice — which is what the first
+	// version did, and why a forty-second outage left no trace on the page by
+	// the time it was looked at. Taking the worst of the retained window means
+	// the number stays up while the evidence is still on screen and decays as
+	// the ticker turns over.
+	Lag string `json:"lag"`
+
+	Recent []tick `json:"recent"`
 }
 
 // snapshot is the header and the ticker, and deliberately not the table.
@@ -439,11 +474,22 @@ func (r *race) snapshot() snapshot {
 		}
 	}
 
+	worst := time.Duration(0)
+	for _, c := range r.recent {
+		if c.Lag > worst {
+			worst = c.Lag
+		}
+	}
+	s.Lag = formatLag(worst)
+
 	// Newest first: the eye goes to the top of a list, and the newest crossing
 	// is the one that just happened.
 	for i := len(r.recent) - 1; i >= 0; i-- {
 		c := r.recent[i]
-		t := tick{Bib: c.Bib, Location: c.Location, Clock: formatClock(c.TimeOfDay)}
+		t := tick{
+			Bib: c.Bib, Location: c.Location,
+			Clock: formatClock(c.TimeOfDay), Lag: formatLag(c.Lag),
+		}
 		if e, ok := r.entrants[c.Bib]; ok && e.Name != "" {
 			t.Name = e.Name
 		} else {
@@ -555,4 +601,28 @@ func trimZeros(s string) string {
 		return "0"
 	}
 	return t
+}
+
+// lagWorthSaying is the threshold below which a delivery lag is noise.
+//
+// Two seconds rather than zero. On a healthy loop the number is milliseconds
+// and would otherwise flicker on every repaint, drawing the eye to the one
+// place where nothing is happening. What this hides is never interesting; what
+// it shows always is.
+const lagWorthSaying = 2 * time.Second
+
+// formatLag renders a delivery lag, or nothing when there is nothing to say.
+//
+// A negative lag is swallowed rather than shown, and that is a deliberate loss.
+// It happens when the two machines disagree about the time — the timing PC's
+// clock ahead of the server's — and the honest thing would be to print "-30s"
+// and let somebody ask why. On a page a client is watching, a negative delivery
+// time reads as broken software rather than as two clocks, so it is hidden
+// here. If deliveries ever look instant when they cannot be, this is the line
+// that is lying and clock skew is the reason.
+func formatLag(d time.Duration) string {
+	if d < lagWorthSaying {
+		return ""
+	}
+	return formatElapsed(d)
 }

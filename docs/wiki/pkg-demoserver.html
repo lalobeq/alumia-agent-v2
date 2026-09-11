@@ -278,6 +278,64 @@
 </section>
 
 <section>
+  <h2>Three times, and only two of them can be subtracted</h2>
+  <div class="api">
+    <span class="sig">func <b>formatLag</b>(d time.Duration) string</span>
+    <p class="role">How late a passing was in reaching the server, or nothing when it was prompt.</p>
+  </div>
+  <p>
+    A passing has three timestamps attached to it by the time it lands here, and knowing which is
+    which is most of the work:
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Time</th><th>Where it comes from</th><th>Has a zone?</th></tr></thead>
+    <tbody>
+      <tr><td class="k">crossed</td><td><code>t</code> on the wire — the decoder's own clock, which
+          the vendor calls <em>the result</em></td><td><b>no</b>, a time of day only</td></tr>
+      <tr><td class="k">stored</td><td><code>received_at</code>, set when the agent took
+          responsibility</td><td>yes, a real instant</td></tr>
+      <tr><td class="k">delivered</td><td>this server's clock, at ingest</td><td>yes</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>
+    <b>Delivery lag is stored-to-delivered</b>, and it is exact: both ends are real instants, so
+    nothing has to be assumed. Normally it is milliseconds. During an outage it becomes the whole
+    story — a passing that crossed twenty minutes ago and has only just arrived is the product
+    working, expressed as a number.
+  </p>
+  <p>
+    <b>Crossed-to-delivered is not computed, and will not be.</b> It would need a timezone the wire
+    does not carry, and <a href="pkg-upload.html">the agent refuses to guess one</a> for exactly the
+    same reason. Two honest numbers beat one invented one.
+  </p>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; the header must show the worst, not the newest</span>
+    <p>
+      The first version put the most recent lag in the header. It was wrong in a way that only a
+      real outage revealed: the newest passing is prompt again within a second of the connection
+      returning, so the number flashes and is gone at exactly the moment somebody is meant to
+      notice it. A staged forty-second outage left no trace on the page by the time it was looked
+      at.
+    </p>
+    <p>
+      It is now the worst lag among the passings still in the ticker, so it stays up while the
+      evidence is still on screen and decays as the ticker turns over.
+    </p>
+  </div>
+
+  <p class="note">
+    <b>A negative lag is swallowed rather than shown.</b> It means the two machines disagree about
+    the time, and the honest thing would be to print it and let somebody ask why — but on a page a
+    client is watching, a negative delivery time reads as broken software rather than as clock
+    skew. If deliveries ever look instant when they cannot be, <code>formatLag</code> is the line
+    that is lying.
+  </p>
+</section>
+
+<section>
   <h2>The presenter's control</h2>
   <div class="api">
     <span class="sig">func (o *outage) <b>hijack</b>(w http.ResponseWriter) bool</span>
@@ -398,6 +456,9 @@
         <code>-open</code> has to be asked for.</li>
     <li><b>Markers are dropped.</b> <code>toCrossing</code> keeps only <code>Passing</code>. The
         real server may well want them; nothing here does.</li>
+    <li><b>Nothing warns about clock skew.</b> A negative delivery lag is the symptom and it is
+        hidden, so two machines whose clocks disagree look like two machines delivering
+        instantly.</li>
   </ul>
 </section>
 
