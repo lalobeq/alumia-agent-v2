@@ -267,7 +267,9 @@ alumia-relay-agent.exe validate -config alumia.toml</code></pre>
   <p>
     When the exporter connects, the status page changes within a couple of seconds:
     <code>connections</code> goes to 1, and <code>passings_stored</code> starts climbing as runners
-    cross. The agent answers the exporter's <code>Pong</code> with
+    cross. An <b>Already held</b> row appearing beneath it means those passings were already in the
+    outbox — the same event sent twice is the same row, so this is the agent being right, but at a
+    real event it means the outbox was carried over from a previous one. The agent answers the exporter's <code>Pong</code> with
     <code>AckPong@Version2.1</code>, which selects protocol version 2 — if that negotiation does not
     happen, nothing after it can be read, and the log will say so.
   </p>
@@ -512,6 +514,12 @@ alumia-relay-agent.exe service remove</code></pre>
         <td class="k">Page says HOLDING for a long time</td>
         <td>Not a fault of this machine. The passings are safe. Check the endpoint URL, the API key,
             and the venue's internet; the log records what the server actually answered.</td>
+      </tr>
+      <tr>
+        <td class="k">Passings arriving, nothing reaching the server, state OK</td>
+        <td>Look for <b>Already held</b> on the status page. If it is climbing, these passings are
+            already in the outbox and already delivered, so there is nothing to send — an outbox
+            from an earlier run. Nothing is wrong and nothing will move.</td>
       </tr>
       <tr>
         <td class="k">Page says FAILING</td>

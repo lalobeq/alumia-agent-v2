@@ -418,8 +418,10 @@ fakefeed -addr &lt;second-mac-ip&gt;:3097 -runners 400 -length 8m -claim 4h     
     <li><b>Have the foreground fallback ready.</b> If admin rights are refused,
         <code>alumia-relay-agent.exe run -config C:\Alumia\alumia.toml</code> in a terminal does
         everything except prove the service story, and needs no privileges at all.</li>
-    <li><b>Delete the outbox between runs</b> — <code>C:\ProgramData\Alumia\outbox.db</code> — or
-        the second rehearsal starts with the first one's passings still in it.</li>
+    <li><b>Delete the outbox between runs</b> — all three of <code>outbox.db</code>,
+        <code>outbox.db-shm</code> and <code>outbox.db-wal</code>, which are one database — or the
+        second rehearsal starts with the first one's passings still in it, nothing is sent, and the
+        board stays empty while everything reports healthy.</li>
   </ul>
 </section>
 
@@ -467,6 +469,15 @@ fakefeed -addr &lt;second-mac-ip&gt;:3097 -runners 400 -length 8m -claim 4h     
         <td class="k">A window flashes and disappears</td>
         <td>That is <code>alumia-relay-agent.exe</code> double-clicked: with no arguments it prints
             its usage and exits. It is driven from a prompt or by the Service Control Manager.</td>
+      </tr>
+      <tr>
+        <td class="k">Board empty, agent says OK, passings arriving</td>
+        <td><b>The one that will actually catch you.</b> Look for <b>Already held</b> on the status
+            page. A seeded race replays byte-identically, so its events have identities the outbox
+            already has and already delivered — there is nothing to send. Restarting the demo
+            server wipes its memory; the agent's outbox is on disk and does not forget. Stop the
+            agent, delete <code>outbox.db</code>, <code>outbox.db-shm</code> and
+            <code>outbox.db-wal</code>, start it again.</td>
       </tr>
       <tr>
         <td class="k">Search finds nobody</td>

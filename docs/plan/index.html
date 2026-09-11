@@ -22,12 +22,12 @@
     <span><b>Developed on</b> macOS</span>
     <span><b>Module</b> github.com/lalobeq/alumia-agent-v2</span>
     <span><b>Binary</b> alumia-relay-agent</span>
-    <span><b>Updated</b> 10 Sep 2026</span>
+    <span><b>Updated</b> 11 Sep 2026</span>
     <a href="../wiki/index.html" class="out">Wiki &mdash; what the program is now &rarr;</a>
   </div>
 
   <div class="overall">
-    <div class="row"><b>Overall</b><span>53 of 53 parts · all seven gates passed</span></div>
+    <div class="row"><b>Overall</b><span>53 of 53 parts · all seven gates passed · now building what it takes to show it</span></div>
     <div class="bar lg"><i style="width:100%"></i></div>
   </div>
 </header>
@@ -35,34 +35,31 @@
 <section>
   <h2>Where we are</h2>
   <div class="now">
-    <h3>Phase 7 · part 53 — done. The program has run on Windows.</h3>
+    <h3>After the last gate: making it demonstrable</h3>
     <p>
-      <b>Every gate is passed.</b> The last one asked for the only thing this project could not
-      argue its way to: <em>install, start, verify it works, stop, remove — on the real operating
-      system.</em> A CI job on a Windows runner now does exactly that, in eleven steps that are
-      each an assertion rather than a ceremony, and on 10 Sep 2026 it went green.
+      <b>Every part and every gate is done</b>, and the work since has been a different kind: a
+      program that is correct and cannot be shown to anybody is not finished in any sense a client
+      would recognise. Three guides, a stand-in web server, and a feed that can be driven by hand.
     </p>
     <p>
-      The evidence, rather than the checkmarks. The Service Control Manager started the binary; it
-      read the configuration it was installed with, bound its listener and its status port, and
-      answered <code>/api/status</code> as <code>ci-windows-service</code> — a service started with
-      the wrong config would answer, and answer as somebody else. It wrote
-      <code>C:\alumia-ci\relay.log</code> with no console anywhere. Windows holds an entry from
-      it: <code>Id 2 · Information · relaying, listening on 127.0.0.1:3097</code>. Stop reached
-      stopped and the page went quiet with it. Remove left
-      <code>The specified service does not exist as an installed service.</code>
+      <a href="../wiki/pkg-demoserver.html"><code>demoserver</code></a> is the piece with judgment
+      in it. It is <em>not</em> <a href="../wiki/pkg-devserver.html">devserver</a> and is
+      deliberately its opposite: that one is a double built to be stricter than the real server,
+      because strictness finds bugs; this one is built to be forgiving, because a rejection makes
+      the agent bisect a batch and quarantine a runner — correct behaviour, and a catastrophe in
+      front of a client.
     </p>
     <p>
-      <b>The first two runs failed, and that is the part worth keeping.</b> Run one found that a
-      service produced no log file at all — not an empty one, none. Run two found that a clean
-      shutdown ended with an <code>ERROR</code> line. Neither defect was reachable from the
-      machine this was written on, and neither would have been found by more testing here. They
-      are in the log below, with their mechanisms.
+      The documents are <a href="../wiki/reading-guide.html">how to read the codebase</a>,
+      <a href="../wiki/windows-setup.html">installing on the timing PC</a>, and
+      <a href="../wiki/client-demo.html">showing it to a client</a>. All three were checked by
+      running them rather than by rereading them, and all three were wrong in ways only that
+      catches.
     </p>
     <p class="note">
-      What remains is not a part. Three open questions became two, the venue test is still to be
-      run on the venue's own machine with a real exporter, and nothing here has yet seen a MYLAPS
-      decoder.
+      What has still never happened: this program has not met a MYLAPS exporter, and it has not
+      talked to the real Alumia server. Every server it has ever spoken to was written in this
+      repository.
     </p>
   </div>
 </section>
@@ -283,6 +280,37 @@
         file and not this page.
       </p>
       <span class="stamp">10 Sep 2026</span>
+    </div>
+
+    <div class="d">
+      <h3>The demonstration tools are separate programs, not modes of the real ones</h3>
+      <p>
+        There are now four harness binaries and two of them look redundant.
+        <code>demoserver</code> and <code>devserver</code> speak the same ingestion contract;
+        <code>controlledfakefeed</code> is a copy of <code>fakefeed</code>. Both pairs could have
+        been one program with a flag, and deliberately are not.
+      </p>
+      <p>
+        <b>Because the jobs are opposite.</b> <code>devserver</code> is a double, built to be
+        stricter than the real server, because being strict is how a double finds bugs.
+        <code>demoserver</code> is a stand-in, built to be forgiving, because a rejection makes the
+        agent bisect a batch and quarantine a runner — correct behaviour, and a catastrophe with a
+        client watching. A flag would put those two postures one typo apart.
+      </p>
+      <p>
+        <b>And because the harness must not be disturbed.</b> <code>fakefeed</code> is what the
+        twelve drills and the four-hour soak run against, and its timing is part of what they
+        measure. A <code>-step</code> flag on it would put a goroutine reading standard input in
+        the path of every automated run. A copy cannot break them.
+      </p>
+      <p>
+        The cost is drift, and it is real: two trees that must be changed together and will not be.
+        <code>cmd/fakefeed</code> is named authoritative in its package comment, in the Makefile and
+        on its wiki page, because nothing else enforces it. If that turns out to be insufficient,
+        the answer is to extract the shared half into <code>internal/</code> rather than to add the
+        flag.
+      </p>
+      <span class="stamp">11 Sep 2026</span>
     </div>
 
     <div class="d">
@@ -2457,6 +2485,121 @@
           these pages open straight off the filesystem with no build step, and a menu needing
           JavaScript is a menu that breaks the first time somebody opens one over a
           <code>file://</code> URL.
+        </td>
+      </tr>
+      <tr>
+        <td>10 Sep 2026</td>
+        <td>
+          <b>A stand-in for the web server, because the agent could not be shown to anybody.</b>
+          <code>devserver</code> exists to find bugs and is deliberately stricter than the real
+          server will be. That is exactly wrong for a demonstration: a rejection makes the agent do
+          what it was designed to do — bisect the batch, quarantine the offending event — and a
+          runner disappears from the race in front of the client with nothing behaving incorrectly.
+          <code>demoserver</code> is the opposite posture. The only content rejection it ever makes
+          is a body that is not JSON.
+          <br><br>
+          Its model works entirely in durations since midnight and never builds an instant. The
+          wire gives a time of day with no zone and a date with a two-digit year, and the agent
+          refuses to combine them; this program does not have to either, because every number on a
+          results page except the clock in the corner is a <em>difference</em>, and a difference
+          has no timezone in it. What that leaves is one case where subtraction is wrong: a race
+          from 22:00 to 01:30 gives a runner minus twenty and a half hours.
+          <br><br>
+          Standings are recomputed from the whole set on every call, never accumulated. After an
+          outage the backlog lands out of course order — a FINISH can be handled before the 30KM in
+          front of it — and a leaderboard that adjusts itself as each passing arrives is correct in
+          rehearsal and wrong in exactly the moment the demonstration exists to show.
+          <br><br>
+          Two defects found by running it rather than reading it. The page rendered a blank table
+          because <code>standing</code> had no json tags, so it marshalled Rank and Splits while the
+          page read rank and splits: everything compiled, every test passed, and the failure had no
+          error anywhere in it. And <code>snapshot</code> took the lock twice, so a passing landing
+          between the two reads produced a page whose total disagreed with its own leaderboard.
+        </td>
+      </tr>
+      <tr>
+        <td>10 Sep 2026</td>
+        <td>
+          <b>Search and paging, which are one operation.</b> They look like two features and are
+          not: both are "give me this slice of the ranking", differing only in whether the ranking
+          was filtered first. The order is rank, then filter, then window, and it has to be that
+          order — ranking after filtering would number the three runners a search found 1, 2, 3 and
+          tell somebody looking for their friend that she is winning.
+          <br><br>
+          The table left the broadcast at the same time. What goes on the stream is identical for
+          every viewer; which slice of four hundred runners you are reading, and what you typed, is
+          yours. It could have stayed — the top rows are cheap — but then the same leaderboard
+          would be produced by two paths, one for the first page and one for every other, and two
+          paths that must agree are two paths that drift.
+          <br><br>
+          A reader of the page found the bug in it. Searching bib 354 returned two runners, and 35
+          returned twenty-four. Chip was a substring match, and a transponder is seven digits with
+          leading zeros, so a short run of digits sits inside nearly all of them: 354 also matched
+          the runner carrying chip 0001354. Each field now gets the rule that suits its shape, and
+          a chip is matched as the whole number with the zeros ignored.
+          <br><br>
+          Writing that up also caught a counter that could never exceed the leaderboard: "finished"
+          was counted over the <em>truncated</em> rows, so with the board bounded to thirty it read
+          thirty however many had finished.
+        </td>
+      </tr>
+      <tr>
+        <td>11 Sep 2026</td>
+        <td>
+          <b>A feed to drive by hand.</b> <code>controlledfakefeed</code> prints every message it
+          sends — a readable summary and then the bytes the agent receives, <code>@$</code>
+          terminator and all — and waits for a keypress before the next.
+          <br><br>
+          The keypress does not send anything. It feeds the same select arm the schedule normally
+          feeds, which is why the stepper returns a <code>chan time.Time</code>: it substitutes for
+          a timer, so the loop needs no second case. What that preserves is the point — the window
+          still gates it, so pressing Enter an eleventh time at an agent that has stopped
+          acknowledging sends nothing, and running into backpressure by hand explains it better
+          than a sentence about it.
+          <br><br>
+          A copy rather than a flag on <code>fakefeed</code>, because that one is what the twelve
+          drills and the four-hour soak run against and its timing is part of what they measure.
+          The cost is drift, and <code>cmd/fakefeed</code> is named authoritative in the package
+          comment, the Makefile and the wiki.
+          <br><br>
+          Its first test proved nothing. The window test built its messages with
+          <code>immediate(40)</code>, all due at time zero — so a feed that ignored the step channel
+          entirely sent the same two messages off its own timer and the test passed. Deleting the
+          stepping did not break it.
+        </td>
+      </tr>
+      <tr>
+        <td>11 Sep 2026</td>
+        <td>
+          <b>An evening lost to the agent being right, and the counter that would have saved it.</b>
+          A demonstration on two machines: passings arriving, the agent storing them, the board
+          empty. The agent reported OK, nothing pending, nothing quarantined, and it was correct
+          throughout.
+          <br><br>
+          A seeded race replays byte-identically, and an event is named by its content — so every
+          passing hashed to an identity the outbox already held and had already delivered.
+          <code>ON CONFLICT DO NOTHING</code> dropped them. Meanwhile the demonstration server had
+          been restarted, and it keeps everything in memory. The outbox does not forget; the server
+          did.
+          <br><br>
+          <b>The status page could not say this.</b> Five passings arriving at a fresh outbox and
+          five arriving at one that already holds them both read "5 stored", and they mean opposite
+          things. <code>Append</code> now returns how many records were new — counted from
+          RowsAffected inside the transaction, not by comparing Count() before and after, because
+          connection goroutines append concurrently and a before-and-after comparison would
+          attribute another connection's inserts to this batch. The page shows "Already held",
+          hidden while it is zero.
+          <br><br>
+          Two falsifications; one escaped. Breaking the count in the store was caught. Deleting the
+          call that carries the answer from the sink to the page changed nothing at all — every
+          test stayed green while the feature silently stopped working. The wiring has its own test
+          now.
+          <br><br>
+          The same session found the API-key trap in the wild, twice: a demonstration server started
+          without <code>ALUMIA_UPLOAD_API_KEY</code> invents one and every upload comes back 401,
+          while the agent sits in HOLDING saying the passings are safe. Both guides now name it,
+          and <code>demo/windows/run-demoserver.bat</code> exists so it cannot happen by
+          double-click.
         </td>
       </tr>
     </tbody>
