@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cmd/controlledfakefeed — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="reading-guide.html">Reading guide</a>
+    <a href="windows-setup.html">Windows setup</a>
+    <a href="client-demo.html">Client demo</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="glossary.html">Glossary</a>
+    <details class="menu here">
+      <summary>Code</summary>
+      <div class="panel">
+        <span class="group">The map</span>
+        <a href="codemap.html">Code map</a>
+        <span class="group">Packages</span>
+        <a href="pkg-config.html">config</a>
+        <a href="pkg-protocol.html">protocol</a>
+        <a href="protocol-reference.html">V2 reference</a>
+        <a href="pkg-listener.html">listener</a>
+        <a href="pkg-store.html">store</a>
+        <a href="pkg-upload.html">upload</a>
+        <a href="pkg-main.html">main</a>
+        <span class="group">Harness</span>
+        <a href="pkg-devserver.html">devserver</a>
+        <a href="pkg-demoserver.html">demoserver</a>
+        <a href="pkg-fakefeed.html">fakefeed</a>
+        <a href="pkg-controlledfakefeed.html" class="here">controlledfakefeed</a>
+        <a href="drills.html">drills</a>
+      </div>
+    </details>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Package</p>
+  <h1>cmd/controlledfakefeed</h1>
+  <p class="lede">
+    <a href="pkg-fakefeed.html">fakefeed</a> with a hand on it: it prints every message it sends,
+    in full, and waits for a keypress before sending the next one. For explaining the protocol to
+    somebody, and for watching one passing become one row.
+  </p>
+  <div class="meta">
+    <span><b>Status</b> built — a copy of fakefeed plus two features</span>
+    <span><b>Authoritative</b> <a href="pkg-fakefeed.html">cmd/fakefeed</a>, not this</span>
+    <span><b>Ships</b> no</span>
+  </div>
+</header>
+
+<section>
+  <h2>Read the fakefeed page first</h2>
+  <p>
+    Everything about the wire format, the acknowledgement window, the resends, the keepalive, the
+    deterministic race and the faults is <a href="pkg-fakefeed.html">there</a> and is not repeated
+    here. This page is only what is different.
+  </p>
+
+  <div class="callout rule">
+    <span class="label">It is a copy, and the cost is named rather than hidden</span>
+    <p>
+      <code>cmd/fakefeed</code> is what the twelve drills and the four-hour soak run against, and
+      its timing is part of what they measure. A mode flag on it would put interactive code —
+      a goroutine reading standard input — in the path of every automated run. A copy cannot break
+      them.
+    </p>
+    <p>
+      <b>The cost is drift.</b> These are two trees that must be changed together and will not be.
+      <code>cmd/fakefeed</code> is the authoritative one: a fix to the protocol, the window, the
+      resend logic or the faults belongs there first and is carried across afterwards. Only the
+      echo and the stepping live here. That sentence is in the package comment too, because the
+      person who needs it will be reading the code and not this page.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Echo</h2>
+  <div class="api">
+    <span class="sig">-echo    <b>default true</b>   print every message sent and every acknowledgement received</span>
+    <span class="sig">func (f *feed) <b>show</b>(number string, cs []crossing, msg string)</span>
+  </div>
+  <div class="scroll">
+<pre><code>-&gt; #1  START    1 record    bib 43  at 14:24:31.720
+        START@Passing@t=14:24:31.720|c=0001002|ct=UH|d=120606|l=1|dv=4|re=0|an=00001111|g=0|b=43|n=43@1@$
+  &lt;- ack  1</code></pre>
+  </div>
+  <p>
+    Two lines for what is sent, because they answer different questions. The summary is what a
+    person watching wants — which runner, which mat, what time. The second is the bytes the agent
+    actually receives, and seeing <code>@$</code> on the end of it is the fastest way to understand
+    the framing this whole project is built around: a reader who cannot see where a message ends
+    cannot see the problem framing solves.
+  </p>
+  <p>
+    Then the acknowledgement, which is the half that makes the other half mean something. It is the
+    agent's promise that those passings are on disk, so watching it come back is watching the
+    promise being made.
+  </p>
+  <p class="note">
+    <b>Printing happens after the write, never before.</b> With <code>-step=false</code> the race
+    plays on the clock, and a slow terminal ahead of the socket would quietly change the timing of
+    the race being played. The output is a record of what happened, not part of making it happen.
+  </p>
+</section>
+
+<section>
+  <h2>Stepping</h2>
+  <div class="api">
+    <span class="sig">-step    <b>default true</b>   wait for a line on stdin before each message; -step=false plays the race on the clock</span>
+    <span class="sig">func <b>stepper</b>(ctx context.Context, r io.Reader, done func(), log *slog.Logger) &lt;-chan time.Time</span>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">The keypress does not send anything</span>
+    <p>
+      It feeds the same <code>select</code> arm the schedule normally feeds. That is why
+      <code>stepper</code> returns a <code>&lt;-chan time.Time</code> rather than a channel of
+      something more honest-looking: it substitutes for a timer, so <code>Run</code> needs no second
+      case and no second way of deciding it is allowed to send.
+    </p>
+    <p>
+      What that preserves is the point. The window, the resends and the keepalive all keep working
+      exactly as they do on the clock — press nothing for two minutes and a <code>Ping</code> goes
+      out on its own, which is the behaviour that keeps a quiet link from being dropped as idle
+      during the half hour before the first runner crosses.
+    </p>
+  </div>
+
+  <p>
+    <b>The window still gates it</b>, because the condition above the branch is untouched. Press
+    Enter an eleventh time at an agent that has stopped acknowledging and nothing is sent at all.
+    That is the backpressure the feed exists to model, and running into it by hand is a better
+    explanation of it than any sentence about it.
+  </p>
+  <p>
+    Batching is off while stepping — one keypress is one passing, not fifty. A keypress that sent a
+    whole mat's worth at once would be a worse demonstration than one that sends a single runner
+    crossing a single line, which is the thing being explained.
+  </p>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; Enter, not a bare keystroke</span>
+    <p>
+      A terminal hands a program its input a line at a time, so <code>n</code> on its own sits in
+      the terminal's buffer until Enter is pressed. Reading a single keystroke means putting the
+      terminal into raw mode, which means <code>golang.org/x/term</code> — a fourth direct
+      dependency on a project that has been careful to have three, for a convenience worth less
+      than that.
+    </p>
+    <p>
+      Anything typed sends: <code>n</code>, an empty line, a stray word. Only <code>q</code> stops,
+      and so does closing the input with ctrl-D — otherwise the program would sit waiting for a
+      keypress that can never come. Both exit 0, because stopping this program halfway is its
+      ordinary use and not a failure.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>A test that proved nothing, and what fixed it</h2>
+  <p>
+    The test for the window originally built its messages with <code>immediate(40)</code> —
+    everything due at time zero. Four keypresses, a window of two, two messages sent: it passed.
+  </p>
+  <p>
+    <b>It also passed with the stepping deleted.</b> A feed that ignored the step channel entirely
+    would send exactly those two messages off its own timer, because they were already due. The
+    test was checking the window, which was never in doubt, and not the thing that had just been
+    written.
+  </p>
+  <p>
+    <code>scheduledFarOff</code> is the fix: the same messages an hour out, so the clock would send
+    nothing and a message can only arrive by keypress. With the step branch removed it now fails,
+    which is the only reason to believe it when it passes.
+  </p>
+  <div class="scroll">
+<pre><code>[step channel ignored, clock used instead]
+--- FAIL: TestTheWindowStillGatesAKeypress
+    four keypresses sent 0 messages, want the window of 2</code></pre>
+  </div>
+</section>
+
+<section>
+  <h2>Running it</h2>
+  <div class="scroll">
+<pre><code>make controlledfakefeed        <i># or make harness, which builds all four</i>
+
+bin/controlledfakefeed -addr 127.0.0.1:3097 \
+  -runners 8 -mats START,5KM,10KM,FINISH -length 1m -claim 4h</code></pre>
+  </div>
+  <p>
+    Every other flag is fakefeed's and means the same thing. Two behave differently here:
+    <code>-length</code> is ignored while stepping, because the schedule is not what is driving;
+    <code>-claim</code> still matters, because it shapes the times the passings <em>claim</em> and
+    those are what appear on a results page.
+  </p>
+  <p class="note">
+    <b>400 runners over six mats is 2,400 keypresses.</b> Reach for a small field when stepping,
+    and <code>-step=false</code> when you want a whole race with the echo still running.
+  </p>
+</section>
+
+<section>
+  <h2>What this program still lacks</h2>
+  <ul class="plain">
+    <li><b>It is a copy, and nothing enforces that.</b> No test compares the two trees, and nothing
+        fails when <code>cmd/fakefeed</code> changes and this does not. The only defence is the
+        sentence in the package comment.</li>
+    <li><b>No way to step backwards, or to skip.</b> The race plays forwards one message at a time
+        and that is all.</li>
+    <li><b>The echo cannot be narrowed.</b> It is all messages or none — no filter by mat, by bib,
+        or to show only the wire line.</li>
+    <li><b>Nothing echoes a fault.</b> With <code>-faults</code> set, the extra or corrupted
+        messages go out without a line saying which one was the deliberate damage, which is exactly
+        when a person watching would want to be told.</li>
+    <li><b>The inherited tests are inherited.</b> They were copied with the code and pass here, but
+        they test fakefeed's behaviour; only <code>step_test.go</code> is about this program.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/pkg-controlledfakefeed.html</code> · source:
+  <code>cmd/controlledfakefeed/</code> · start at <a href="pkg-fakefeed.html">fakefeed</a> ·
+  see also <a href="pkg-demoserver.html">demoserver</a> and the
+  <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</div>
+</body>
+</html>

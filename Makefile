@@ -21,6 +21,13 @@ DEVBIN := bin/devserver
 FEEDPKG := ./cmd/fakefeed
 FEEDBIN := bin/fakefeed
 
+# fakefeed with a hand on it: prints every message and waits for a keypress
+# before the next. A copy rather than a flag, because fakefeed's timing is part
+# of what the drills and the soak measure and interactive code has no business
+# in that path. cmd/fakefeed is the authoritative one; see its package comment.
+CFEEDPKG := ./cmd/controlledfakefeed
+CFEEDBIN := bin/controlledfakefeed
+
 # The stand-in for the web server, for showing the agent to somebody rather
 # than testing it. Not a second devserver: that one is a double built to be
 # stricter than the real server, and this one is built to be forgiving, because
@@ -29,7 +36,7 @@ DEMOPKG := ./cmd/demoserver
 DEMOBIN := bin/demoserver
 
 .DEFAULT_GOAL := check
-.PHONY: help check fmt vet test tidy cross cross-demo build devserver fakefeed demoserver harness drill soak cover fuzz crash-canary clean
+.PHONY: help check fmt vet test tidy cross cross-demo build devserver fakefeed controlledfakefeed demoserver harness drill soak cover fuzz crash-canary clean
 
 FUZZTIME ?= 30s
 FUZZPKG  := ./internal/protocol
@@ -47,6 +54,7 @@ help:
 	@echo "devserver  build the ingestion double, into $(DEVBIN)"
 	@echo "fakefeed   build the scripted race, into $(FEEDBIN)"
 	@echo "demoserver build the stand-in web server, into $(DEMOBIN)"
+	@echo "controlledfakefeed  the feed you drive by hand, into $(CFEEDBIN)"
 	@echo "harness    build all three halves of the local harness"
 	@echo "drill      run the real binaries against each other and break them"
 	@echo "soak       break both ends at random: make soak SOAKTIME=4h"
@@ -102,6 +110,10 @@ fakefeed:
 	@mkdir -p bin
 	go build -o $(FEEDBIN) $(FEEDPKG)
 
+controlledfakefeed:
+	@mkdir -p bin
+	go build -o $(CFEEDBIN) $(CFEEDPKG)
+
 demoserver:
 	@mkdir -p bin
 	go build -o $(DEMOBIN) $(DEMOPKG)
@@ -121,7 +133,7 @@ cross-demo:
 	@mkdir -p bin
 	GOOS=windows GOARCH=amd64 go build -o $(DEMOBIN).exe $(DEMOPKG)
 
-harness: devserver fakefeed demoserver
+harness: devserver fakefeed demoserver controlledfakefeed
 
 # The only tests in this project that run processes rather than packages: three
 # real binaries, real sockets, a real SQLite file, a real signal. They are

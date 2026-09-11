@@ -19,3 +19,14 @@ demo/lan/outbox.db
 demo/lan/outbox.db-*
 demo/lan/*.log
 demo/lan/*.log.*
+
+# `go build ./cmd/x/` without -o writes the binary into the working directory,
+# where the bin/ rule above does not protect it. Caught by a near miss: a stray
+# 8 MB controlledfakefeed sat at the root, untracked and unignored, one
+# `git add -A` away from being committed. Leading slashes, so these only match
+# at the root and never a directory under cmd/.
+/alumia-relay-agent
+/devserver
+/demoserver
+/fakefeed
+/controlledfakefeed

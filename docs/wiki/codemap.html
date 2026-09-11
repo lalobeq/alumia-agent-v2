@@ -34,6 +34,7 @@
         <a href="pkg-devserver.html">devserver</a>
         <a href="pkg-demoserver.html">demoserver</a>
         <a href="pkg-fakefeed.html">fakefeed</a>
+        <a href="pkg-controlledfakefeed.html">controlledfakefeed</a>
         <a href="drills.html">drills</a>
       </div>
     </details>
@@ -153,6 +154,11 @@
 │   ├── wire_test.go        <i>the vendor's example, and the agent's own codec</i>
 │   ├── feed_test.go        <i>the stall, and what it takes to clear it</i>
 │   └── faults_test.go      <i>each fault does what its name says</i>
+├── <b>cmd/controlledfakefeed/</b> <i>fakefeed with a hand on it — echoes, and steps on a keypress</i>
+│   <i>a copy of cmd/fakefeed; that one is authoritative. Only these differ:</i>
+│   ├── feed.go             <i>show() prints the wire; stepper() replaces the timer</i>
+│   ├── main.go             <i>-echo and -step, both on by default</i>
+│   └── step_test.go        <i>the window still gates a keypress</i>
 ├── <b>cmd/demoserver/</b>       <i>the stand-in web server — for showing, not testing</i>
 │   ├── main.go             <i>flags, routes, loopback unless -open</i>
 │   ├── race.go             <i>the model: crossings into standings, no HTTP in it</i>
@@ -288,6 +294,18 @@
             every mat, a live ticker, search across name, bib and chip, paging through the field,
             and a presenter's control that drops the connection rather than refusing politely.
             Everything in memory; stop it and the race is gone.</td>
+      </tr>
+      <tr>
+        <td class="k"><a href="pkg-controlledfakefeed.html">cmd/controlledfakefeed/</a></td>
+        <td class="k">main</td>
+        <td class="nowrap"><span class="tag built">Built</span></td>
+        <td>fakefeed with a hand on it: it prints every message it sends — a readable summary and
+            then the bytes, <code>@$</code> terminator and all — and waits for a keypress before
+            the next. The keypress feeds the same select arm a timer would, so the window, the
+            resends and the keepalive keep working: press Enter an eleventh time at an agent that
+            has stopped acknowledging and nothing is sent. A copy rather than a flag, because
+            fakefeed's timing is part of what the drills and the soak measure.
+            <b>cmd/fakefeed is the authoritative one.</b></td>
       </tr>
       <tr>
         <td class="k"><a href="pkg-fakefeed.html">cmd/fakefeed/</a></td>
