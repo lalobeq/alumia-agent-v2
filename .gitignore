@@ -15,3 +15,7 @@ demo/windows/outbox.db
 demo/windows/outbox.db-*
 demo/windows/*.log
 demo/windows/*.log.*
+demo/lan/outbox.db
+demo/lan/outbox.db-*
+demo/lan/*.log
+demo/lan/*.log.*

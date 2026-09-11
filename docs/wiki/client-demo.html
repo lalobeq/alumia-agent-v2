@@ -326,10 +326,87 @@ page  : 0 passings</code></pre>
 </section>
 
 <section>
+  <h2>Rehearsing on two Macs</h2>
+  <p>
+    You do not need their laptop, or Windows, to find most of what can go wrong. A second Mac plays
+    the venue and everything about the shape is the same: the agent binds a port and waits, the feed
+    dials it from the other machine, and the stand-in web server sits beside the agent because
+    <code>upload.endpoint</code> accepts plain http only to loopback.
+  </p>
+  <p>
+    <code>demo/lan/alumia.toml</code> is that configuration. It differs from the Windows one in
+    exactly one line, and the reason is worth knowing before it wastes twenty minutes:
+  </p>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; macOS is already using port 5000</span>
+    <p>
+      Control Center listens on 5000 for AirPlay Receiver, so an agent asking for it gets
+      <em>address already in use</em> from a program nobody remembers turning on.
+      <code>demo/lan/alumia.toml</code> uses <b>3097</b>, which is also fakefeed's default, so the
+      feed needs no port either.
+    </p>
+    <p>
+      The Windows bundle keeps 5000 because Windows has nothing there.
+    </p>
+  </div>
+
+  <p>
+    <b>Copy three files</b> to the second Mac — <code>alumia-relay-agent</code>,
+    <code>demoserver</code> and <code>demo/lan/alumia.toml</code> — into one folder. No Go toolchain
+    is needed there: all three binaries link only macOS system frameworks.
+  </p>
+  <div class="scroll">
+<pre><code><i># on the second Mac, two terminals</i>
+export ALUMIA_UPLOAD_API_KEY=demo
+./demoserver -open -addr 0.0.0.0:8099 -race "Alumia Race Test" -gun 13:11:00
+
+./alumia-relay-agent validate -config alumia.toml   <i># check it first</i>
+./alumia-relay-agent run -config alumia.toml        <i># foreground: service is Windows-only</i>
+
+<i># what address is it on</i>
+ipconfig getifaddr en0
+
+<i># on the first Mac</i>
+nc -vz &lt;second-mac-ip&gt; 3097
+fakefeed -addr &lt;second-mac-ip&gt;:3097 -runners 400 -length 8m -claim 4h          -mats START,5KM,10KM,HALF,30KM,FINISH -seed 2026</code></pre>
+  </div>
+  <p>
+    Results at <code>http://&lt;second-mac-ip&gt;:8099/</code> from either machine, the presenter
+    control at <code>/control</code>, and the agent's status page on the second Mac itself at
+    <code>127.0.0.1:8090</code> — loopback, which is the point of it.
+  </p>
+  <p class="note">
+    <b><code>service install</code> refuses here</b>, and says so in one sentence: <em>service
+    install is a Windows thing, and this is darwin.</em> Run it in the foreground instead. That is
+    the one part of the demonstration a second Mac cannot rehearse.
+  </p>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>The two-Mac rehearsal</th><th></th></tr></thead>
+    <tbody>
+      <tr><td class="k">Proves</td>
+          <td>the network hop, the firewall, ports and addresses, the whole demo script, the outage
+              and the recovery, search and paging, reconcile afterwards</td></tr>
+      <tr><td class="k">Cannot prove</td>
+          <td>anything Windows — installing and starting the service, the Event Log, the batch
+              files, and the trap where a service never sees the API key from a shell</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>
+    That is most of the risk removed, because most of it is between the machines rather than inside
+    either one. The Windows half is covered by CI on every push, but never on <em>their</em> laptop
+    until the day — so leave twenty minutes for it.
+  </p>
+</section>
+
+<section>
   <h2>Before you go</h2>
   <ul class="plain">
-    <li><b>Rehearse the whole thing once</b> on two machines, not one. Every problem worth finding
-        is a problem between them.</li>
+    <li><b>Rehearse the whole thing once</b> on two machines, not one — a second Mac will do,
+        and the section above says how. Every problem worth finding is a problem between them.</li>
     <li><b>The whole <code>demo/windows/</code> folder on the stick</b>, with both
         <code>.exe</code> files copied into it. Open <code>run-demoserver.bat</code> in a text
         editor once and check the key in it matches <code>api_key</code> in
@@ -398,7 +475,9 @@ page  : 0 passings</code></pre>
       <tr>
         <td class="k">Everyone's finish time looks wrong</td>
         <td><code>-claim</code> spans START to FINISH across the whole course, so the winner's time
-            is roughly five sixths of it. <code>-claim 4h</code> gives finishers around 3:00.</td>
+            is five sixths of it, times a pace factor between 0.75 and 1.5. Measured:
+            <code>-claim 4h</code> puts the winner at 2:29:53 and the back of the field near 5:00,
+            which is a believable marathon. <code>-claim 3h</code> would make the winner 1:52.</td>
       </tr>
     </tbody>
   </table>

@@ -1,0 +1,66 @@
+# The agent's configuration for a rehearsal on a second Mac.
+#
+# Same shape as demo/windows/alumia.toml, because the point of the rehearsal is
+# that the shape is the same: the agent binds a port and waits, a feed on
+# another machine dials it, and the stand-in web server sits beside the agent
+# because upload.endpoint accepts plain http only to loopback.
+#
+# Copy this file and the two binaries into one folder on the second Mac:
+#
+#     alumia-relay-agent   demoserver   alumia.toml
+#
+# then, in two terminals:
+#
+#     export ALUMIA_UPLOAD_API_KEY=demo
+#     ./demoserver -open -addr 0.0.0.0:8099 -race "Alumia Race Test" -gun 13:11:00
+#     ./alumia-relay-agent run -config alumia.toml
+#
+# and from the first Mac:
+#
+#     fakefeed -addr <this-mac-ip>:3097 -runners 400 -length 8m -claim 4h \
+#              -mats START,5KM,10KM,HALF,30KM,FINISH -seed 2026
+#
+# Nothing here needs a Go toolchain on the second machine: all three binaries
+# link only macOS system frameworks.
+
+agent_id = "alumia-demo"
+
+[[source]]
+name = "start-finish"
+
+# 3097 rather than the 5000 the Windows bundle uses, and this is the whole
+# difference between the two files. macOS Control Center listens on 5000 for
+# AirPlay Receiver, so an agent asking for it gets "address already in use" from
+# a program nobody remembers turning on. 3097 is also fakefeed's default, so the
+# feed needs no -addr port either.
+listen = "0.0.0.0:3097"
+
+[store]
+# Beside this file. Delete it between rehearsals, or the second one starts with
+# the first one's passings still in it.
+path = "outbox.db"
+retention_days = 14
+
+[upload]
+# Loopback, and it has to be: upload.endpoint accepts plain http only to the
+# local machine, so the stand-in web server runs here rather than on the machine
+# playing Timing & Scoring.
+endpoint = "http://127.0.0.1:8099/v1/passings"
+
+# Must match what demoserver is started with. On macOS that is the exported
+# ALUMIA_UPLOAD_API_KEY rather than a batch file, but it is the same agreement
+# between two programs that have no other way to agree.
+api_key = "demo"
+
+# Five seconds rather than sixty, so a restored connection looks restored.
+retry_min = "500ms"
+retry_max = "5s"
+
+[status]
+# Loopback: this is the operator's view and it belongs on the machine the
+# operator is at. Watch it on this Mac, not from the other one.
+listen = "127.0.0.1:8090"
+
+[log]
+file = "relay.log"
+level = "info"
