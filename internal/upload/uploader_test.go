@@ -79,7 +79,7 @@ func appendEvents(t *testing.T, s *store.Store, n int) {
 	for i := range n {
 		recs[i] = protocol.Record{"c": fmt.Sprintf("%07d", i), "t": "13:11:30.904"}
 	}
-	if err := s.Append(context.Background(), "10KM", protocol.FuncPassing, recs); err != nil {
+	if _, err := s.Append(context.Background(), "10KM", protocol.FuncPassing, recs); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 }

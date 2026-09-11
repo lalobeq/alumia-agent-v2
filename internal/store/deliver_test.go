@@ -17,7 +17,7 @@ func appendN(t *testing.T, s *Store, n int) []string {
 	ids := make([]string, 0, n)
 	for i := range n {
 		rec := protocol.Record{"c": fmt.Sprintf("%07d", i), "t": "13:11:30.904"}
-		if err := s.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{rec}); err != nil {
+		if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{rec}); err != nil {
 			t.Fatalf("Append %d: %v", i, err)
 		}
 		ids = append(ids, EventID("10KM", protocol.FuncPassing, rec))
@@ -202,7 +202,7 @@ func TestMarkDeliveredHandlesMoreThanTheParameterLimit(t *testing.T) {
 		recs = append(recs, r)
 		ids = append(ids, EventID("10KM", protocol.FuncPassing, r))
 	}
-	if err := s.Append(ctx, "10KM", protocol.FuncPassing, recs); err != nil {
+	if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 	if err := s.MarkDelivered(ctx, ids); err != nil {

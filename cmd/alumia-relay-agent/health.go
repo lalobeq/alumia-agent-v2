@@ -70,6 +70,7 @@ type health struct {
 
 	lastPassing  time.Time
 	passings     int
+	duplicates   int
 	lastStoreErr time.Time
 	storeErr     string
 
@@ -110,6 +111,27 @@ func (h *health) stored(n int) {
 	h.lastPassing = time.Now()
 	h.passings += n
 	h.storeErr = ""
+}
+
+// deduplicated records passings that arrived and were already held.
+//
+// Not an error and not a loss: an event is named by its content, so the same
+// passing arriving twice is the same row, and the store saying "already there"
+// is the thing that makes a resend safe.
+//
+// It is on the page because without it two opposite situations look identical.
+// Five passings arriving at a fresh outbox and five arriving at one that
+// already holds them both read as "5 stored" — and the second means the race
+// is a replay, nothing will ever be uploaded, and the board will stay empty
+// however long anybody waits. That cost an evening to work out from three
+// separate probes; it should cost one glance.
+func (h *health) deduplicated(n int) {
+	if n <= 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.duplicates += n
 }
 
 func (h *health) storeFailed(err error) {
@@ -165,6 +187,7 @@ type statusView struct {
 	Uptime      string `json:"uptime"`
 	Connections int    `json:"connections"`
 	Passings    int    `json:"passings_stored"`
+	Duplicates  int    `json:"passings_already_held"`
 	Uploaded    int    `json:"events_uploaded"`
 	Pending     int    `json:"pending"`
 	Quarantined int    `json:"quarantined"`
@@ -200,6 +223,7 @@ func (h *health) view(agentID string, now time.Time) statusView {
 		Uptime:      since(h.started, now),
 		Connections: h.conns,
 		Passings:    h.passings,
+		Duplicates:  h.duplicates,
 		Uploaded:    h.uploaded,
 		Pending:     h.pending,
 		Quarantined: h.quarantined,

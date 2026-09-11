@@ -38,14 +38,24 @@ ON CONFLICT(id) DO NOTHING`
 // import the listener. The dependency would run the wrong way: sockets are
 // built on storage, not the other way about. Both packages know protocol, and
 // main writes the adapter between them.
-func (s *Store) Append(ctx context.Context, location, function string, recs []protocol.Record) error {
+// The returned count is how many records were new. The rest were already held,
+// which is not an error and not a loss: an event is named by its content, so
+// the same passing arriving twice is the same row, and "already there" is the
+// answer that makes a resend safe.
+//
+// Counted from RowsAffected inside the transaction rather than by comparing
+// Count() before and after. There is one connection goroutine per source and
+// they append concurrently, so a before-and-after comparison would attribute
+// another connection's inserts to this batch — a number that is wrong only
+// under load, which is when it would be read.
+func (s *Store) Append(ctx context.Context, location, function string, recs []protocol.Record) (int, error) {
 	if len(recs) == 0 {
-		return nil
+		return 0, nil
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("store: beginning a write: %w", err)
+		return 0, fmt.Errorf("store: beginning a write: %w", err)
 	}
 	// A rollback after a successful commit is a no-op, so this covers every
 	// path out of the function without a flag to track which one was taken.
@@ -53,7 +63,7 @@ func (s *Store) Append(ctx context.Context, location, function string, recs []pr
 
 	stmt, err := tx.PrepareContext(ctx, insertEvent)
 	if err != nil {
-		return fmt.Errorf("store: preparing the write: %w", err)
+		return 0, fmt.Errorf("store: preparing the write: %w", err)
 	}
 	defer stmt.Close()
 
@@ -62,17 +72,27 @@ func (s *Store) Append(ctx context.Context, location, function string, recs []pr
 	// them orderable as the group they arrived as.
 	received := time.Now().UnixMilli()
 
+	inserted := 0
 	for i, r := range recs {
 		id := EventID(location, function, r)
-		if _, err := stmt.ExecContext(ctx, id, location, function, canonical(r), received); err != nil {
-			return fmt.Errorf("store: writing record %d of %d: %w", i+1, len(recs), err)
+		res, err := stmt.ExecContext(ctx, id, location, function, canonical(r), received)
+		if err != nil {
+			return 0, fmt.Errorf("store: writing record %d of %d: %w", i+1, len(recs), err)
+		}
+		// ON CONFLICT DO NOTHING makes this 0 for a record already held and 1
+		// for a new one. An error here is not worth failing the write over —
+		// the record is safely in the transaction either way — so the count
+		// degrades rather than the append.
+		if n, err := res.RowsAffected(); err == nil {
+			inserted += int(n)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: committing %d records: %w", len(recs), err)
+		return 0, fmt.Errorf("store: committing %d records: %w", len(recs), err)
 	}
-	return nil
+	// Zero only after a successful commit, because a rollback returns above.
+	return inserted, nil
 }
 
 // canonical renders a record for storage, sorted by key.

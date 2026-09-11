@@ -18,8 +18,10 @@ import (
 	"time"
 
 	"github.com/lalobeq/alumia-agent-v2/internal/config"
+	"github.com/lalobeq/alumia-agent-v2/internal/listener"
 	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 	"github.com/lalobeq/alumia-agent-v2/internal/store"
+	"github.com/lalobeq/alumia-agent-v2/internal/upload"
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
@@ -454,11 +456,11 @@ func TestPruneRunsAtStartupAndDeletesOnlyDeliveredEvents(t *testing.T) {
 
 	ctx := context.Background()
 	rec := protocol.Record{"c": "0000041", "t": "13:11:30.904"}
-	if err := r.store.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{rec}); err != nil {
+	if _, err := r.store.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{rec}); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 	undelivered := protocol.Record{"c": "0000099", "t": "13:12:30.904"}
-	if err := r.store.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{undelivered}); err != nil {
+	if _, err := r.store.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{undelivered}); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 	if err := r.store.MarkDelivered(ctx, []string{store.EventID("10KM", protocol.FuncPassing, rec)}); err != nil {
@@ -748,5 +750,58 @@ func TestTheRotationSettingsAreCarried(t *testing.T) {
 	// the last race that mattered, and size and count already bound it.
 	if rotating.MaxAge != 0 {
 		t.Errorf("MaxAge is %d; logs would be deleted by age", rotating.MaxAge)
+	}
+}
+
+// The store counts what was new; this is the wire that carries the answer to
+// the page, and it had no test until removing it changed nothing.
+//
+// Deleting the h.deduplicated call left every test in the project green while
+// the status page quietly went back to being unable to tell a race from a
+// replay — which is the exact failure the counter was added for.
+func TestTheSinkReportsWhatWasAlreadyHeld(t *testing.T) {
+	web, _ := webServer(t, http.StatusOK)
+	cfg := testConfig(t, web.URL)
+	cfg.Status.Listen = "127.0.0.1:0" // assemble binds it; a busy 8090 is not this test's business
+
+	r, err := assemble(cfg, quietLog())
+	if err != nil {
+		t.Fatalf("assemble: %v", err)
+	}
+	defer r.store.Close()
+
+	h := newHealth()
+	into := sink(r.store, h, upload.NewWake())
+
+	batch := listener.Batch{
+		Location: "5KM",
+		Function: protocol.FuncPassing,
+		Records: []protocol.Record{
+			{"c": "0000041", "t": "13:11:30.904"},
+			{"c": "0000042", "t": "13:11:31.221"},
+			{"c": "0000043", "t": "13:11:31.998"},
+		},
+	}
+
+	ctx := context.Background()
+	if err := into(ctx, batch); err != nil {
+		t.Fatalf("first append: %v", err)
+	}
+	if got := h.view("venue-42", time.Now()).Duplicates; got != 0 {
+		t.Errorf("a fresh outbox reported %d already held, want 0", got)
+	}
+
+	// The same batch again: every record is already on disk. The sink must
+	// still return nil — they are durable, which is what the acknowledgement
+	// promises — and the page must be able to say why nothing will be sent.
+	if err := into(ctx, batch); err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	v := h.view("venue-42", time.Now())
+	if v.Duplicates != 3 {
+		t.Errorf("replaying three held records reported %d already held, want 3", v.Duplicates)
+	}
+	if v.Passings != 0 {
+		t.Errorf("the sink is counting passings itself; that is watchSink's job (got %d)", v.Passings)
 	}
 }

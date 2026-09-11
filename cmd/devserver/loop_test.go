@@ -31,7 +31,7 @@ func agentStore(t *testing.T, recs ...protocol.Record) *store.Store {
 	}
 	t.Cleanup(func() { s.Close() })
 	for i, r := range recs {
-		if err := s.Append(context.Background(), "10KM", protocol.FuncPassing,
+		if _, err := s.Append(context.Background(), "10KM", protocol.FuncPassing,
 			[]protocol.Record{r}); err != nil {
 			t.Fatalf("Append %d: %v", i, err)
 		}

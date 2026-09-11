@@ -204,7 +204,7 @@ func assemble(cfg config.Config, log *slog.Logger) (r *relay, err error) {
 	up := upload.New(st, watchSender{inner: send, h: h}, cfg.AgentID,
 		cfg.Upload.BatchMaxEvents, time.Duration(cfg.Upload.BatchMaxWait), log)
 
-	handler := listener.Handle(watchSink(sink(st, wake), h), enc,
+	handler := listener.Handle(watchSink(sink(st, h, wake), h), enc,
 		time.Duration(cfg.Feed.IdleTimeout), log)
 
 	srv, err := listener.Bind(cfg.Sources, watchHandler(handler, h), log)
@@ -251,11 +251,18 @@ const retryAttempts = 5
 //
 // It is a named function rather than a closure written inline at the Bind call
 // for that reason alone. It is the line that deserves to be looked at.
-func sink(st *store.Store, wake chan struct{}) listener.Sink {
+// The health counter is told how many of the batch were new, which is the one
+// thing the status page could not previously say. "Five arrived" and "five
+// arrived and every one of them was already held" looked identical on it, and
+// they mean opposite things: the first is a race, the second is a replay
+// against an outbox that was never cleared.
+func sink(st *store.Store, h *health, wake chan struct{}) listener.Sink {
 	return func(ctx context.Context, b listener.Batch) error {
-		if err := st.Append(ctx, b.Location, b.Function, b.Records); err != nil {
+		inserted, err := st.Append(ctx, b.Location, b.Function, b.Records)
+		if err != nil {
 			return err
 		}
+		h.deduplicated(len(b.Records) - inserted)
 
 		// After the store, never before: a wake sent first would start a drain
 		// looking for something that is not there yet. It never blocks, because

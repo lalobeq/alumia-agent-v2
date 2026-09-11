@@ -15,5 +15,6 @@ import (
 // only ever passed is not known to work — green is also what it would be if the
 // assertions were vacuous.
 func childAppend(ctx context.Context, s *Store, recs []protocol.Record) error {
-	return s.Append(ctx, "crash", protocol.FuncPassing, recs)
+	_, err := s.Append(ctx, "crash", protocol.FuncPassing, recs)
+	return err
 }

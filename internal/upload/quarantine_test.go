@@ -57,7 +57,7 @@ func storeN(t *testing.T, s *store.Store, n int) []string {
 	ids := make([]string, n)
 	for i := range n {
 		rec := protocol.Record{"c": fmt.Sprintf("%07d", i), "t": "13:11:30.904"}
-		if err := s.Append(context.Background(), "10KM", protocol.FuncPassing,
+		if _, err := s.Append(context.Background(), "10KM", protocol.FuncPassing,
 			[]protocol.Record{rec}); err != nil {
 			t.Fatalf("Append %d: %v", i, err)
 		}

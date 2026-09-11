@@ -72,6 +72,7 @@
   <div class="facts">
     <div class="row"><b>Exporters connected</b><span id="connections">–</span></div>
     <div class="row"><b>Passings stored</b><span id="passings">–</span></div>
+    <div class="row" id="dupRow" hidden><b>Already held</b><span id="duplicates">–</span></div>
     <div class="row"><b>Last passing</b><span id="lastPassing">–</span></div>
     <div class="row"><b>Sent to the server</b><span id="uploaded">–</span></div>
     <div class="row"><b>Last upload</b><span id="lastUpload">–</span></div>
@@ -104,6 +105,14 @@ function render(s) {
 
   $("connections").textContent = s.connections;
   $("passings").textContent = s.passings_stored;
+
+  // Shown only when it is not zero, because on a real race it always is and a
+  // permanent "0" is a row nobody reads. When it is not zero it is usually the
+  // whole explanation: passings arriving that the outbox already holds means a
+  // race is being replayed, nothing will be uploaded, and the board at the far
+  // end will stay empty however long anybody waits.
+  $("dupRow").hidden = !s.passings_already_held;
+  $("duplicates").textContent = s.passings_already_held;
   $("lastPassing").textContent = s.last_passing;
   $("uploaded").textContent = s.events_uploaded;
   $("lastUpload").textContent = s.last_upload;
