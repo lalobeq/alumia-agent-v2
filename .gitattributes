@@ -2,3 +2,7 @@
 # checked out on. cmd.exe tolerates LF in most cases and not in all of them, and
 # a demonstration is the wrong place to discover which.
 *.bat text eol=crlf
+
+# The demonstration bundle is read in Notepad on a machine that has never seen
+# this repository. Same reasoning as the batch files above.
+demo/windows/*.txt text eol=crlf

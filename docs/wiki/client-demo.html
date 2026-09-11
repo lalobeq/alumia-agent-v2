@@ -122,6 +122,7 @@ make harness      <i># bin/fakefeed for your Mac</i></code></pre>
   </p>
   <div class="scroll">
 <pre><code>demo/windows/
+├── README.txt                   <i>the whole procedure, for reading on that machine</i>
 ├── alumia.toml                  <i>relative paths, so they land wherever the folder does</i>
 ├── run-demoserver.bat           <i>double-click this, not demoserver.exe</i>
 ├── run-agent-foreground.bat     <i>the fallback if admin rights are refused</i>
@@ -411,7 +412,8 @@ fakefeed -addr &lt;second-mac-ip&gt;:3097 -runners 400 -length 8m -claim 4h     
     <li><b>The whole <code>demo/windows/</code> folder on the stick</b>, with both
         <code>.exe</code> files copied into it. Open <code>run-demoserver.bat</code> in a text
         editor once and check the key in it matches <code>api_key</code> in
-        <code>alumia.toml</code>.</li>
+        <code>alumia.toml</code>. <code>README.txt</code> carries the same procedure as this page
+        in plain text, so it can be read on the laptop being set up rather than on yours.</li>
     <li><b>Know the laptop's IP</b> and have tested port 5000 from your Mac.</li>
     <li><b>Admin rights on their laptop</b> — installing a service and adding firewall rules both
         need them. Worth asking for in advance rather than discovering at the table.</li>
