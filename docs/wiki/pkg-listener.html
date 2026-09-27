@@ -184,6 +184,12 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
     &mdash; which is how the <code>\r\n</code> above became visible at all. See
     <a href="pkg-protocol.html">protocol</a> for what that turned out to mean.
   </p>
+  <p class="note">
+    The example above is from before the 26 Sep fix. The framer now skips line breaks between
+    messages, so the same message is logged as <code>raw=META@Pong</code>, and this log no longer
+    shows the <code>\r\n</code> that it was the first to reveal. The fact that Timing &amp;
+    Scoring sends it is kept in the protocol package's tests and on its page, not here.
+  </p>
   <p>
     At <code>info</code> none of it reaches the log, and it costs nothing: slog checks the level
     before the arguments are formatted. A race is thousands of messages, and at debug they rotate
@@ -350,6 +356,20 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
     and can be told to misbehave — the first thing in this project to drive the real listener and
     the real handler together.
   </p>
+  <p>
+    <code>TestExporterRealTimingAndScoringSession</code> replays a real session byte for byte: two
+    Pongs and a Passing from the 25 Sep 2026 debug log, each followed by <code>\r\n</code>, then a
+    polite close. It requires the location <code>Start</code> at the sink and no line at warn or
+    error. Run against the framing as it was before 26 Sep, it fails with both of that day's
+    symptoms, the second being the exact log line the real run produced:
+    <code>level=ERROR msg="dropping the connection" … stream ended mid-message</code>.
+  </p>
+  <p class="note">
+    The order of its checks is what lets it fail. The listener closes the socket in a
+    <code>defer</code> after the handler returns, so by the time the fake has seen the close,
+    anything the handler was going to log is already written. Reading the log any earlier could
+    pass with the bug still present.
+  </p>
 
   <div class="callout rule">
     <span class="label">It reads literal bytes, never the codec</span>
@@ -506,11 +526,11 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
         messages holds its slot indefinitely and should — but nothing distinguishes that from a
         sender doing it to keep everyone else out. The connection cap is the only defence, and it
         is a blunt one.</li>
-    <li><b>A real exporter's disconnect is logged as an error.</b> Both runs against Timing &amp;
-        Scoring on 25 Sep 2026 ended a connection with <code>stream ended mid-message</code> at
-        error level. Most likely the <code>\r\n</code> it sends after every terminator (see
-        <a href="pkg-protocol.html">protocol</a>) is left in the buffer when it closes, and reads as
-        an unfinished message. Not yet confirmed, and not yet fixed.</li>
+    <li><b>A clean end has been proven only with the bytes of one exporter.</b> The false
+        <code>stream ended mid-message</code> on every disconnect from Timing &amp; Scoring was the
+        <code>\r\n</code> after its last message, confirmed by the test above and fixed in the
+        <a href="pkg-protocol.html">framing</a> on 26 Sep 2026. Whether another exporter ends its
+        messages some other way is unknown until one is met.</li>
   </ul>
 </section>
 

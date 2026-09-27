@@ -96,7 +96,7 @@
 │   │   ├── parse.go           <i>envelope, and records read by key name</i>
 │   │   ├── encode.go          <i>the acknowledgements, and Message.Records</i>
 │   │   ├── severity.go        <i>what a failure costs: nothing, a message, the link</i>
-│   │   ├── framing_test.go    <i>the vendor corpus, truncation, the size bound</i>
+│   │   ├── framing_test.go    <i>the vendor corpus, truncation, the size bound, real line ends</i>
 │   │   ├── parse_test.go      <i>both layers, and the 200-permutation shuffle</i>
 │   │   ├── encode_test.go     <i>every reply against the vendor's own string</i>
 │   │   ├── severity_test.go   <i>every error path, and what each one costs</i>
@@ -227,9 +227,10 @@
         <td class="k">protocol</td>
         <td class="nowrap"><span class="tag built">Built</span></td>
         <td>The MYLAPS V2 wire format in both directions, with no I/O in it: framing on the
-            <code>@$</code> terminator under a size bound, the envelope and records read by key
-            name, the acknowledgements written back, and a taxonomy that says whether a failure
-            costs nothing, one message, or the connection. Every worked example in the manual is
+            <code>@$</code> terminator under a size bound, skipping the line ends a real exporter
+            adds, the envelope and records read by key name, the acknowledgements written back,
+            and a taxonomy that says whether a failure costs nothing, one message, or the
+            connection. Every worked example in the manual is
             pinned field by field, and four fuzz targets assert the invariants over input
             nobody chose. Phase&nbsp;1 complete.</td>
       </tr>

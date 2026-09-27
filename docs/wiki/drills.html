@@ -251,6 +251,25 @@ drift over 4h0m1s and 465 samples:
   </div>
 
   <div class="callout trap">
+    <span class="label">Trap &middot; data that is wrong the same way at both ends</span>
+    <p>
+      The drills check that nothing is lost: the counts, and the same set of identities at both
+      ends. They do not check that what arrived is <em>what was sent</em>. On 25 Sep 2026 the real
+      Timing &amp; Scoring put <code>\r\n</code> in front of every location, and every passing
+      was stored and delivered as <code>"\r\nStart"</code>, wrong in the same way at both ends.
+      Both of those checks pass on that.
+    </p>
+    <p>
+      Shown on 26 Sep: with the fake feeds sending <code>\r\n</code> as the real exporter does,
+      <code>make drill</code> passes against the framing as it was <em>before</em> the fix. That bug
+      is guarded by the <a href="pkg-protocol.html">protocol</a> and
+      <a href="pkg-listener.html">listener</a> tests, not here. A drill that compared the location
+      names the server received against the mats the feed was given would close the gap
+      <span class="tag planned">proposed</span>.
+    </p>
+  </div>
+
+  <div class="callout trap">
     <span class="label">Trap &middot; a drill that tests yesterday's binary</span>
     <p>
       <code>go test -tags drill</code> happily runs whatever is sitting in <code>bin/</code>. A

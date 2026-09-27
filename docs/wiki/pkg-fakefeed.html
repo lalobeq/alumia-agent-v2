@@ -58,7 +58,7 @@
     <span><b>Status</b> the race and the faults, run against the real agent</span>
     <span><b>Build</b> <code>make fakefeed</code> &middot; both halves: <code>make harness</code></span>
     <span><b>Files</b> main.go, wire.go, race.go, feed.go, faults.go</span>
-    <span><b>Coverage</b> 76.6% of statements</span>
+    <span><b>Coverage</b> 81.5% of statements</span>
   </div>
 </header>
 
@@ -123,6 +123,30 @@
     The reply scanner is written out here too, for the same reason: reading the agent&rsquo;s
     framing with the agent&rsquo;s framing code would hide a bug in it from both sides.
   </p>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a stand-in kinder than the thing it stands in for</span>
+    <p>
+      This feed followed the manual, and the manual shows every message ending <code>@$</code>.
+      The real Timing &amp; Scoring, met on 25 Sep 2026, follows every <code>@$</code> with
+      <code>\r\n</code>. Nothing here sent it, so the agent met it for the first time at a client
+      demonstration, where it put <code>\r\n</code> in front of every location and logged a false
+      error on every disconnect (see <a href="pkg-protocol.html">protocol</a>).
+    </p>
+    <p>
+      Since 26 Sep every message this feed builds ends <code>terminator + lineEnd</code>:
+      <code>pong</code>, <code>ping</code>, <code>passing</code> and both junk messages. The line
+      end is added in the builders, not in <code>write</code>, because <code>split</code> calls
+      <code>write</code> twice for one message and would put it through the middle of the
+      terminator. <code>lineEnd</code> belongs to sending only: the agent&rsquo;s replies carry
+      none, and the reply scanner still cuts on the terminator alone.
+    </p>
+    <p>
+      The vendor-example test now has exactly one chosen difference from the document, the
+      <code>\r\n</code>, written out as the two bytes rather than as the constant so that a wrong
+      constant cannot pass by agreeing with itself.
+    </p>
+  </div>
 </section>
 
 <section>
@@ -238,6 +262,26 @@
     </p>
   </div>
 
+  <div class="callout trap">
+    <span class="label">Trap &middot; a split that stopped splitting, and still passed</span>
+    <p>
+      <code>split</code> found its cut by counting from the end, <code>len(msg) - 1</code>, which
+      was between the <code>@</code> and the <code>$</code> for as long as a message ended at the
+      terminator. Once messages gained a line end the same arithmetic cut between the
+      <code>\r</code> and the <code>\n</code>. The fault still ran, the passing still arrived whole,
+      and the end-to-end test <code>TestTheSplitFaultCutsThroughTheTerminator</code> still passed,
+      with the terminator arriving in one piece and nothing the fault is named for being tested.
+    </p>
+    <p>
+      That was shown, not supposed: with the builders changed and <code>split</code> untouched, the
+      end-to-end test passed and the byte-level one reported
+      <code>"10KM@Passing@7@$\r"</code> then <code>"\n"</code>. The cut is now found from the
+      terminator, <code>strings.LastIndex(msg, terminator) + 1</code>. The byte-level test builds its
+      message with <code>passing</code> rather than using a literal, since a literal with no line end
+      would never have noticed.
+    </p>
+  </div>
+
   <p class="note">
     Each fires once, and only after <code>-fault-after</code> messages. A fault that fired every
     time would mean the drill was never about recovery.
@@ -278,14 +322,21 @@
     <li><b>It never reconnects.</b> After <code>drop</code> it exits and says so. Reconnecting is
         the drill&rsquo;s job &mdash; run it again &mdash; but real Timing &amp; Scoring dials back
         by itself, so this is a difference from the thing it imitates.</li>
-    <li><b>No Marker, no Ping, no V1.</b> It sends Passings and nothing else. A Marker takes a
-        different acknowledgement, and the agent handles both; only one is exercised from out
-        here.</li>
+    <li><b>No Marker, no V1.</b> It sends Pong, Ping and Passings. A Marker takes a different
+        acknowledgement, and the agent handles both; only one is exercised from out here.</li>
     <li><b>Faults fire once and one at a time.</b> There is no way to script a sequence, so a drill
         combining two failures has to be run twice.</li>
-    <li><b>The record values are plausible rather than real.</b> They follow the vendor&rsquo;s
-        worked example in shape and field order; no capture from real hardware has ever been
-        compared against them.</li>
+    <li><b>The record values follow the manual, not the real exporter.</b> They copy the
+        vendor&rsquo;s worked example in shape and key order. The first real capture, 25 Sep 2026,
+        carries the same eleven keys in a different order: <code>c ct t d l dv re an g n b</code>
+        against the example&rsquo;s <code>t c ct d l dv re an g b n</code>. It also sends an
+        <code>an</code> of <code>-1</code>. The agent parses by key name, so the order costs
+        nothing, but this feed has never sent it the way the real one does.</li>
+    <li><b>Its stub agent reads the line end as part of the next message.</b> The tests&rsquo; stand-in
+        for the agent frames with this feed&rsquo;s own reply scanner, which does not skip
+        <code>\r\n</code>, so it records messages as <code>"\r\n10KM@Passing@…"</code>. Every
+        current test looks only at fields after the location and is unaffected. A new test that
+        compares whole messages will not be.</li>
   </ul>
 </section>
 

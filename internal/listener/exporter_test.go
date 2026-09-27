@@ -207,6 +207,54 @@ func TestExporterHoldsAConversation(t *testing.T) {
 	}
 }
 
+// A session as the real Timing & Scoring holds one, byte for byte: taken from
+// the agent's debug log of 25 Sep 2026, second run, where every "@$" was
+// followed by "\r\n" — one Pong per location, a Passing, then a polite close.
+// The same bytes as realExporterStream in the protocol tests; repeated here
+// because this is the level at which the bug was seen.
+//
+// Two things went wrong on that day and this checks both. The location reached
+// the sink as "\r\nStart", and the "\r\n" left over when the exporter hung up
+// was logged at error as a message cut short. The order of the checks matters:
+// the socket is closed only after the handler returns, so once expectClosed has
+// seen the close, anything the handler was going to log is already in logs.
+func TestExporterRealTimingAndScoringSession(t *testing.T) {
+	var mu sync.Mutex
+	var batches []Batch
+
+	addr, logs := agent(t, func(_ context.Context, b Batch) error {
+		mu.Lock()
+		batches = append(batches, b)
+		mu.Unlock()
+		return nil
+	})
+
+	e := dial(t, addr)
+	e.send("Start@Pong@$\r\n")
+	e.expect("Test@AckPong@Version2.1@$")
+	e.send("Meta@Pong@$\r\n")
+	e.expect("Test@AckPong@Version2.1@$")
+	e.send("Start@Passing@c=4600997|ct=UH|t=14:43:12.966|d=260925|l=2|dv=1|re=0|an=-1|g=46|n=46-997|b=997" +
+		"@c=0000235|ct=UH|t=14:43:12.972|d=260925|l=2|dv=1|re=0|an=-1|g=0|n=235|b=235@2@$\r\n")
+	e.expect("Test@AckPassing@2@$")
+	e.halfClose()
+	e.expectClosed()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(batches) != 1 {
+		t.Fatalf("the sink saw %d batches, want 1", len(batches))
+	}
+	if batches[0].Location != "Start" {
+		t.Errorf("location = %q, want %q", batches[0].Location, "Start")
+	}
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "level=ERROR") || strings.Contains(line, "level=WARN") {
+			t.Errorf("a clean session logged: %s", line)
+		}
+	}
+}
+
 // The fake has to be able to fail, or it is decoration. This points it at a
 // server that answers a Pong with the wrong thing — the V1 answer, which is the
 // mistake that actually matters — and requires the fake's own comparison to

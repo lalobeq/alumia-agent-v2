@@ -140,10 +140,13 @@
 
   <div class="api">
     <span class="sig">func <b>ScanMessages</b>(data []byte, atEOF bool) (advance int, token []byte, err error)</span>
-    <p class="role">A <code>bufio.SplitFunc</code>. Three branches: a terminator in the buffer means
-      advance past it and return what came before; at EOF with bytes still held means
-      <code>ErrTruncated</code>; anything else returns <code>(0, nil, nil)</code>, which is bufio's
-      way of asking to be called again with more data.</p>
+    <p class="role">A <code>bufio.SplitFunc</code>. It first counts the <code>\r</code> and
+      <code>\n</code> bytes at the front of the buffer, then looks past them. A terminator means
+      advance past the line breaks, the message and the terminator, and return the message. At EOF
+      with anything but line breaks still held means <code>ErrTruncated</code>. Otherwise it
+      returns <code>(skip, nil, nil)</code>: the line breaks are consumed and no token is
+      produced, which with <code>skip</code> at zero is bufio's way of asking to be called again
+      with more data.</p>
     <p class="role">It is a <code>SplitFunc</code> rather than a loop over reads for one reason,
       below. Being a pure function of two arguments also means the whole of it is table-tested with
       no socket anywhere.</p>
@@ -172,6 +175,45 @@
       ending in <code>@</code> followed by a read starting with <code>$</code> is a real boundary
       that per-read searching cannot see. A <code>SplitFunc</code> is handed the whole accumulated
       buffer on every call, so that case is not handled carefully — it cannot arise.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · the line end the manual does not show</span>
+    <p>
+      The real Timing &amp; Scoring, met for the first time on 25 Sep 2026, writes
+      <code>\r\n</code> after every <code>@$</code>. The manual never shows it, and until that day
+      nothing in this repository sent it. Framing split on the terminator alone, so the pair became
+      the start of the next message. Every location but the first on a connection read
+      <code>"\r\nStart"</code>: all 1,034 passings stored that day. And the pair after the last
+      message, with no terminator behind it, was reported as <code>ErrTruncated</code> at error
+      level every time the exporter hung up politely. Fixed on 26 Sep.
+    </p>
+    <p>
+      <b>Fixed here, in the framing, not in the parser.</b> The line break belongs to neither
+      message, and where a message starts is the framer's question. The reference trims in its
+      parser, which fixes the location but needs a second rule at end of stream for the false
+      truncation. Here one rule covers both.
+    </p>
+    <p>
+      <b>Only <code>\r</code> and <code>\n</code>, not whitespace in general.</b> This differs from
+      the reference, which trims <code>" \t\r\n"</code>, deliberately. Those two are the bytes seen,
+      and a line break cannot be part of a name typed into a single-line field. A space can be.
+      Trimming it would change the location, and with it
+      the <a href="pkg-store.html">identity</a> of every passing at that mat. If a space ever does
+      turn up between messages, it arrives as a visibly odd location name, which is a better
+      failure than silently changed data.
+    </p>
+    <p>
+      <b>No token, not an empty one.</b> Go's scanner treats a <code>nil</code> token as "keep
+      going" and an empty non-nil token as a message. Returning <code>data[:0]</code> for the
+      skipped bytes would hand the parser an empty message for every line break. Deliberately
+      breaking the code that way fails six rows of the table and the real stream.
+    </p>
+    <p>
+      <b>Consumed at once, even with no message behind them.</b> A <code>\r</code> can end one read
+      and its <code>\n</code> start the next. Skipping whatever is there, instead of waiting for
+      the pair, makes that case identical to the pair arriving together.
     </p>
   </div>
 
@@ -450,6 +492,15 @@
     pair of bytes including the <code>@</code> and <code>$</code> of every terminator.
   </p>
   <p>
+    <code>TestRealExporterStream</code> is three messages exactly as Timing &amp; Scoring sent them
+    on 25 Sep 2026, <code>\r\n</code> included. It is run whole and one byte per read, and requires
+    the sources <code>Start</code>, <code>Meta</code>, <code>Start</code> and a clean end. Before the
+    fix it failed with <code>"\r\nMeta"</code> and <code>ErrTruncated</code>, the two symptoms
+    in the day's log. The bytes are a Go string literal with explicit escapes, not a file under
+    <code>testdata</code>: git rewrites line endings in text files on checkout, and a fixture that
+    lost its <code>\r</code> would pass while testing nothing.
+  </p>
+  <p>
     <code>parse_test.go</code> covers both layers, the shuffle requirement — 200 seeded
     permutations of the vendor's passing record plus the reversed order — and one test that holds
     a parsed message while the scanner reads on, which is what pins the string signature.
@@ -540,6 +591,12 @@
     loudly if the limit ever becomes a multiple of three.
   </p>
   <p class="note">
+    The line-break rule was broken both ways it is likely to be broken later. Widening the skip to
+    include a space, the reference's choice, is caught by exactly one row: "only line breaks are
+    skipped: a leading space is data". That row passed before the fix too, which is the point of
+    it: it guards against overcorrecting, not against the bug.
+  </p>
+  <p class="note">
     And one break could not be falsified at all, which is worth knowing rather than hiding. Naming
     <code>ErrTruncated</code> and <code>bufio.ErrTooLong</code> explicitly in
     <code>SeverityOf</code> has no behavioural effect — both reach the same answer through the
@@ -551,20 +608,15 @@
 <section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
-    <li><b>The line break a real exporter sends between messages.</b> Timing &amp; Scoring, met
-        for the first time on 25 Sep 2026, follows every <code>@$</code> with <code>\r\n</code>.
-        Framing splits on the terminator alone, so every message after the first on a connection
-        begins with those two bytes, and <code>ParseMessage</code> keeps them as part of the source
-        name. All 1,034 passings stored in that test have a location of <code>"\r\nSALIDA"</code>,
-        <code>"\r\nStart"</code> or <code>"\r\nMeta"</code>, while the first message on the same
-        connection named <code>SALIDA</code> plainly.
-        <br>That is not cosmetic. <a href="pkg-store.html">The store</a>'s identity includes the
-        location, so a passing resent as the first message of a new connection would hash
-        differently from the copy already stored with the prefix, and be stored twice. Nothing here
-        caught it because no carriage return appears anywhere a message comes from in this
-        repository: not the tests, the spec extracts, the fuzz corpus, or either fake feed. Found by
-        the debug wire logging in <a href="pkg-listener.html">listener</a>. Not yet
-        fixed.</li>
+    <li><b>A fuzz property for the line-break rule.</b> <code>FuzzScanMessages</code> checks that
+        no token contains the terminator. It does not check that no token begins with
+        <code>\r</code> or <code>\n</code>, which is the property the 26 Sep fix established. The
+        table and <code>TestRealExporterStream</code> pin it, but only for the inputs they
+        name.</li>
+    <li><b>Only the first real exporter's bytes.</b> <code>\r\n</code> is what one Timing &amp;
+        Scoring installation sent on one laptop. Another version or another exporter could separate
+        messages differently. A space or tab would arrive as part of the location, visibly and
+        deliberately (see the trap above).</li>
     <li><b>Typed values.</b> Every value is a string. Nothing converts <code>t=13:11:30.904</code>
         to a time, <code>l=13</code> to an integer, or <code>d=120606</code> to a date — and that
         last one carries a two-digit year, so whatever does it will have to decide what century

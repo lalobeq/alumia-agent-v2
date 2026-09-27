@@ -306,6 +306,42 @@ open pages/protocol-*.png</code></pre>
   </p>
 </section>
 
+<section>
+  <h2>What the real exporter does that the manual does not show</h2>
+  <p>
+    Everything above is the document. This section is observation: Timing &amp; Scoring on one
+    Windows laptop, two runs on 25 Sep 2026, recorded by the agent's debug log. One installation is
+    one data point, so treat each line as "seen", not as "guaranteed".
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Seen</th><th>What it means for a reader of the wire</th></tr></thead>
+    <tbody>
+      <tr><td class="k">"@$\r\n"</td>
+          <td>Every message is followed by a Windows line end, which no example in the manual has.
+              A framer that cuts on <code>@$</code> alone hands the pair to the next message. The
+              agent skips <code>\r</code> and <code>\n</code> between messages since 26 Sep; see
+              <a href="pkg-protocol.html">protocol</a>.</td></tr>
+      <tr><td class="k">one Pong per location</td>
+          <td>A connection opens with <code>SALIDA@Pong</code>, <code>META@Pong</code>,
+              <code>PC@Pong</code>, apparently one for each location configured in Timing &amp;
+              Scoring, each answered with an <code>AckPong</code>, all on the one connection. In the
+              first run <code>PC</code> was announced and never sent a passing.</td></tr>
+      <tr><td class="k">Toolkit@Ping</td>
+          <td>Keepalives carry the source name <code>Toolkit</code>, which is not a location. The
+              source of a message is not always a mat.</td></tr>
+      <tr><td class="k">c ct t d l dv re an g n b</td>
+          <td>The key order of a Passing record. The worked example has
+              <code>t c ct d l dv re an g b n</code>, so the order really does differ from the
+              document, as the manual warned it might.</td></tr>
+      <tr><td class="k">an=-1</td>
+          <td>An antenna value that is neither an antenna number nor a BibTag mask, in the second
+              run. Meaning not established.</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
 <footer>
   <code>docs/wiki/protocol-reference.html</code> · source: the vendor manual, printed pages
   9&ndash;13 · worked examples in <code>internal/protocol/testdata/</code> · see also

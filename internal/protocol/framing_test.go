@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -87,6 +88,43 @@ func TestScanMessages(t *testing.T) {
 			atEOF:   true,
 			advance: 10, token: "T&S@Ping", hasTok: true,
 		},
+		{
+			name:    "a line break before a message is skipped, not kept",
+			data:    "\r\nMeta@Pong@$",
+			advance: 13, token: "Meta@Pong", hasTok: true,
+		},
+		{
+			name:    "line breaks with no message behind them yet are consumed",
+			data:    "\r\n",
+			advance: 2,
+		},
+		{
+			name:    "a lone carriage return is consumed; its line feed may be in the next read",
+			data:    "\r",
+			advance: 1,
+		},
+		{
+			name:    "a line break is not a message, so skipping it cannot make an empty one",
+			data:    "\r\n@$",
+			advance: 4, token: "", hasTok: true,
+		},
+		{
+			name:    "a line break at EOF is a clean end, not truncation",
+			data:    "\r\n",
+			atEOF:   true,
+			advance: 2,
+		},
+		{
+			name:  "a partial tail behind a line break at EOF is still truncation",
+			data:  "\r\nFinish@Pong",
+			atEOF: true,
+			err:   ErrTruncated,
+		},
+		{
+			name:    "only line breaks are skipped: a leading space is data",
+			data:    " Start@Pong@$",
+			advance: 13, token: " Start@Pong", hasTok: true,
+		},
 	}
 
 	for _, tc := range tests {
@@ -151,6 +189,59 @@ func TestSpecExamplesRoundTrip(t *testing.T) {
 				if got[i] != want[i] {
 					t.Errorf("message %d:\n got %q\nwant %q", i, got[i], want[i])
 				}
+			}
+		})
+	}
+}
+
+// realExporterStream is what Timing & Scoring actually wrote on 25 Sep 2026:
+// three messages from one connection of the second run, in the order they
+// arrived, with the longer Passing that came between them left out. Every "@$"
+// is followed by "\r\n", which neither the manual nor any feed in this
+// repository does.
+//
+// A string literal rather than a file under testdata, on purpose: a text file
+// is exactly what git rewrites line endings in on checkout, and a fixture that
+// lost its "\r" would pass while testing nothing.
+const realExporterStream = "Start@Pong@$\r\n" +
+	"Meta@Pong@$\r\n" +
+	"Start@Passing@c=4600997|ct=UH|t=14:43:12.966|d=260925|l=2|dv=1|re=0|an=-1|g=46|n=46-997|b=997" +
+	"@c=0000235|ct=UH|t=14:43:12.972|d=260925|l=2|dv=1|re=0|an=-1|g=0|n=235|b=235@2@$\r\n"
+
+// TestRealExporterStream is the bug found on 25 Sep: the "\r\n" after each
+// terminator was kept as the start of the next message, so every location but
+// the first on a connection began with it, and the trailing pair at the end of
+// the stream was reported as a message cut short.
+func TestRealExporterStream(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		wrap bool
+	}{
+		{name: "whole stream"},
+		{name: "one byte per read", wrap: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s *bufio.Scanner
+			if tc.wrap {
+				s = NewScanner(iotest.OneByteReader(strings.NewReader(realExporterStream)))
+			} else {
+				s = NewScanner(strings.NewReader(realExporterStream))
+			}
+
+			var sources []string
+			for s.Scan() {
+				m, err := ParseMessage(s.Text())
+				if err != nil {
+					t.Fatalf("ParseMessage(%q) = %v", s.Text(), err)
+				}
+				sources = append(sources, m.Source)
+			}
+			if err := s.Err(); err != nil {
+				t.Errorf("Err() = %v, want nil: a line break after the last message is a clean end", err)
+			}
+			want := []string{"Start", "Meta", "Start"}
+			if !slices.Equal(sources, want) {
+				t.Errorf("sources = %q, want %q", sources, want)
 			}
 		})
 	}

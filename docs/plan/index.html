@@ -59,8 +59,8 @@
     <p class="note">
       On 25 Sep 2026 it met a MYLAPS exporter for the first time &mdash; Timing &amp; Scoring on
       the demonstration laptop, two runs &mdash; and the first thing it learned is a framing bug no
-      test in this repository could have found. See the last entry in the log. What has still never
-      happened: it has not talked to the real Alumia server. Every server it has ever spoken to was
+      test in this repository could have found, fixed on 26 Sep. See the last entries in the log.
+      What has still never happened: it has not talked to the real Alumia server. Every server it has ever spoken to was
       written in this repository.
     </p>
   </div>
@@ -1047,6 +1047,37 @@
         would delete the record of the last race that mattered after a quiet season.
       </p>
       <span class="stamp">9 Sep 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>Line breaks between messages are skipped by the framer, and only line breaks</h3>
+      <p>
+        The real Timing &amp; Scoring writes <code>\r\n</code> after every <code>@$</code>, and the
+        manual never shows it. Kept, the pair became the head of the next message: every location
+        but a connection's first read <code>"\r\nStart"</code>, which no server mapping would
+        match, and the pair after the last message was logged at error as a message cut short on
+        every polite disconnect. <code>ScanMessages</code> now consumes <code>\r</code> and
+        <code>\n</code> in front of a message, and treats a buffer holding nothing else at end of
+        stream as a clean end.
+      </p>
+      <p>
+        <b>In the framer, not the parser.</b> The reference trims in its parser, which fixes the
+        location and needs a second rule for the false truncation. Where a message starts is the
+        framer's question, and answering it there fixes both with one rule.
+      </p>
+      <p>
+        <b>Not whitespace in general</b>, which is where this deliberately departs from the
+        reference's <code>" \t\r\n"</code>. A line break cannot be part of a name typed into a
+        single-line field and a space can, and the location is part of every passing's identity:
+        trimming a space would silently change data. A space between messages, if one ever
+        appears, arrives as a visibly odd location name instead.
+      </p>
+      <p>
+        The cost is paid once, at upgrade: every passing's id changes because its location does.
+        Events already in an outbox go out as they were stored, and a passing the exporter resends
+        afterwards gets the new id. Upgrade between races, with nothing pending.
+      </p>
+      <span class="stamp">26 Sep 2026</span>
     </div>
 
   </div>
@@ -2634,6 +2665,36 @@
           <br><br>
           The recordings themselves are not committed: a whole run's database and log is not a
           fixture, and a real message worth keeping will be extracted into one on purpose.
+        </td>
+      </tr>
+      <tr>
+        <td>26 Sep 2026</td>
+        <td>
+          <b>The line end, fixed, and the fakes taught to send it.</b> <code>ScanMessages</code>
+          skips <code>\r</code> and <code>\n</code> in front of a message; see the decision above
+          for where and why only those two. Tested first and seen failing: seven table rows, and
+          three real messages from the 25 Sep log as a string literal. Git rewrites line endings in
+          text files, so a fixture file could lose its <code>\r</code> unnoticed. A listener test
+          replays the real session and fails on the old framer with both of that day's symptoms,
+          the second being the exact error line the real run logged. Breaking the fix both
+          likely ways (skipping spaces too, and an empty token instead of none) is caught each
+          time.
+          <br><br>
+          Both fake feeds now end every message <code>\r\n</code>. Doing so reproduced a trap
+          before it was fixed: <code>split</code> counted its cut from the end of the message, so
+          it began cutting between <code>\r</code> and <code>\n</code>. The end-to-end split
+          test stayed green, and only the byte-level test, rewritten to use a built message,
+          went red. The cut is now found from the terminator.
+          <br><br>
+          <b>The drills do not guard this.</b> Run against the old framer with the new feeds,
+          <code>make drill</code> passes: they compare counts and identity sets, and a location
+          that is wrong the same way at both ends satisfies both. A drill that compares the
+          location names received with those sent would close it, and is proposed on the drills
+          page. Checked end to end by hand instead: the real agent and
+          <code>controlledfakefeed</code>, locations stored as exactly <code>START</code> and
+          <code>FINISH</code>, nothing logged at the disconnect.
+          <br><br>
+          Not yet on the demonstration laptop, whose agent was built before the fix.
         </td>
       </tr>
     </tbody>

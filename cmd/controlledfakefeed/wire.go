@@ -24,17 +24,29 @@ import (
 // Nothing escapes anything. A value carrying @ or | or $ changes the meaning of
 // the message, which is why the agent checks its own output for all three, and
 // why this file can produce a broken message simply by putting one in.
+//
+// Every message this feed sends ends terminator + lineEnd, because that is what
+// the real Timing & Scoring sent on 25 Sep 2026: "\r\n" after every "@$", which
+// the manual never shows. The first version of this feed followed the manual,
+// and so the agent met the line end for the first time at a client demo. A
+// stand-in kinder than the thing it stands in for hides exactly the bugs it is
+// there to find.
+//
+// lineEnd belongs to what this feed sends and to nothing it reads: the agent's
+// replies carry no line end, and newScanner still cuts them on the terminator
+// alone.
 const (
 	fieldSep   = "@"
 	pairSep    = "|"
 	kvSep      = "="
 	terminator = "@$"
+	lineEnd    = "\r\n"
 )
 
 // pong opens the conversation. Timing & Scoring is the client here: it dials
 // the agent, and the agent answers with the version.
 func pong(source string) string {
-	return source + fieldSep + "Pong" + terminator
+	return source + fieldSep + "Pong" + terminator + lineEnd
 }
 
 // ping is the keepalive. Timing & Scoring sends one when it has nothing else to
@@ -45,7 +57,7 @@ func pong(source string) string {
 // half an hour. The agent's idle watchdog is three minutes, and it is right to
 // be — a link that has gone quiet with no keepalive on it has gone.
 func ping(source string) string {
-	return source + fieldSep + "Ping" + terminator
+	return source + fieldSep + "Ping" + terminator + lineEnd
 }
 
 // passing builds one Passing message: the location as the source, then a record
@@ -64,6 +76,7 @@ func passing(location string, records []record, number string) string {
 	b.WriteString(fieldSep)
 	b.WriteString(number)
 	b.WriteString(terminator)
+	b.WriteString(lineEnd)
 	return b.String()
 }
 

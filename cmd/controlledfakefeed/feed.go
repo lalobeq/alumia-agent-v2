@@ -344,6 +344,11 @@ func stopTimer(t *time.Timer) {
 // The terminator is printed as the two characters it is rather than left
 // invisible at the end of the line, because a reader who cannot see where a
 // message ends cannot see the problem framing solves.
+//
+// The line end after it is printed as the four characters `\r\n` for the same
+// reason, and for a second one: sent to the terminal as bytes it would add a
+// blank line under every message, and it is the pair the agent did not expect
+// the first time it met the real Timing & Scoring.
 func (f *feed) show(number string, cs []crossing, msg string) {
 	what := fmt.Sprintf("%d record", len(cs))
 	if len(cs) != 1 {
@@ -361,7 +366,7 @@ func (f *feed) show(number string, cs []crossing, msg string) {
 
 	fmt.Printf("-> #%s  %-8s %-11s bib %s  at %s\n",
 		number, cs[0].Location, what, shown, cs[0].Record.Time)
-	fmt.Printf("        %s\n", msg)
+	fmt.Printf("        %s\n", strings.TrimSuffix(msg, lineEnd)+`\r\n`)
 }
 
 // stepper turns lines on a reader into permission to send one message.

@@ -94,9 +94,18 @@
   </div>
   <div class="scroll">
 <pre><code>-&gt; #1  START    1 record    bib 43  at 14:24:31.720
-        START@Passing@t=14:24:31.720|c=0001002|ct=UH|d=120606|l=1|dv=4|re=0|an=00001111|g=0|b=43|n=43@1@$
+        START@Passing@t=14:24:31.720|c=0001002|ct=UH|d=120606|l=1|dv=4|re=0|an=00001111|g=0|b=43|n=43@1@$\r\n
   &lt;- ack  1</code></pre>
   </div>
+  <p class="note">
+    Since 26 Sep 2026 every message ends <code>@$\r\n</code>, as the real Timing &amp; Scoring's do
+    (see <a href="pkg-fakefeed.html">fakefeed</a>). <code>show</code> prints the line end as the
+    four characters <code>\r\n</code> rather than sending the bytes to the terminal. Sent as bytes
+    they would add a blank line under every message. Printed as text they show the audience the
+    pair the agent did not expect the first time it met the real exporter. <code>show</code> has
+    no test. The line above was checked by eye on 26 Sep, in a run against the real agent that
+    stored the locations as exactly <code>START</code> and <code>FINISH</code>.
+  </p>
   <p>
     Two lines for what is sent, because they answer different questions. The summary is what a
     person watching wants — which runner, which mat, what time. The second is the bytes the agent
@@ -218,7 +227,10 @@ bin/controlledfakefeed -addr 127.0.0.1:3097 \
   <ul class="plain">
     <li><b>It is a copy, and nothing enforces that.</b> No test compares the two trees, and nothing
         fails when <code>cmd/fakefeed</code> changes and this does not. The only defence is the
-        sentence in the package comment.</li>
+        sentence in the package comment. The 26 Sep line-end change was carried across by hand:
+        <code>wire.go</code>, <code>faults.go</code> and <code>wire_test.go</code> copied after
+        checking they were byte-identical to fakefeed's beforehand, and <code>faults_test.go</code>
+        patched, since it differs by one line.</li>
     <li><b>No way to step backwards, or to skip.</b> The race plays forwards one message at a time
         and that is all.</li>
     <li><b>The echo cannot be narrowed.</b> It is all messages or none — no filter by mat, by bib,

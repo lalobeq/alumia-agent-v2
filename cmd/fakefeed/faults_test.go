@@ -295,11 +295,17 @@ func (r *recorder) Write(b []byte) (int, error) {
 // the cut is, which is the point of the framing. What has to be true is that
 // the terminator is genuinely broken across two writes, or the fault is only
 // pretending to test it.
+//
+// The message is one this feed builds, not a literal. It used to be a literal
+// with no line end, which would have gone on passing once every real message
+// ended "\r\n" and the cut, counted from the end, landed between the "\r" and
+// the "\n" — the terminator arriving whole in the first write, and nothing
+// tested.
 func TestTheSplitPutsTheTerminatorAcrossTwoWrites(t *testing.T) {
 	rec := &recorder{}
 	f := &feed{conn: rec, log: quietLog(), faults: plan(t, faultSplit)}
 
-	const msg = "10KM@Passing@c=1@7@$"
+	msg := passing("10KM", nil, "7")
 	if err := f.faults.send(f, msg); err != nil {
 		t.Fatalf("send: %v", err)
 	}
@@ -314,7 +320,7 @@ func TestTheSplitPutsTheTerminatorAcrossTwoWrites(t *testing.T) {
 		t.Errorf("the first write already ends the message: %q — nothing is being tested",
 			rec.writes[0])
 	}
-	if !strings.HasSuffix(rec.writes[0], "@") || rec.writes[1] != "$" {
+	if !strings.HasSuffix(rec.writes[0], "@") || rec.writes[1] != "$\r\n" {
 		t.Errorf("the cut is not inside the terminator: %q then %q",
 			rec.writes[0], rec.writes[1])
 	}

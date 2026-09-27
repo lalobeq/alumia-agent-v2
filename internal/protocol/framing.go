@@ -35,14 +35,38 @@ var ErrTruncated = errors.New("protocol: stream ended mid-message")
 // answers where a message ends, and nothing else. Whether a message is
 // well-formed is the parser's question, and keeping the two apart means a
 // malformed message costs one message rather than the connection.
+//
+// Line breaks in front of a message are skipped, because Timing & Scoring
+// writes "\r\n" after every terminator. The manual does not say so and no feed
+// in this repository did; the first real exporter, on 25 Sep 2026, did. Kept,
+// the pair became the start of the next message — every location but the first
+// on a connection read "\r\nStart" — and the pair after the last message was
+// reported as a message cut short.
+//
+// Only '\r' and '\n', not whitespace in general. Those are the bytes seen, and
+// a line break cannot be part of a location name typed into a single-line
+// field; a space can be, and trimming it would change what the name is and so
+// the identity of every passing at it. The reference trims " \t\r\n" in its
+// parser instead — see the protocol package page for why not here.
+//
+// Skipped bytes are consumed at once, with no token, even when no message
+// follows them yet. That is what makes a "\r" at the end of one read and its
+// "\n" at the start of the next come out the same as the pair arriving
+// together. No token is the point: an empty token would be an empty message.
 func ScanMessages(data []byte, atEOF bool) (advance int, token []byte, err error) {
-	if i := bytes.Index(data, terminator); i >= 0 {
-		return i + len(terminator), data[:i], nil
+	skip := 0
+	for skip < len(data) && (data[skip] == '\r' || data[skip] == '\n') {
+		skip++
 	}
-	if atEOF && len(data) > 0 {
+	rest := data[skip:]
+
+	if i := bytes.Index(rest, terminator); i >= 0 {
+		return skip + i + len(terminator), rest[:i], nil
+	}
+	if atEOF && len(rest) > 0 {
 		return 0, nil, ErrTruncated
 	}
-	return 0, nil, nil
+	return skip, nil, nil
 }
 
 // NewScanner returns a Scanner that yields one V2 message per Scan, with the

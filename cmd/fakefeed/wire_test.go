@@ -55,19 +55,29 @@ func TestWhatThisSendsIsWhatTheAgentReads(t *testing.T) {
 		t.Errorf("second record came out as %v", got[1])
 	}
 
-	// And nothing was left over: exactly one message on the wire.
+	// And nothing was left over: exactly one message on the wire, and the line
+	// end after it is not read as the start of another one cut short.
 	if sc.Scan() {
 		t.Errorf("a second message appeared: %q", sc.Text())
+	}
+	if err := sc.Err(); err != nil {
+		t.Errorf("after the message: %v", err)
 	}
 }
 
 // The vendor's own worked example, byte for byte. Anything this feed sends that
 // the document does not is a difference nobody chose.
+//
+// With one exception, and it was chosen: the "\r\n" on the end. The document
+// does not show it; the real Timing & Scoring sent it after every message on
+// 25 Sep 2026, and a feed that leaves it out is kinder than the thing it stands
+// in for. Written as the two bytes rather than as lineEnd, so that a wrong
+// constant cannot pass by agreeing with itself.
 func TestItMatchesTheVendorsExample(t *testing.T) {
 	const want = "10KM@Passing@" +
 		"t=13:11:30.904|c=0000041|ct=UH|d=120606|l=13|dv=4|re=0|an=00001111|g=0|b=41|n=41@" +
 		"t=13:12:21.830|c=0000039|ct=UH|d=120606|l=30|dv=4|re=0|an=00001101|g=0|b=39|n=39@" +
-		"1016@$"
+		"1016@$" + "\r\n"
 
 	got := passing("10KM", []record{
 		{Time: "13:11:30.904", Chip: "0000041", Type: "UH", Date: "120606",
@@ -84,7 +94,7 @@ func TestItMatchesTheVendorsExample(t *testing.T) {
 }
 
 func TestPongOpensTheConversation(t *testing.T) {
-	if got, want := pong("Finish"), "Finish@Pong@$"; got != want {
+	if got, want := pong("Finish"), "Finish@Pong@$\r\n"; got != want {
 		t.Errorf("pong = %q, want %q", got, want)
 	}
 }

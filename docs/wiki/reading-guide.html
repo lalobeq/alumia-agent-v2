@@ -175,10 +175,12 @@
 
 <section>
   <h2>Stage 2 · The wire</h2>
-  <p class="note"><b>internal/protocol/</b> — 449 lines, in this order. About 40 minutes.</p>
+  <p class="note"><b>internal/protocol/</b> — 473 lines, in this order. About 40 minutes.</p>
   <ol class="steps">
     <li><b>framing.go</b> — where one message ends. <code>ScanMessages</code> is a
-        <code>bufio.SplitFunc</code>: it finds the <code>@$</code> terminator and nothing else.
+        <code>bufio.SplitFunc</code>: it finds the <code>@$</code> terminator, and skips the
+        <code>\r\n</code> the real Timing &amp; Scoring puts after it. Read its comment for why only
+        those two bytes.
         Note <code>MaxMessageSize</code> and ask what an attacker — or a broken exporter — could do
         without it.</li>
     <li><b>parse.go</b> — <code>ParseMessage</code> splits the envelope

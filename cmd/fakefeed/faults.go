@@ -67,13 +67,13 @@ func (p *faultPlan) due(mode string, sent int) bool {
 
 // garbageMessage is not V2 at all. The agent should discard it and keep the
 // connection: malformed is fatal to a message, not to a link.
-func garbageMessage() string { return "this is not a message" + terminator }
+func garbageMessage() string { return "this is not a message" + terminator + lineEnd }
 
 // unknownMessage is well-formed V2 carrying a function this agent has no
 // handler for. The specification says ignore it, so it must cost nothing at all
 // — not the message, not the connection.
 func unknownMessage() string {
-	return "10KM" + fieldSep + "Heartbeat" + fieldSep + "1" + terminator
+	return "10KM" + fieldSep + "Heartbeat" + fieldSep + "1" + terminator + lineEnd
 }
 
 // after runs the faults that fire between messages.
@@ -165,8 +165,14 @@ func (p *faultPlan) send(f *feed, msg string) error {
 // can arrive in one packet and "$" in the next. A scanner that looked at each
 // read on its own would find no terminator in either half and hang until the
 // idle watchdog closed the connection.
+//
+// The cut is found from the terminator, not counted from the end of the
+// message. It was len(msg)-1 until messages gained a line end, and from then
+// on it fell between the "\r" and the "\n": the fault still ran, the passing
+// still arrived whole, the drill still passed — and the terminator went in one
+// piece, so nothing it is named for was being tested.
 func (p *faultPlan) split(f *feed, msg string) error {
-	cut := len(msg) - 1 // between the "@" and the "$"
+	cut := strings.LastIndex(msg, terminator) + 1 // between the "@" and the "$"
 	if err := f.write(msg[:cut]); err != nil {
 		return err
 	}
