@@ -2670,6 +2670,34 @@
       <tr>
         <td>26 Sep 2026</td>
         <td>
+          <b>What the recordings say to the server, written down for the people building it.</b>
+          The demo showed real bibs next to invented names, and the question was whose fault that
+          was. It was nobody's: a V2 passing has no participant field, <code>n</code> is the text
+          printed on the tag (<code>46-1000</code>), and the names came from demoserver's
+          generated start list. Names belong to the registration system, and so to the server.
+          <br><br>
+          Read from the two runs rather than from the manual. Timing &amp; Scoring announces each
+          location with a <code>Pong</code> as a connection opens, and one connection carried every
+          location in both runs &mdash; <code>SALIDA</code>, <code>META</code>, <code>PC</code>,
+          then <code>Start</code>, <code>Meta</code> an hour later, so the names are free text
+          that changes between runs. Repeat reads are the norm: 320 of 454 bib/location pairs in
+          run 1 were read more than once, and bib 849 three times in eight seconds. Run 1 was a
+          replay: 955 passings dated 5 Sep, received in three seconds. In run 2 the crossing times
+          read about an hour ahead of the agent's own clock, and the agent's log is at
+          <code>-06:00</code>, so it is not the laptop's timezone &mdash; the decoder or
+          Timing &amp; Scoring's own setting. Not yet explained.
+          <br><br>
+          All of it is now on the wiki's
+          <a href="../wiki/server-contract.html">server contract</a> page, together with the
+          HTTP side taken from the source: the three requests, what each status code makes the
+          agent do, and why a duplicate is 200. The page recommends accepting and flagging a
+          passing from an unmapped location; the open question below is still open, because
+          that is the server's call.
+        </td>
+      </tr>
+      <tr>
+        <td>26 Sep 2026</td>
+        <td>
           <b>The line end, fixed, and the fakes taught to send it.</b> <code>ScanMessages</code>
           skips <code>\r</code> and <code>\n</code> in front of a message; see the decision above
           for where and why only those two. Tested first and seen failing: seven table rows, and

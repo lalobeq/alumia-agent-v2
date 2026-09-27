@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server contract — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="reading-guide.html">Reading guide</a>
+    <a href="windows-setup.html">Windows setup</a>
+    <a href="client-demo.html">Client demo</a>
+    <a href="server-contract.html" class="here">Server contract</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="glossary.html">Glossary</a>
+    <details class="menu">
+      <summary>Code</summary>
+      <div class="panel">
+        <span class="group">The map</span>
+        <a href="codemap.html">Code map</a>
+        <span class="group">Packages</span>
+        <a href="pkg-config.html">config</a>
+        <a href="pkg-protocol.html">protocol</a>
+        <a href="protocol-reference.html">V2 reference</a>
+        <a href="pkg-listener.html">listener</a>
+        <a href="pkg-store.html">store</a>
+        <a href="pkg-upload.html">upload</a>
+        <a href="pkg-main.html">main</a>
+        <span class="group">Harness</span>
+        <a href="pkg-devserver.html">devserver</a>
+        <a href="pkg-demoserver.html">demoserver</a>
+        <a href="pkg-fakefeed.html">fakefeed</a>
+        <a href="pkg-controlledfakefeed.html">controlledfakefeed</a>
+        <a href="drills.html">drills</a>
+      </div>
+    </details>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">For the server team</p>
+  <h1>What the agent sends, and what it needs back</h1>
+  <p class="lede">
+    The relay agent runs on the timing PC. MYLAPS Timing &amp; Scoring pushes passings to it over
+    TCP; it writes each one to disk, then posts it to your server. This page is the whole
+    agreement between the two: the requests it makes, how it reads your answers, and what a
+    passing does and does not contain.
+  </p>
+  <div class="meta">
+    <span><b>Written</b> 26 Sep 2026, from the agent's source</span>
+    <span><b>Real data</b> two recorded runs against Timing &amp; Scoring, 25 Sep 2026</span>
+    <span><b>Not yet</b> tested against the real Alumia server</span>
+  </div>
+</header>
+
+<section>
+  <h2>The short version</h2>
+  <ul class="plain">
+    <li><b>Answer a duplicate with 2xx.</b> You will receive the same event more than once, by
+        design. Deduplicate on <code>id</code>. <a href="#answers">Never answer 409.</a></li>
+    <li><b>Use 400 / 413 / 422 only for data you will never accept.</b> The agent reacts by setting
+        a passing aside (quarantine), and today nothing puts it back. Anything temporary is
+        5xx or 429.</li>
+    <li><b>There are no runner names in the data.</b> Your registration data maps bib or chip to a
+        person. <a href="#names">Why.</a></li>
+    <li><b>Location is free text that the timing operator typed.</b> Map it to your checkpoints for
+        each event. Keep passings from locations you don't recognise.
+        <a href="#location">Details.</a></li>
+    <li><b>A runner crossing one mat produces several reads.</b> The agent forwards all of them.
+        Choosing which one counts is your job. <a href="#repeats">Evidence.</a></li>
+    <li><b>The crossing time has no timezone and may be months old.</b> Don't reject old dates, and
+        don't assume the clock is yours. <a href="#time">Details.</a></li>
+    <li><b>Don't rely on order.</b> Batches can repeat, and events can arrive late or out of order.</li>
+    <li><b>Implement <code>GET …/ids</code>.</b> It is how the operator checks after a race that
+        nothing was lost. <a href="#reconcile">Contract.</a></li>
+  </ul>
+</section>
+
+<section>
+  <h2>The three requests</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Request</th><th>Needed</th><th>What it is for</th></tr></thead>
+    <tbody>
+      <tr><td class="k">POST {upload.endpoint}</td>
+          <td>Yes</td>
+          <td>Batches of passings and markers. The only path passings take.</td></tr>
+      <tr><td class="k">GET {upload.endpoint}/ids</td>
+          <td>For <code>reconcile</code></td>
+          <td>Which events you hold for one agent since a given moment. The path is derived from
+              the upload URL by default; the operator can override it with <code>--ids-url</code>.</td></tr>
+      <tr><td class="k">POST {status.endpoint}</td>
+          <td>No, off by default</td>
+          <td>A health report every 30 seconds, so a website can show whether a venue is
+              working.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>
+    Every request carries <code>Authorization: Bearer &lt;api key&gt;</code>: the key from
+    <code>upload.api_key</code> in the agent's config file, or from
+    <code>ALUMIA_UPLOAD_API_KEY</code>. The health ping carries it only when
+    <code>status.endpoint</code> has the same host and port as <code>upload.endpoint</code>.
+    A different host and port may belong to somebody else, and a key that can upload passings
+    should not travel there.
+  </p>
+</section>
+
+<section>
+  <h2>Sending passings</h2>
+  <p>
+    <code>POST</code> with <code>Content-Type: application/json</code>. The body is one batch.
+    Copied from <code>internal/upload/payload.go</code>, with the comments removed:
+  </p>
+  <pre><code>type Payload struct {
+	AgentID string  `json:"agent_id"`
+	Events  []Event `json:"events"`
+}
+
+type Event struct {
+	ID       string            `json:"id"`
+	Location string            `json:"location"`
+	Type     string            `json:"type"`
+	Record   map[string]string `json:"record"`
+	Received time.Time         `json:"received_at"`
+}</code></pre>
+
+  <p>A real passing from the 25 Sep run, as one event in a batch:</p>
+  <pre><code>{"agent_id":"alumia-demo","events":[{
+  "id":"36b03017d981ca9aa05b7e2fe865080cb85eb142d934fbdd06022bf77d9ccada",
+  "location":"Start",
+  "type":"Passing",
+  "record":{"an":"-1","b":"1000","c":"4601000","ct":"UH","d":"260925","dv":"1",
+            "g":"46","l":"1","n":"46-1000","re":"0","t":"14:41:02.920"},
+  "received_at":"2026-09-25T19:42:52.378Z"}]}</code></pre>
+  <p class="note">
+    This is the passing as an agent built after the 26 Sep framing fix sends it. The agent that
+    recorded it on 25 Sep sent <code>"\r\nStart"</code> and the id <code>c351db5d…41b7d3</code>.
+    See <a href="#known">known problems</a>.
+  </p>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Field</th><th>What it is</th></tr></thead>
+    <tbody>
+      <tr><td class="k">agent_id</td>
+          <td>Which agent sent the batch: one per timing PC, named in its config.</td></tr>
+      <tr><td class="k">id</td>
+          <td>64 characters of lowercase hex, calculated from the event's content.
+              <a href="#identity">Your deduplication key.</a></td></tr>
+      <tr><td class="k">location</td>
+          <td>The Timing &amp; Scoring location name, exactly as sent.
+              <a href="#location">Not a field of the record.</a></td></tr>
+      <tr><td class="k">type</td>
+          <td><code>Passing</code> or <code>Marker</code> (a gunshot or a manual marker the timer
+              set).</td></tr>
+      <tr><td class="k">record</td>
+          <td>The vendor's own key/value pairs, keys unchanged, every value a string.
+              <a href="#record">What they mean.</a></td></tr>
+      <tr><td class="k">received_at</td>
+          <td>UTC, millisecond precision. When the agent had the event safely on disk,
+              <b>not</b> when the runner crossed.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p>
+    <b>Size and pace.</b> A batch holds at most 200 events by default
+    (<code>upload.batch_max_events</code>). Measured on the 25 Sep data, 200 events come to about
+    60&nbsp;KB. When a passing arrives, the agent wakes up and sends straight away, so a lone passing
+    typically reaches you within a second when the network is up. Batches fill up only when there
+    is a backlog. Each attempt times out after 15 seconds (<code>upload.timeout</code>).
+  </p>
+  <p>
+    <b>Order.</b> The agent sends one batch at a time, oldest first. You should still not rely on
+    order. A failed batch is sent again later. A refused batch is split in half and sent in
+    pieces. The operator's <code>reconcile --resend</code> resends old events. Timing &amp; Scoring
+    itself does not promise order either (<a href="protocol-reference.html">V2 reference</a>).
+  </p>
+</section>
+
+<section id="answers">
+  <h2>What your answer means to the agent</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>You answer</th><th>The agent</th></tr></thead>
+    <tbody>
+      <tr><td class="k">2xx</td>
+          <td>Marks every event in the batch as delivered and never sends them again (unless the
+              operator runs <code>reconcile --resend</code>). The response body is ignored.</td></tr>
+      <tr><td class="k">5xx, 429, timeout, network error</td>
+          <td>Treats it as temporary. It retries up to 5 times with backoff (1&nbsp;s doubling to
+              60&nbsp;s, randomised). After that the batch stays on disk and goes out on the next
+              pass. Nothing is lost.</td></tr>
+      <tr><td class="k">400, 413, 422</td>
+          <td>Takes it that <b>something in the batch will never be accepted</b>. It splits the
+              batch in halves until it finds the one event you refuse, then sets that event aside
+              (quarantine) with the first 256 bytes of your response as the reason. It
+              quarantines at most one event every 30 seconds.</td></tr>
+      <tr><td class="k">anything else (401, 403, 404, 409, …)</td>
+          <td>Takes it that <b>the agent is misconfigured</b>: a wrong key, a wrong URL. Nothing is
+              quarantined and everything stays queued. It tries again on the next pass, and the
+              venue's status page says HOLDING until a person fixes it.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">A duplicate is 2xx. Never 409.</span>
+    <p>
+      The agent sends everything at least once, and sometimes more. If the network drops after
+      you store a batch but before your 200 reaches the agent, it sends that batch again. It cannot
+      tell your answer was lost from your answer never being sent. Accept the repeat, keep your
+      first copy, and answer 2xx.
+    </p>
+    <p>
+      Many frameworks answer 409 to a duplicate key by default. Today the agent treats 409 as
+      "misconfigured", so a 409 would block the queue behind that batch until
+      somebody noticed, and the runner's time would stop arriving.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · a 400 for something temporary sets a runner's time aside</span>
+    <p>
+      Answer 400 because a database was briefly unavailable, or because no event is set as live
+      yet, and the agent concludes the passing will never be accepted. The store can release a
+      quarantined event, but no command calls that yet, so today getting it back means editing
+      the outbox by hand. When the problem is on your side, answer 503: the agent keeps the event
+      and tries again.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Reject as little as possible</span>
+    <p>
+      The agent cannot refuse a passing when it arrives. Timing &amp; Scoring cannot be asked for
+      it again, because the runner has already gone past. So the agent stores everything, and
+      judging is your job. Anything you can store and flag, rather than refuse, is a runner who
+      keeps their time: an unknown location, an odd antenna value, an extra key you have not seen
+      before.
+    </p>
+  </div>
+</section>
+
+<section id="identity">
+  <h2>The identity</h2>
+  <p>
+    <code>id</code> is a SHA-256 over the location, the type, and every record key and value sorted
+    by key, each prefixed with its length (<code>internal/store/identity.go</code>). Two things
+    follow from it, and both matter to you:
+  </p>
+  <ul class="plain">
+    <li><b>A resend has the same id.</b> The id leaves out anything that changes between one
+        transmission and the next: arrival time, message number, connection. A retry, a
+        reconnection and a replay from Timing &amp; Scoring all produce the same id.</li>
+    <li><b>A different crossing has a different id.</b> A second read of the same chip, even a
+        millisecond later, has a different <code>t</code>, so a different id. Deduplicating on id
+        removes repeated deliveries. It does <em>not</em> merge repeat reads; that is
+        <a href="#repeats">a separate decision, and yours</a>.</li>
+  </ul>
+  <p>
+    Treat the id as an opaque key. Check its format (64 lowercase hex characters) rather than
+    recalculating it: if the agent ever changed how it computes the id, the format check is
+    what would catch it, and the first sign otherwise would be a whole race arriving twice. If the
+    same id arrives with <em>different</em> content, that is a bug somewhere. Keep the first copy
+    and log it.
+  </p>
+  <div class="callout trap">
+    <span class="label">Trap · renaming a location mid-race creates duplicates</span>
+    <p>
+      The location is part of the id. If the timing operator renames a location after passings
+      have been sent, and Timing &amp; Scoring then resends them, they arrive with new ids under the
+      new name. Deduplicating on id then keeps both copies, one at each name. This follows from how
+      the id is built; it has not been observed. Agree the names before the start.
+    </p>
+  </div>
+</section>
+
+<section id="location">
+  <h2>Location</h2>
+  <p>
+    Location is not a key inside the record. It is the first field of the message Timing &amp;
+    Scoring sends, <code>Location@Function@record@record@…@number@$</code>, and every passing in
+    that message shares it. From the 25 Sep recording:
+  </p>
+  <pre><code>Start@Passing@c=4601000|ct=UH|t=14:41:02.920|…|b=1000@c=4600991|…|b=991@…@2@$</code></pre>
+  <p>
+    It is whatever the timing operator named the location in Timing &amp; Scoring. In both runs on
+    25 Sep, an hour apart on the same laptop, a single exporter connection carried every location
+    and announced each one as it connected:
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Run</th><th>Locations announced</th><th>Passings came from</th></tr></thead>
+    <tbody>
+      <tr><td class="k">1</td><td><code>SALIDA</code>, <code>META</code>, <code>PC</code></td>
+          <td><code>SALIDA</code></td></tr>
+      <tr><td class="k">2</td><td><code>Start</code>, <code>Meta</code></td>
+          <td><code>Start</code>, <code>Meta</code></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>
+    Spanish in one run and mixed English and Spanish in the next. <code>META</code> became
+    <code>Meta</code>. Your server should not interpret these names. For each event, keep a table
+    that maps the operator's name to your own checkpoint, with its order and distance, and agree the
+    names with the timing operator before the race. Matching without regard to case or surrounding
+    whitespace is reasonable; store the original value as sent.
+  </p>
+  <div class="callout todo">
+    <span class="label">Open question · a location nobody mapped</span>
+    <p>
+      The agent side recommends accepting it with 2xx, keeping it, and flagging it for somebody to
+      map. That way a typo in the timing tent costs a correction instead of a runner's time.
+      Refusing it with 400 would quarantine it; 404 would block the queue. The build plan still
+      lists this as undecided, and it is the server's call.
+    </p>
+  </div>
+  <p class="note">
+    The agent knows which locations were announced when a connection opens, but it does not tell
+    you. You learn a location's name only when a passing from it arrives.
+  </p>
+</section>
+
+<section id="record">
+  <h2>Inside a passing</h2>
+  <p>
+    Every one of the 1,034 passings recorded on 25 Sep carried exactly these eleven keys, the
+    default set for a V2 exporter. Keys arrive exactly as the vendor sent them. The
+    <a href="protocol-reference.html">V2 reference</a> has the full list, including keys that
+    only arrive if requested. Ignore keys you do not recognise rather than refusing them.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Key</th><th>Meaning</th><th>Seen on 25 Sep</th></tr></thead>
+    <tbody>
+      <tr><td class="k">c</td><td>Chip code</td><td><code>4601000</code>, <code>0000235</code></td></tr>
+      <tr><td class="k">ct</td><td>Chip type</td><td><code>UH</code></td></tr>
+      <tr><td class="k">t</td><td>Time of day of the crossing, no zone</td><td><code>14:41:02.920</code></td></tr>
+      <tr><td class="k">d</td><td>Date, <code>YYMMDD</code>, two-digit year</td><td><code>260925</code></td></tr>
+      <tr><td class="k">l</td><td>Lap number (lowercase L)</td><td><code>1</code> … <code>17</code></td></tr>
+      <tr><td class="k">dv</td><td>Device (decoder) number</td><td><code>1</code></td></tr>
+      <tr><td class="k">re</td><td>Reader number</td><td><code>0</code></td></tr>
+      <tr><td class="k">an</td><td>Antenna: a number on Championship hardware, a bit mask on BibTag</td>
+          <td><code>00111111</code>, <code>-1</code></td></tr>
+      <tr><td class="k">g</td><td>Group id (BibTag)</td><td><code>46</code>, <code>0</code></td></tr>
+      <tr><td class="k">b</td><td>Bib number (BibTag)</td><td><code>1000</code>, <code>235</code></td></tr>
+      <tr><td class="k">n</td><td>Bib <em>text</em>, the label printed on the tag. Not a name.</td>
+          <td><code>46-1000</code>, <code>235</code></td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3 id="names">There are no names</h3>
+  <p>
+    A V2 passing has no field for the participant. Names entered in Timing &amp; Scoring stay in
+    Timing &amp; Scoring; the exporter does not send them, and no key can be requested that would.
+    <code>n</code> looks like "name" and is not: <code>46-1000</code> is group 46, bib 1000.
+  </p>
+  <p>
+    Who carries bib 1000 is known only to the registration system, which is yours. With BibTag
+    chips the bib is on the wire (<code>b</code>), so look it up with <code>b</code>. The manual
+    lists <code>b</code>, <code>g</code> and <code>n</code> as BibTag fields. With reusable chips
+    (ProChip, ChampionChip), plan to look up by chip <code>c</code> in a chip-to-bib assignment
+    list.
+  </p>
+
+  <h3 id="repeats">One crossing, several reads</h3>
+  <p>
+    The agent forwards every read the exporter sends and does not merge them. In run 1, 320 of the
+    454 bib/location pairs were read more than once. Bib 849 at <code>SALIDA</code>:
+  </p>
+  <pre><code>t=08:02:50.244  l=2  an=00111111
+t=08:02:51.957  l=2  an=00111111
+t=08:02:58.423  l=2  an=00110000
+t=10:56:59.989  l=3  an=00000001</code></pre>
+  <p>
+    Three reads within eight seconds, then a real second lap three hours later. In these
+    recordings, reads seconds apart carried the same <code>l</code>. Whether the manual guarantees
+    that has not been checked. Choosing which read counts (first, last, strongest, and within
+    what window) is results logic, and it belongs on the server.
+  </p>
+
+  <h3 id="time">Time</h3>
+  <p>
+    <code>t</code> is a wall-clock time with no zone, stamped by the timing side.
+    <code>d</code> is a date with a two-digit year. The agent does not combine them into an
+    instant, because it does not know the venue's timezone. Your server has to know it for each
+    event.
+  </p>
+  <ul class="plain">
+    <li><b>Old dates are legitimate.</b> In run 1, 955 passings dated 5 Sep arrived within three
+        seconds on 25 Sep. That was Timing &amp; Scoring replaying a stored event. Don't reject a
+        passing for being old.</li>
+    <li><b>The timing clock may not match anything.</b> In run 2 the agent's own log was at
+        UTC−6. Taken at that offset, the first passing's <code>t</code> of 14:41:02 is 58 minutes
+        <em>after</em> the agent received it at 13:42:52, which is impossible. Whatever stamped
+        <code>t</code> (the decoder, or Timing &amp; Scoring's settings) was about an hour
+        ahead. Check it with the timing operator before a race. On your side, a crossing time
+        later than <code>received_at</code> means a clock is wrong.</li>
+    <li><b><code>received_at</code> is a real instant</b>, in UTC, from the agent's clock. It is
+        good for "how late did this arrive", and not for results.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>What the agent deliberately does not do</h2>
+  <ul class="plain">
+    <li><b>No race or event id.</b> Your server knows which event is live. A race id in the
+        agent's config would fail silently: Sunday's passings would land in Saturday's results
+        looking perfectly valid. Attribute by <code>agent_id</code>, location and time.</li>
+    <li><b>No renaming of keys.</b> <code>an</code> alone means two different things depending on
+        the hardware, and picking one meaning would be wrong for the other.</li>
+    <li><b>No filtering, merging or validating</b> beyond what it takes to store the record.</li>
+    <li><b>No names, no categories, no results.</b></li>
+  </ul>
+</section>
+
+<section id="reconcile">
+  <h2>Reconciliation: <code>GET …/ids</code></h2>
+  <p>
+    After a race the operator runs <code>alumia-relay-agent reconcile</code>. It compares the
+    identities the agent holds against the identities you hold. It compares ids, not counts,
+    because two counts can agree while the two sides hold different events.
+  </p>
+  <pre><code>GET {upload.endpoint}/ids?agent_id=alumia-demo&amp;since=2026-09-25T19:00:00Z
+Authorization: Bearer &lt;api key&gt;
+
+200 OK
+{"ids":["36b03017…","…"]}</code></pre>
+  <ul class="plain">
+    <li><b>Filter by <code>agent_id</code>.</b> An answer covering every agent would tell one venue
+        it is missing another venue's events.</li>
+    <li><b>Filter on the event's own <code>received_at</code></b>, which is the agent's clock,
+        including events at or after <code>since</code>. Filtering on your own arrival time
+        would make events delivered late look missing.</li>
+    <li><b>Return every id</b>, not a page of them.</li>
+    <li><b>Refuse a <code>since</code> you cannot parse</b> (400) instead of ignoring it. It is
+        RFC 3339, in UTC.</li>
+    <li>Any non-2xx answer stops the command with an error. Nothing is changed on either side
+        unless the operator asks for <code>--resend</code>. Even then the agent refuses to requeue
+        more than a quarter of the window without <code>--force</code>, because a wrong answer from
+        you is more likely than a lost race.</li>
+  </ul>
+  <p class="note">
+    The agent keeps delivered events for <code>store.retention_days</code>, 14 by default, so a
+    reconcile window longer than that is not meaningful. Quarantined events are left out of the
+    agent's side, because you are not expected to have them.
+  </p>
+</section>
+
+<section>
+  <h2>The health ping (optional)</h2>
+  <p>
+    If <code>status.endpoint</code> is set, the agent posts the same JSON its local status page
+    shows: once at start, then every <code>status.interval</code> (30&nbsp;s by default). One
+    attempt each time and no retries; the next tick is the retry. Your answer is ignored apart from
+    being logged.
+  </p>
+  <pre><code>{"state":"OK","detail":"…","agent_id":"alumia-demo",
+ "uptime":"…","connections":1,"passings_stored":79,"passings_already_held":0,
+ "events_uploaded":79,"pending":0,"quarantined":0,"events_on_disk":79,
+ "goroutines":…,"last_passing":"…","last_upload":"…",
+ "store_error":"…","upload_error":"…","counts_error":"…"}</code></pre>
+  <p class="note">
+    The three <code>*_error</code> fields appear only when there is an error. The field list is
+    copied from <code>statusView</code> in <code>cmd/alumia-relay-agent/health.go</code>.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>state</th><th>Means</th></tr></thead>
+    <tbody>
+      <tr><td class="k">FAILING</td><td>Passings are arriving and cannot be stored, so none is being
+          acknowledged. Timing &amp; Scoring is holding them. The only word that means act now.</td></tr>
+      <tr><td class="k">HOLDING</td><td>Storing works; uploading does not. The backlog is safe on
+          disk. From your side: you are unreachable, or refusing this agent.</td></tr>
+      <tr><td class="k">SILENT</td><td>Passings arrived before, and none for five minutes.</td></tr>
+      <tr><td class="k">OK</td><td>Everything that should be moving is moving. Also shown before
+          the first passing of the day.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>
+    When no ping arrives at all, either the agent is down or the venue's internet is. The ping
+    cannot tell you which.
+  </p>
+</section>
+
+<section id="known">
+  <h2>Known problems today</h2>
+  <div class="callout todo">
+    <span class="label">Older agents send locations with a leading <code>\r\n</code></span>
+    <p>
+      Timing &amp; Scoring puts <code>\r\n</code> after each message, and agents built before
+      26 Sep 2026 kept those two bytes as the start of the next message's location. Every passing
+      recorded on 25 Sep is at <code>"\r\nSALIDA"</code>, <code>"\r\nStart"</code> or
+      <code>"\r\nMeta"</code>. Fixed in the agent's framing on 26 Sep; an agent built since sends
+      <code>"Start"</code>. Don't build around it.
+    </p>
+    <p>
+      The fix changes the id of every passing once, because the location is part of it. Events
+      already in an outbox keep the location and id they were stored with and go out that way. A
+      passing Timing &amp; Scoring resends after the upgrade gets the new id, and you would hold
+      it twice. Upgrading between races, with nothing pending, avoids both.
+    </p>
+  </div>
+  <div class="callout todo">
+    <span class="label">Never run against the real server</span>
+    <p>
+      Every server the agent has talked to was written in this repository:
+      <a href="pkg-devserver.html">devserver</a>, a strict double that refuses anything the agent
+      should never send, and <a href="pkg-demoserver.html">demoserver</a>, a forgiving one built for
+      demonstrations. The first connection to yours should be a rehearsal, not a race.
+    </p>
+  </div>
+</section>
+
+</div>
+
+<footer>
+  <code>docs/wiki/server-contract.html</code> · see also the
+  <a href="protocol-reference.html">V2 reference</a>, <a href="pkg-upload.html">upload</a>,
+  <a href="pkg-devserver.html">devserver</a> and the <a href="../plan/index.html">build plan</a>.
+</footer>
+
+</body>
+</html>
