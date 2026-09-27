@@ -20,6 +20,12 @@ demo/lan/outbox.db-*
 demo/lan/*.log
 demo/lan/*.log.*
 
+# Recordings of runs against the real Timing & Scoring, one folder per run: the
+# outbox and the debug log, copied off the demonstration laptop. Evidence, kept
+# locally, and not fixtures: a real message worth keeping is extracted into a
+# test on purpose, as a string literal, the way framing_test.go does.
+demo/mylaps-testresults-*/
+
 # `go build ./cmd/x/` without -o writes the binary into the working directory,
 # where the bin/ rule above does not protect it. Caught by a near miss: a stray
 # 8 MB controlledfakefeed sat at the root, untracked and unignored, one
