@@ -551,6 +551,20 @@
 <section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
+    <li><b>The line break a real exporter sends between messages.</b> Timing &amp; Scoring, met
+        for the first time on 25 Sep 2026, follows every <code>@$</code> with <code>\r\n</code>.
+        Framing splits on the terminator alone, so every message after the first on a connection
+        begins with those two bytes, and <code>ParseMessage</code> keeps them as part of the source
+        name. All 1,034 passings stored in that test have a location of <code>"\r\nSALIDA"</code>,
+        <code>"\r\nStart"</code> or <code>"\r\nMeta"</code>, while the first message on the same
+        connection named <code>SALIDA</code> plainly.
+        <br>That is not cosmetic. <a href="pkg-store.html">The store</a>'s identity includes the
+        location, so a passing resent as the first message of a new connection would hash
+        differently from the copy already stored with the prefix, and be stored twice. Nothing here
+        caught it because no carriage return appears anywhere a message comes from in this
+        repository: not the tests, the spec extracts, the fuzz corpus, or either fake feed. Found by
+        the debug wire logging in <a href="pkg-listener.html">listener</a>. Not yet
+        fixed.</li>
     <li><b>Typed values.</b> Every value is a string. Nothing converts <code>t=13:11:30.904</code>
         to a time, <code>l=13</code> to an integer, or <code>d=120606</code> to a date — and that
         last one carries a two-digit year, so whatever does it will have to decide what century

@@ -46,5 +46,15 @@ retry_max = "5s"
 listen = "127.0.0.1:8090"
 
 [log]
+# debug, no info, y a propósito: esta configuración es para diagnosticar.
+#
+# En debug el agente registra cada mensaje tal como llegó del cable, antes de
+# intentar entenderlo, y cada respuesta antes de escribirla. Eso es lo que
+# convierte "descartó un mensaje" en "descartó este mensaje", y es la única
+# forma de averiguar qué manda de verdad un exportador MYLAPS.
+#
+# Para un evento real esto se baja a "info": una carrera son miles de mensajes
+# y el agente los está guardando bien de todos modos; en debug llenan el archivo
+# y rotan fuera las líneas que sí dicen algo.
 file = "relay.log"
-level = "info"
+level = "debug"

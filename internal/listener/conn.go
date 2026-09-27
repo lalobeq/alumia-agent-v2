@@ -64,6 +64,20 @@ func Handle(sink Sink, enc *protocol.Encoder, idle time.Duration, log *slog.Logg
 		sc := protocol.NewScanner(&idleConn{Conn: conn, idle: idle})
 
 		for sc.Scan() {
+			// The exact bytes, before anything tries to understand them.
+			//
+			// Before ParseMessage on purpose. A message the parser rejects is
+			// the one worth having in full, and the error it produces carries
+			// only a 64-character excerpt — enough to recognise a problem and
+			// not enough to diagnose one. This is what turns "it discarded a
+			// message" into "it discarded this message".
+			//
+			// At debug, so an agent running at info pays nothing: slog decides
+			// before the arguments are formatted. Turned on by one line in the
+			// configuration, which is what a first meeting with a real
+			// exporter is for.
+			log.Debug("received", "peer", s.peer, "raw", sc.Text())
+
 			m, err := protocol.ParseMessage(sc.Text())
 			if err != nil {
 				// The return is unreachable today: ParseMessage only ever
@@ -175,6 +189,12 @@ func (s *session) acknowledgement(function, number string) (string, error) {
 // identity from its content rather than generating one per parse, which is
 // Phase 3.
 func (s *session) reply(msg string) bool {
+	// The other half of the conversation. Logged before the write rather than
+	// after it, so a reply that fails to send still appears — the interesting
+	// case is the one where this side said something and the peer never got
+	// it, and a line written only on success would hide exactly that.
+	s.log.Debug("replying", "peer", s.peer, "raw", msg)
+
 	if err := s.conn.SetWriteDeadline(time.Now().Add(s.idle)); err != nil {
 		return survivable(s.log, s.peer, err)
 	}

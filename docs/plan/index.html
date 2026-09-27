@@ -57,9 +57,11 @@
       catches.
     </p>
     <p class="note">
-      What has still never happened: this program has not met a MYLAPS exporter, and it has not
-      talked to the real Alumia server. Every server it has ever spoken to was written in this
-      repository.
+      On 25 Sep 2026 it met a MYLAPS exporter for the first time &mdash; Timing &amp; Scoring on
+      the demonstration laptop, two runs &mdash; and the first thing it learned is a framing bug no
+      test in this repository could have found. See the last entry in the log. What has still never
+      happened: it has not talked to the real Alumia server. Every server it has ever spoken to was
+      written in this repository.
     </p>
   </div>
 </section>
@@ -2600,6 +2602,38 @@
           while the agent sits in HOLDING saying the passings are safe. Both guides now name it,
           and <code>demo/windows/run-demoserver.bat</code> exists so it cannot happen by
           double-click.
+        </td>
+      </tr>
+      <tr>
+        <td>25 Sep 2026</td>
+        <td>
+          <b>The wire, recorded &mdash; and the first meeting with a real exporter.</b> At debug the
+          listener now logs every message as it was framed, before <code>ParseMessage</code> sees
+          it, and every reply before it is written. Until then a message the parser refused
+          survived only as a 64-character excerpt inside a warning. Written on 11 Sep; the
+          Windows and LAN demo configs run at debug, and a venue stays at info.
+          <br><br>
+          First run against Timing &amp; Scoring on 25 Sep, on the Windows laptop over loopback:
+          two runs, 955 and 79 passings stored and every one of them delivered &mdash; the second
+          through a stretch of uploads failing with EOF, which is what the presenter control's cut
+          looks like from the agent's side.
+          <br><br>
+          <b>It paid for itself on the second message it recorded.</b> Timing &amp; Scoring follows
+          every <code>@$</code> with <code>\r\n</code>. Framing splits on the terminator alone, so
+          every message after the first on a connection begins with those two bytes, and they are
+          kept as part of the location: all 1,034 stored passings are at <code>"\r\nSALIDA"</code>,
+          <code>"\r\nStart"</code> or <code>"\r\nMeta"</code>. An event's identity includes its
+          location, so a passing resent as the first message of a new connection would hash
+          differently from the copy already stored and be kept twice &mdash; worked out from the
+          code, not seen. No carriage return appears anywhere a message comes from in this
+          repository, which is why nothing caught it. Not yet fixed.
+          <br><br>
+          Each run also ended a connection with <code>stream ended mid-message</code> at error
+          level, most likely the same trailing <code>\r\n</code> read as an unfinished message
+          when the exporter closed. Not yet confirmed.
+          <br><br>
+          The recordings themselves are not committed: a whole run's database and log is not a
+          fixture, and a real message worth keeping will be extracted into one on purpose.
         </td>
       </tr>
     </tbody>

@@ -467,3 +467,81 @@ func TestStoredButUnacknowledgeable(t *testing.T) {
 		t.Errorf("the log does not say it was stored but unacknowledgeable:\n%s", logs)
 	}
 }
+
+// At debug, the wire is recorded in both directions -- and a message the parser
+// rejects is recorded in full.
+//
+// This exists for the first meeting with a real exporter. Until then every
+// message this agent has ever seen was produced by a program in this
+// repository, written from the same manual; the first thing a real one sends
+// that nobody anticipated is the most valuable line in the log, and before this
+// it survived only as a 64-character excerpt inside an error.
+func TestAtDebugTheWireIsRecordedBothWays(t *testing.T) {
+	h := start(t, func(context.Context, Batch) error { return nil }, time.Second)
+
+	// One that parses, and one that cannot.
+	//
+	// The unreadable one took two attempts to get right, and both failures are
+	// worth leaving written down.
+	//
+	// It must be longer than the 64 characters a parse error quotes back, with
+	// its distinguishing part past that point: a shorter one fits inside the
+	// excerpt and the test then passes whether the raw line is written before
+	// parsing or after it.
+	//
+	// And it must genuinely fail to parse. The second attempt was
+	// "garbage=yes|...TAIL@1", which looks like nonsense and is not: the
+	// envelope is source@function, so it parsed cleanly with a silly source
+	// name and function "1". No "@" at all is what the parser actually refuses.
+	junk := strings.Repeat("x", 80) + "TAIL_PAST_THE_EXCERPT@$"
+	io.WriteString(h.client, "MAT1@Passing@t=13:11:04.123|c=0001011@7@$")
+	io.WriteString(h.client, junk)
+	_, logs := h.finish(t)
+
+	if !strings.Contains(logs, "c=0001011") {
+		t.Errorf("the received message was not logged in full:\n%s", logs)
+	}
+	if !strings.Contains(logs, "AckPassing") {
+		t.Errorf("the reply was not logged:\n%s", logs)
+	}
+	// The whole point: the one it could not read is there whole, rather than as
+	// an excerpt of an error message.
+	if !strings.Contains(logs, "TAIL_PAST_THE_EXCERPT") {
+		t.Errorf("a message that failed to parse was not recorded past the "+
+			"64-character excerpt:\n%s", logs)
+	}
+}
+
+// And at info it costs nothing: nothing from the wire reaches the log.
+//
+// A race is thousands of messages. An agent writing every one of them to disk
+// at a venue would bury the lines that say something went wrong under the
+// passings it is already storing correctly, and rotate them away.
+func TestAtInfoTheWireIsNotRecorded(t *testing.T) {
+	logs := &syncBuf{}
+	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	client, server := connPair(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Handle(func(context.Context, Batch) error { return nil },
+			testEncoder(t), time.Second, log)(context.Background(), server)
+	}()
+	go io.Copy(io.Discard, client)
+
+	if _, err := io.WriteString(client, "MAT1@Passing@t=13:11:04.123|c=0001011@7@$"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	client.CloseWrite()
+	select {
+	case <-done:
+	case <-time.After(settle):
+		t.Fatal("the handler did not finish")
+	}
+	server.Close()
+
+	if out := logs.String(); strings.Contains(out, "c=0001011") || strings.Contains(out, "raw=") {
+		t.Errorf("the wire reached the log at info level:\n%s", out)
+	}
+}

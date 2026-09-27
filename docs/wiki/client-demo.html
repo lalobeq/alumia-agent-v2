@@ -180,11 +180,11 @@ listen = "127.0.0.1:8090"
 
 [log]
 file  = "relay.log"
-level = "info"</code></pre>
+level = "debug"                                 <i># every message on the wire, both ways</i></code></pre>
   </div>
 
   <div class="callout trap">
-    <span class="label">Trap &middot; two settings that are wrong for a venue and right for this</span>
+    <span class="label">Trap &middot; three settings that are wrong for a venue and right for this</span>
     <p>
       <code>api_key</code> is in the file rather than the environment. For a service that is the
       only workable route — the Service Control Manager starts the agent as LocalSystem with the
@@ -197,6 +197,14 @@ level = "info"</code></pre>
       real race, where a struggling server should not be hammered. In a demonstration it means the
       page sits still for a minute after you restore the connection and everyone in the room
       concludes it is broken.
+    </p>
+    <p>
+      <code>level = "debug"</code> instead of info. At debug the agent writes every message it
+      receives and every reply it sends to <code>relay.log</code>, which is what a first meeting
+      with a real exporter is for &mdash; it is how the line breaks Timing &amp; Scoring sends
+      between messages were found. See <a href="pkg-listener.html">listener</a>. At a real event it
+      goes back to info: a race is thousands of messages, and at debug they rotate the useful lines
+      out of the file.
     </p>
   </div>
 

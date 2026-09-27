@@ -151,7 +151,8 @@
     <tbody>
       <tr><td>A message that cannot be parsed</td><td class="nowrap">one message</td>
           <td>Logged at warn, skipped, reading continues. Killing the connection would throw away
-              every passing queued behind it.</td></tr>
+              every passing queued behind it. The warning quotes only 64 characters; at debug the
+              whole message is on the line before it.</td></tr>
       <tr><td>A framing failure — truncated, or over the size bound</td><td class="nowrap">the connection</td>
           <td>Logged at error, connection dropped. There is no resynchronisation marker in this
               format, so the next apparent boundary would be a guess.</td></tr>
@@ -160,6 +161,35 @@
     </tbody>
   </table>
   </div>
+
+  <h3>At debug, the wire itself</h3>
+  <p>
+    At <code>level = "debug"</code> every message is logged as <code>received</code> the moment it
+    is framed, before <code>ParseMessage</code> sees it, and every reply as <code>replying</code>
+    just before it is written. From the first run against Timing &amp; Scoring:
+  </p>
+  <div class="scroll">
+<pre><code>level=DEBUG msg=received peer=127.0.0.1:55599 raw="\r\nMETA@Pong"
+level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1@$</code></pre>
+  </div>
+  <p>
+    Before parsing, because a message the parser rejects is the one worth having whole. Before
+    writing, because a reply that fails to send is the interesting one, and a line written only on
+    success would hide exactly that.
+  </p>
+  <p>
+    <code>raw</code> is close to the bytes, not the bytes. The scanner has already removed a
+    received message's <code>@$</code> terminator, while a reply keeps its own; and the text handler
+    quotes and escapes any value containing spaces, <code>=</code>, quotes or unprintable characters
+    &mdash; which is how the <code>\r\n</code> above became visible at all. See
+    <a href="pkg-protocol.html">protocol</a> for what that turned out to mean.
+  </p>
+  <p>
+    At <code>info</code> none of it reaches the log, and it costs nothing: slog checks the level
+    before the arguments are formatted. A race is thousands of messages, and at debug they rotate
+    the lines that say something went wrong out of the file. The demonstration configs run at debug
+    on purpose; a venue runs at info.
+  </p>
 </section>
 
 <section>
@@ -416,10 +446,18 @@
     sharing a machine with everything else.
   </p>
   <p>
-    <code>conn_test.go</code> drives the read loop over <code>net.Pipe</code> rather than a socket,
-    because it is testing framing and dispatch, not the network. Two of its tests assert on the
+    <code>conn_test.go</code> drives the read loop over a real loopback connection pair — see the
+    trap below for why not <code>net.Pipe</code>. Several of its tests assert on the
     <em>log</em>: the reason a connection dropped exists nowhere else, so that line is the
     behaviour rather than a side effect of it — and a clean close must produce no output at all.
+  </p>
+  <p>
+    Two assert on the wire logging. At debug both directions must be recorded, including a message
+    that fails to parse, whole: it is about a hundred characters with its distinguishing tail past
+    the 64-character excerpt, so the test fails if the raw line is written after parsing rather
+    than before. It took two wrong attempts, both kept in the test's comment: one short enough to
+    fit inside the excerpt, and one that looked like nonsense but parsed cleanly as a source and a
+    function. At info, nothing from the wire may appear.
   </p>
   <div class="callout trap">
     <span class="label">Trap · net.Pipe is not a socket once deadlines are involved</span>
@@ -468,6 +506,11 @@
         messages holds its slot indefinitely and should — but nothing distinguishes that from a
         sender doing it to keep everyone else out. The connection cap is the only defence, and it
         is a blunt one.</li>
+    <li><b>A real exporter's disconnect is logged as an error.</b> Both runs against Timing &amp;
+        Scoring on 25 Sep 2026 ended a connection with <code>stream ended mid-message</code> at
+        error level. Most likely the <code>\r\n</code> it sends after every terminator (see
+        <a href="pkg-protocol.html">protocol</a>) is left in the buffer when it closes, and reads as
+        an unfinished message. Not yet confirmed, and not yet fixed.</li>
   </ul>
 </section>
 
