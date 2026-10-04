@@ -22,7 +22,7 @@
     <span><b>Developed on</b> macOS</span>
     <span><b>Module</b> github.com/lalobeq/alumia-agent-v2</span>
     <span><b>Binary</b> alumia-relay-agent</span>
-    <span><b>Updated</b> 11 Sep 2026</span>
+    <span><b>Updated</b> 3 Oct 2026</span>
     <a href="../wiki/index.html" class="out">Wiki &mdash; what the program is now &rarr;</a>
   </div>
 
@@ -1089,6 +1089,22 @@
   <ul class="q">
     <li><b>What happens to a passing tagged with an unrecognised location?</b> Drop, store anyway, or reject the batch. One of these loses a runner's time.</li>
     <li><b>How many exporters will the venue actually configure?</b> One serving every location is supported and is the current assumption; worth confirming with whoever sets up T&amp;S.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Possible work</h2>
+  <p class="note">Not committed to. Kept so it is not forgotten; each becomes a part, with a date, if it is taken up.</p>
+  <ul>
+    <li><b>A Spanish, single-file version of <a href="../wiki/server-contract.html">server-contract.html</a></b> for whoever builds the client's web page. The page is in English and depends on the wiki's <code>style.css</code>, so it does not survive being sent on its own. Added 2 Oct 2026.</li>
+    <li><b>A general review before the first event</b>, promised to the client in the draft agreement if it is signed. Three parts, because no single one covers the others:
+      <ul>
+        <li><em>Bugs and security</em> — <code>/code-review ultra</code>, plus a pass aimed at security: who on the venue network can reach the listener port, how the API key is handled on disk and in logs, whether TLS is verified on upload.</li>
+        <li><em>Structure and clarity</em> — a review of how the program is put together, for whoever maintains it next.</li>
+        <li><em>The operator's experience</em> — a fresh install on Windows following <a href="../wiki/windows-setup.html">windows-setup.html</a>, ideally with the client's operator. Known already: the status page is in English, and its reader at the venue probably is not.</li>
+      </ul>
+      Not speed: the 25 Sep race produced 1,034 passings, far inside what the soak gate proved. Any large change it produces stays out of the week of an event. Added 2 Oct 2026.</li>
+    <li><b>A version number in the binary</b>, which the program can report — a subcommand, the status page. The client gets an executable and no source, so the first question about any reported fault is which build is installed, and today nothing answers it. Small, and worth doing before the first delivery. Added 3 Oct 2026.</li>
   </ul>
 </section>
 
