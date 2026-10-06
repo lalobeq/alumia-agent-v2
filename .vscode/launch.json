@@ -1,0 +1,15 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "agent (dev.toml)",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}/cmd/alumia-relay-agent",
+      "cwd": "${workspaceFolder}",
+      "args": ["run", "-config", "${workspaceFolder}/dev.toml"],
+      "env": { "ALUMIA_UPLOAD_API_KEY": "dev" }
+    }
+  ]
+}

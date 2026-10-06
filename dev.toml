@@ -1,0 +1,22 @@
+# Local config for stepping through the agent in the debugger.
+# Used by .vscode/launch.json. Runs against devserver (:8099) and controlledfakefeed.
+# API key comes from the environment: ALUMIA_UPLOAD_API_KEY=dev
+
+agent_id = "dev"
+
+[[source]]
+name = "dev"
+listen = "127.0.0.1:3097"   # controlledfakefeed's default -addr
+
+[store]
+path = "bin/dev.db"          # under bin/, which git already ignores
+
+[upload]
+endpoint = "http://127.0.0.1:8099/v1/passings"   # devserver
+timeout = "10m"              # long, so a paused debugger does not time it out
+
+[feed]
+idle_timeout = "1h"          # same reason
+
+[log]
+level = "debug"
