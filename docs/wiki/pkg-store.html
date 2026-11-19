@@ -687,8 +687,34 @@ CREATE INDEX events_undelivered
   <p>
     <code>crash_test.go</code>. A child process — this same test binary, re-executed — appends
     events in batches of ten and is killed at a random moment. Eight rounds, each reopening the
-    outbox the killed process left behind.
+    outbox the killed process left behind, and each continuing from the event after the highest
+    one stored. Every round must add events, or the test fails.
   </p>
+
+  <div class="callout trap">
+    <span class="label">Trap · rounds that could not fail</span>
+    <p>
+      Each round&rsquo;s child used to start again at event 0. It spent its first stretch
+      re-sending events already stored, which writes nothing new, so a kill that landed there put
+      nothing at risk, and nothing checked that a round had added anything. Found by the
+      verifier: in every run, three of the eight rounds added nothing, four under
+      <code>-race</code>. The gate was five rounds, or fewer on a slower machine.
+    </p>
+    <p>
+      Now each child starts where the outbox ends, and a round whose highest event did not go
+      up fails, saying it proved nothing. Seen failing with the child made to start at 0 again:
+      round 4. Re-sending after a crash is still covered, by
+      <code>TestReplayAfterACrashDoesNotDuplicate</code>.
+    </p>
+    <p>
+      That check would also fail when a slow machine is still starting the child at the moment
+      of the kill, which is not a defect. So the child prints one line, <code>ready</code>, once
+      the outbox is open and before its first write, and the random 40&ndash;160&nbsp;ms wait
+      starts from there. Under <code>-race</code>, starting the child takes a real share of that
+      wait. The line says nothing about what was committed, so it is not the progress report
+      the rule below rules out.
+    </p>
+  </div>
 
   <div class="callout rule">
     <span class="label">Nothing is reported, and that is the design</span>

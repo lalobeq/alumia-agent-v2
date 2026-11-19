@@ -1,11 +1,14 @@
 package store
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"math/rand"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,10 +18,23 @@ import (
 // The child is this same test binary, re-executed with these set. Running the
 // writer in another process is the only way to end it the way a power cut or a
 // service manager does: from outside, with no chance to clean up.
+//
+// childStart is the first event the child writes. A round that started at 0
+// again would spend its first stretch re-sending events already stored, which
+// writes nothing new, so a kill landing there put nothing at risk: three rounds
+// in eight proved nothing that way, four under -race.
 const (
-	childEnv  = "ALUMIA_CRASH_CHILD"
-	childPath = "ALUMIA_CRASH_PATH"
+	childEnv   = "ALUMIA_CRASH_CHILD"
+	childPath  = "ALUMIA_CRASH_PATH"
+	childStart = "ALUMIA_CRASH_START"
 )
+
+// childReady is the one line the child prints, once the outbox is open and
+// before its first write. It says nothing about what has been committed: the
+// parent still works that out from the disk alone. It only tells the parent
+// when to start the clock, so that the kill lands inside the writing however
+// long the child took to start — under -race that is a real share of the wait.
+const childReady = "ready"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(childEnv) == "1" {
@@ -48,16 +64,27 @@ func crashID(i int) string {
 const crashBatch = 10
 
 // crashChild appends events in batches of crashBatch, one transaction each, for
-// ever. It never exits on its own and never reports progress: what it committed
-// is worked out afterwards from what is on disk.
+// ever, starting at the event childStart names. It never exits on its own and
+// never reports progress: what it committed is worked out afterwards from what
+// is on disk.
 func crashChild() {
+	start := 0
+	if v := os.Getenv(childStart); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n%crashBatch != 0 {
+			fmt.Fprintf(os.Stderr, "child: %s=%q is not a batch boundary\n", childStart, v)
+			os.Exit(2)
+		}
+		start = n
+	}
 	s, err := Open(os.Getenv(childPath))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "child:", err)
 		os.Exit(2)
 	}
+	fmt.Println(childReady)
 	ctx := context.Background()
-	for b := 0; ; b++ {
+	for b := start / crashBatch; ; b++ {
 		recs := make([]protocol.Record, crashBatch)
 		for j := range crashBatch {
 			recs[j] = crashEvent(b*crashBatch + j)
@@ -70,6 +97,57 @@ func crashChild() {
 			os.Exit(3)
 		}
 	}
+}
+
+// killWriterAfter starts a child that writes from event start, waits until it
+// says it is ready, lets it write for wait, and kills it.
+//
+// A child that dies before it is ready (its Open failed, say) closes its
+// output, so the read ends with an error and the test fails saying so; its own
+// message is on stderr. One that hangs is killed after 30 s.
+func killWriterAfter(t *testing.T, path string, start int, wait time.Duration) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), childEnv+"=1", childPath+"="+path,
+		fmt.Sprintf("%s=%d", childStart, start))
+	cmd.Stderr = os.Stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("connecting to the writer's output: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting the writer: %v", err)
+	}
+
+	ready := make(chan error, 1)
+	go func() {
+		line, err := bufio.NewReader(out).ReadString('\n')
+		if err == nil && strings.TrimSpace(line) != childReady {
+			err = fmt.Errorf("the writer printed %q, want %q", line, childReady)
+		}
+		ready <- err
+	}()
+	select {
+	case err := <-ready:
+		if err != nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+			t.Fatalf("waiting for the writer to be ready: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		cmd.Process.Kill()
+		cmd.Wait()
+		t.Fatal("the writer did not say it was ready within 30 s")
+	}
+
+	time.Sleep(wait)
+
+	// Kill, not a signal. Anything the program could catch might let it close
+	// the store cleanly, which is the opposite of what is under test.
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatalf("killing the writer: %v", err)
+	}
+	cmd.Wait()
 }
 
 // storedIndices reads the outbox and maps every row back to the event number it
@@ -122,11 +200,16 @@ func storedIndices(t *testing.T, path string, upTo int) map[int]bool {
 // survives must be a prefix: a gap means a transaction that committed has
 // vanished, which is the failure this whole phase exists to prevent.
 //
-// Nothing is reported by the child, deliberately. A progress channel would have
-// to be durable to be believed — kill the child between committing and
-// reporting and the parent would think a stored row was missing — and building
-// a durable channel to test durability is circular. The prefix property needs
-// no channel at all.
+// Nothing is reported by the child about what it committed, deliberately. A
+// progress channel would have to be durable to be believed — kill the child
+// between committing and reporting and the parent would think a stored row was
+// missing — and building a durable channel to test durability is circular. The
+// prefix property needs no channel at all. The one line the child does print,
+// childReady, is about when it started, not about what it stored.
+//
+// Each round continues from the event after the highest one stored, and must
+// add events. A round that added nothing was killed where nothing was at risk,
+// and passing it would count a round that proved nothing.
 func TestCrashMidWriteLosesNothing(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns processes and kills them")
@@ -141,29 +224,20 @@ func TestCrashMidWriteLosesNothing(t *testing.T) {
 
 	highest := -1
 	for round := range rounds {
-		cmd := exec.Command(os.Args[0])
-		cmd.Env = append(os.Environ(), childEnv+"=1", childPath+"="+path)
-		cmd.Stderr = os.Stderr
-		if err := cmd.Start(); err != nil {
-			t.Fatalf("round %d: starting the writer: %v", round, err)
+		// highest+1 is a batch boundary because the previous round's batch
+		// check passed; checked rather than assumed, since the child refuses
+		// anything else and would fail for a reason that is not the store's.
+		start := highest + 1
+		if start%crashBatch != 0 {
+			t.Fatalf("round %d: the next event, %d, is not on a batch boundary", round, start)
 		}
 
 		// Long enough to be well inside the write loop, short enough that the
-		// test does not take a minute.
-		time.Sleep(time.Duration(40+r.Intn(120)) * time.Millisecond)
-
-		// Kill, not a signal. Anything the program could catch might let it
-		// close the store cleanly, which is the opposite of what is under test.
-		if err := cmd.Process.Kill(); err != nil {
-			t.Fatalf("round %d: killing the writer: %v", round, err)
-		}
-		cmd.Wait()
+		// test does not take a minute. Counted from the child being ready, so
+		// a slow start does not eat into it.
+		killWriterAfter(t, path, start, time.Duration(40+r.Intn(120))*time.Millisecond)
 
 		got := storedIndices(t, path, ceiling)
-		if len(got) == 0 {
-			t.Fatalf("round %d: nothing was written at all — the child never got going, "+
-				"so this round proved nothing", round)
-		}
 
 		// The prefix property. Every event from 0 to the highest one present
 		// must be there; a hole is a committed transaction that was lost.
@@ -192,27 +266,25 @@ func TestCrashMidWriteLosesNothing(t *testing.T) {
 				round, len(got), crashBatch)
 		}
 
-		// Each round starts from zero again, so the outbox can only grow. It
-		// also means every earlier event is appended a second time, which is
-		// what Timing & Scoring does with anything unacknowledged — and what
-		// content-derived identity has to make harmless.
+		// Events at the end that went missing leave a prefix and whole
+		// batches, so only this catches them.
 		if max < highest {
 			t.Fatalf("round %d: the outbox went backwards, from %d to %d", round, highest, max)
 		}
-		if max > highest {
-			highest = max
+		if max == highest {
+			t.Fatalf("round %d: the highest event stayed at %d — the kill landed where "+
+				"nothing was at risk, so this round proved nothing", round, highest)
 		}
-		t.Logf("round %d: %d events survived", round, len(got))
-	}
-
-	if highest < 1 {
-		t.Fatalf("the writer never got past event %d across %d rounds", highest, rounds)
+		t.Logf("round %d: events %d to %d added, %d in all", round, start, max, len(got))
+		highest = max
 	}
 }
 
-// The replay above is implicit. This makes it explicit: after a crash, append
-// everything again from the beginning, exactly as the sender would, and require
-// the outbox to hold each event once.
+// After a crash, the sender appends everything it never saw acknowledged
+// again, from the beginning. This does exactly that and requires the outbox to
+// hold each event once. The crash test above no longer replays: its rounds
+// continue from the highest event stored, so that every kill lands on new
+// writes, which makes this test the only one covering the replay.
 func TestReplayAfterACrashDoesNotDuplicate(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns processes and kills them")
@@ -221,15 +293,7 @@ func TestReplayAfterACrashDoesNotDuplicate(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/outbox.db"
 
-	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), childEnv+"=1", childPath+"="+path)
-	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("starting the writer: %v", err)
-	}
-	time.Sleep(120 * time.Millisecond)
-	cmd.Process.Kill()
-	cmd.Wait()
+	killWriterAfter(t, path, 0, 120*time.Millisecond)
 
 	const ceiling = 200000
 	before := storedIndices(t, path, ceiling)

@@ -1213,6 +1213,27 @@
       <span class="stamp">19 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>Every crash-test round continues where the outbox ends, and must add events; the child says when it is ready</h3>
+      <p>
+        Each round&rsquo;s child started again at event 0, so it first re-sent what was already
+        stored, which writes nothing new. A kill landing there risked nothing, and no check
+        noticed: three rounds in eight added nothing, four under <code>-race</code>. Found by the
+        verifier. Each child now starts at the event after the highest stored, and a round that
+        adds nothing fails.
+      </p>
+      <p>
+        <b>A ready line, not a longer wait.</b> That check also fails if the kill lands before a
+        slow machine has started the child, which is not a defect; under <code>-race</code>
+        round 0 had stored only 340 events. A longer fixed wait would be a guess about how slow a
+        machine can be, and slower every round. So the child prints <code>ready</code> once the
+        outbox is open and before its first write, and the random wait starts from there. It is
+        not a progress report: it says nothing about what was committed, and the parent still
+        reads that from the disk alone.
+      </p>
+      <span class="stamp">19 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -2988,6 +3009,18 @@
           its own. The trap list moved into the verifier&rsquo;s definition,
           <code>.claude/agents/verifier.md</code>, the one place that still used it as a
           checklist.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Fixed the verifier&rsquo;s sixth finding: crash-test rounds that could not fail (see
+          Decisions). Reproduced first: rounds 4, 6 and 7 added nothing in two runs, and rounds 2,
+          4, 6 and 7 under <code>-race</code>. After the change every round added events, 550 to
+          about 6,300 per round, and 250 to 780 under <code>-race</code>. With the child made to
+          start at 0 again, the new check failed at round 4, on the second try: the first left a
+          variable unused and did not compile, the same mistake as in the read-only fix.
+          <code>make crash-canary</code> still fails as it must.
         </td>
       </tr>
     </tbody>
