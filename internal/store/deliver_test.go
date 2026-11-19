@@ -65,6 +65,107 @@ func TestClaimReturnsOldestFirst(t *testing.T) {
 	}
 }
 
+// Events that share a received_at must come out in the order they were stored.
+// Append stamps a whole message once, so every record in a message shares one,
+// on every system. On Windows the clock moves in 15.6 ms steps, so separate
+// messages arriving within one step share one too. The second case gives them
+// the same time directly, so it runs the same on any machine.
+//
+// The tie used to be broken by id, a hash of the content: a fixed order, and a
+// meaningless one. Ten records in hash order match the order sent about once in
+// 3.6 million.
+func TestClaimKeepsTheOrderEventsWereStoredIn(t *testing.T) {
+	ctx := context.Background()
+	recs := make([]protocol.Record, 10)
+	want := make([]string, len(recs))
+	for i := range recs {
+		recs[i] = protocol.Record{"c": fmt.Sprintf("%07d", i), "t": "13:11:30.904"}
+		want[i] = EventID("10KM", protocol.FuncPassing, recs[i])
+	}
+
+	t.Run("one message", func(t *testing.T) {
+		s := open(t)
+		if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs); err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+		claimedInOrder(t, s, want)
+	})
+
+	t.Run("separate messages within one clock step", func(t *testing.T) {
+		s := open(t)
+		for i, r := range recs {
+			if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{r}); err != nil {
+				t.Fatalf("Append %d: %v", i, err)
+			}
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE events SET received_at = 1000`); err != nil {
+			t.Fatalf("giving every event the same received_at: %v", err)
+		}
+		claimedInOrder(t, s, want)
+	})
+}
+
+// Claim runs on every drain, so it must read the partial index in order and
+// stop at the limit. Either way of getting this wrong still returns the right
+// rows, only slower every day the outbox grows, so only the plan shows it:
+//
+//   - a WHERE that no longer matches the index's makes SQLite scan the table;
+//   - an ORDER BY the index does not hold adds a sort. ORDER BY received_at, id
+//     sorts every tie, and ORDER BY rowid walks the whole table, delivered rows
+//     included.
+func TestClaimReadsTheIndexWithoutSorting(t *testing.T) {
+	s := open(t)
+	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+selectUndelivered, 1)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
+	}
+	defer rows.Close()
+
+	var steps []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatalf("reading the plan: %v", err)
+		}
+		steps = append(steps, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("reading the plan: %v", err)
+	}
+
+	want := "SCAN events USING INDEX events_undelivered"
+	if len(steps) != 1 || steps[0] != want {
+		t.Errorf("Claim's plan is %q, want only %q", steps, want)
+	}
+}
+
+// claimedInOrder claims everything and fails the test unless the ids come out
+// as want. On failure it prints the order as positions in want, which reads
+// more easily than ten hashes.
+func claimedInOrder(t *testing.T, s *Store, want []string) {
+	t.Helper()
+	got, err := s.Claim(context.Background(), len(want)+1)
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	position := make(map[string]int, len(want))
+	for i, id := range want {
+		position[id] = i
+	}
+	order := make([]int, len(got))
+	inOrder := len(got) == len(want)
+	for i, e := range got {
+		order[i] = position[e.ID]
+		if order[i] != i {
+			inOrder = false
+		}
+	}
+	if !inOrder {
+		t.Errorf("claimed in the order %v, want 0 to %d in turn", order, len(want)-1)
+	}
+}
+
 func TestClaimRespectsTheLimit(t *testing.T) {
 	s := open(t)
 	appendN(t, s, 5)

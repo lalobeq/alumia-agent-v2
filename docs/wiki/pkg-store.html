@@ -440,6 +440,27 @@ CREATE INDEX events_undelivered
     <span class="sig">func (s *Store) <b>Pending</b>(ctx context.Context) (int, error)</span>
     <p class="role">Oldest first, so a backlog drains in the order it arrived rather than being
       stranded behind a steady stream of new passings.</p>
+    <p class="role">The order is <code>received_at, rowid</code>. <code>rowid</code> is the number
+      SQLite gives each row as it is inserted, so events with the same time come out in the order
+      they were stored. The partial index holds exactly that order, so the claim is read straight
+      off it with no sorting step, and a test checks the query plan says so.</p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · a clock that only has milliseconds on the machine you develop on</span>
+    <p>
+      <code>Append</code> stamps a whole message with one <code>received_at</code>, so the records
+      in a message always share it. On macOS the clock moves every millisecond, so separate
+      messages almost never do; on Windows it moves in 15.6&nbsp;ms steps, so they can. The tie
+      used to be broken by <code>id</code>, a hash of the content: fixed, and meaningless. Ten
+      records sent in order came out as <code>1 5 4 8 7 3 2 6 0 9</code>.
+    </p>
+    <p>
+      <code>rowid</code> alone would also ignore the clock being set backwards, as the
+      reference&rsquo;s order does. Here no index keeps that order, so every claim would walk past
+      every delivered row: about 8&nbsp;ms behind 100,000 of them against 60&nbsp;&micro;s, and
+      growing with the outbox. Not taken; see below for what that costs.
+    </p>
   </div>
 
   <div class="callout rule">
@@ -536,11 +557,12 @@ CREATE INDEX events_undelivered
   </div>
 
   <p>
-    Three predicates have to agree, and there is nothing that checks they do:
-    <code>Claim</code>, <code>Pending</code> and the partial index all say
-    <code>delivered_at IS NULL AND quarantined_at IS NULL</code>. If the index disagrees with the
-    query, the query stops using it and starts scanning the whole table on every drain — still
-    correct, quietly slower every day the outbox grows, and nothing fails.
+    Three predicates have to agree: <code>Claim</code>, <code>Pending</code> and the partial index
+    all say <code>delivered_at IS NULL AND quarantined_at IS NULL</code>. If the index disagrees
+    with the query, the query stops using it and starts scanning the whole table on every drain —
+    still correct, quietly slower every day the outbox grows, and nothing fails.
+    <code>Claim</code>&rsquo;s agreement is checked: a test reads its query plan and fails on a
+    table scan or a sorting step. <code>Pending</code>&rsquo;s is not.
   </p>
   <p class="note">
     <code>Pending</code> excludes quarantined events and <code>Quarantined</code> counts them
@@ -779,6 +801,20 @@ CREATE INDEX events_undelivered
         already present has the same window as a new file, but racing it passed 500 rounds three
         times on the broken <code>migrate</code>, so the case is not in the test. Nothing deployed
         is in that state.</li>
+    <li><b>A clock set backwards puts new passings ahead of the backlog.</b> Claim orders by
+        <code>received_at</code> first, so for as long as the jump lasts, passings stored after it
+        go out before older ones still owed. Delayed, not lost, and the
+        <a href="server-contract.html">server contract</a> already says not to rely on order.</li>
+    <li><b><code>VACUUM</code> can renumber rows.</b> The table&rsquo;s primary key is text, so its
+        <code>rowid</code> is not fixed, and a <code>VACUUM</code> may change it. Only the order of
+        events with the same <code>received_at</code> depends on it, and nothing here runs
+        <code>VACUUM</code>.</li>
+    <li><b>Two tests still rely on the clock moving within a few milliseconds.</b>
+        <code>appendN</code> sleeps 1&nbsp;ms between events, and
+        <code>TestPruneLeavesQuarantinedEvents</code> sleeps 5&nbsp;ms; neither is enough on a
+        15.6&nbsp;ms Windows clock. <code>TestClaimReturnsOldestFirst</code> no longer depends on
+        it; <code>TestIDsSinceCoversTheWindowAndNothingElse</code> and
+        <code>TestPruneLeavesQuarantinedEvents</code> still may. Not yet run on Windows.</li>
     <li><b>The write check runs once, at Open.</b> A file made read-only while the agent runs is
         still found only by the first <code>Append</code> that fails.</li>
     <li><b>The read-only cases have run only on macOS.</b> On Windows, <code>os.Chmod</code> sets

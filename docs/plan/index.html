@@ -1190,6 +1190,29 @@
       <span class="stamp">19 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>Claim breaks ties in received_at by rowid, the order rows were stored in</h3>
+      <p>
+        Claim ordered by <code>received_at, id</code>. Every record in one message shares a
+        <code>received_at</code>, and on Windows separate messages within one 15.6&nbsp;ms clock
+        step do too, and <code>id</code> is a hash: ten records sent in order were claimed
+        shuffled. Found by the verifier. The server contract already says not to rely on order,
+        so this is about the agent draining its own backlog fairly, not about correctness at the
+        server.
+      </p>
+      <p>
+        <b><code>received_at, rowid</code>, not <code>rowid</code> alone.</b> The reference
+        orders by <code>rowid</code> alone, which ignores the clock being set backwards, and its
+        index on <code>state</code> keeps that order cheap. Here the index is on
+        <code>received_at</code>, so <code>rowid</code> alone walks every delivered row on every
+        claim: measured, about 8&nbsp;ms behind 100,000 of them against 60&nbsp;&micro;s, and
+        growing. Getting that order cheaply would need a new rung replacing the index. Not worth
+        it for what it buys: with the clock set backwards while a backlog exists, new passings go
+        out ahead of it for as long as the jump, delayed and not lost.
+      </p>
+      <span class="stamp">19 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -2935,6 +2958,24 @@
           <code>MarkDelivered</code> with one quarantined id and one ordinary one, and
           <code>Prune</code> on a row given both timestamps by direct SQL, since no method can
           make one any more. With each condition removed in turn, only its own test failed.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Fixed the verifier&rsquo;s fifth finding: events with the same <code>received_at</code>
+          were claimed in hash order (see Decisions). Measured first: the three candidate orders
+          on 100,000 delivered events, which is how <code>rowid</code> alone was ruled out. A
+          first measurement interleaved delivered and owed rows and made it look fastest; laid
+          out as a real outbox is, with the delivered rows first, it was the slowest by a factor
+          of about 130.
+          <br><br>
+          Two tests, both seen failing on the old order with the same shuffle,
+          <code>1 5 4 8 7 3 2 6 0 9</code>: ten records in one message, and ten messages given
+          the same time by direct SQL, which stands in for the Windows clock on any machine. A
+          third test reads the query plan, because ordering by <code>rowid</code> alone returns
+          the right order and only the plan shows the walk. It was seen failing on both wrong
+          orders and on a <code>WHERE</code> that no longer matches the index.
         </td>
       </tr>
     </tbody>

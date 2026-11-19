@@ -16,8 +16,25 @@ type Event struct {
 }
 
 // Oldest first, so a backlog drains in the order it arrived rather than being
-// stranded behind a steady stream of new passings. received_at is shared by
-// every record in one message, so id breaks the tie and makes the order total.
+// stranded behind a steady stream of new passings.
+//
+// received_at is not enough on its own. Every record in one message shares it,
+// because Append stamps the message once, and on Windows the clock moves in
+// 15.6 ms steps, so separate messages within one step share it too. rowid
+// breaks those ties: it is the number SQLite gives each row as it is inserted,
+// so equal times come out in the order they were stored. The tie used to be
+// broken by id, a hash of the content, which made the order fixed but
+// meaningless: ten records in one message came out shuffled.
+//
+// The index already holds (received_at, rowid) in that order, because SQLite
+// ends every index entry with the row's number, so this is read straight off
+// the index with no sorting step. Ordering by rowid alone would also ignore the
+// clock being set backwards, but no index here keeps that order: every claim
+// would walk past every delivered row, and measured that was about 8 ms behind
+// 100,000 of them, against 60 µs, and growing with the outbox. The cost of not
+// doing it: if the clock goes back while a backlog exists, new passings go out
+// ahead of it for as long as the jump. Delayed, not lost, and the server
+// contract already says not to rely on order.
 //
 // The quarantine clause is what makes quarantine work at all, and it has to
 // match the partial index in migration 2 exactly. If they disagree the query
@@ -27,7 +44,7 @@ const selectUndelivered = `
 SELECT id, location, function, record, received_at
 FROM events
 WHERE delivered_at IS NULL AND quarantined_at IS NULL
-ORDER BY received_at, id
+ORDER BY received_at, rowid
 LIMIT ?`
 
 // AND delivered_at IS NULL so that marking something twice does not move the

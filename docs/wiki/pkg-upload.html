@@ -250,7 +250,7 @@
       the two are indistinguishable from inside the loop.
     </p>
     <p>
-      <code>Claim</code> is stable — <code>ORDER BY received_at, id</code> — so the next pass gets
+      <code>Claim</code> is stable — <code>ORDER BY received_at, rowid</code> — so the next pass gets
       the same rows in the same order and fails identically. For ever. Every passing behind it is
       stuck, <code>Prune</code> removes none of them because nothing is delivered, and the outbox
       grows until the disk does not.
