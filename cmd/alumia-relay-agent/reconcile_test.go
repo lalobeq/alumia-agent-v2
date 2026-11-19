@@ -351,9 +351,13 @@ func TestTheExitCodeSaysWhetherTheyAgree(t *testing.T) {
 
 	dir := filepath.Dir(cfg.Store.Path)
 	path := filepath.Join(dir, "alumia.toml")
+	// The store path in single quotes, as windows-setup.html tells operators to
+	// write it. In double quotes TOML reads a backslash as the start of an
+	// escape, so the Windows temporary path C:\Users\... failed to load, on
+	// "\U". A temporary path never contains a single quote.
 	body := "agent_id = \"" + cfg.AgentID + "\"\n\n" +
 		"[[source]]\nname = \"s\"\nlisten = \"127.0.0.1:5000\"\n\n" +
-		"[store]\npath = \"" + cfg.Store.Path + "\"\n\n" +
+		"[store]\npath = '" + cfg.Store.Path + "'\n\n" +
 		"[upload]\nendpoint = \"" + srv.URL + "\"\napi_key = \"sk-x\"\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("writing the config: %v", err)
