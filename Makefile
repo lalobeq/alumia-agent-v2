@@ -97,8 +97,10 @@ test:
 # there — file locking, the clock, killing a process — which Linux cannot show.
 # Not -race: on Windows the race detector needs a C compiler, and `test` already
 # runs it on Linux. -count=1 so a cached pass is never reported as this run's.
+# -v so the log also shows what was skipped: a test that skips on Windows has
+# not run there, and only its SKIP line says so.
 test-windows:
-	go test -count=1 -timeout 5m ./...
+	go test -count=1 -timeout 5m -v ./...
 
 # Compiles for the machine this ships to. It proves the code builds for
 # windows/amd64 and nothing else — not that it runs, and not that it is
