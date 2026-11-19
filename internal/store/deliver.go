@@ -33,9 +33,17 @@ LIMIT ?`
 // AND delivered_at IS NULL so that marking something twice does not move the
 // timestamp. Delivered means the first time it was placed, not the last time
 // somebody said so.
+//
+// AND quarantined_at IS NULL so that a quarantined event cannot become a
+// delivered one. The two are opposite facts, and the schema keeps them in two
+// columns, so nothing but these clauses stops a row having both — and Prune
+// deleting it. A quarantined id in the list is skipped quietly, as an id
+// already delivered is: an error would make the caller treat the whole list as
+// not marked, and send the whole batch again for one event. Release is the way
+// back into the queue, and from there to delivered.
 const markDelivered = `
 UPDATE events SET delivered_at = ?
-WHERE id = ? AND delivered_at IS NULL`
+WHERE id = ? AND delivered_at IS NULL AND quarantined_at IS NULL`
 
 // Claim returns up to limit events that have not been delivered.
 //

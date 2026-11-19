@@ -17,9 +17,15 @@ import (
 // sends everything, and it all disappears at once — which is precisely when
 // somebody wants to look at what happened. Measuring from delivery keeps it for
 // the full retention after it was placed.
+//
+// "quarantined_at IS NULL" is the same kind of clause. A quarantined event is
+// the one somebody will want to look at long after the race, so no age makes
+// it prunable either. MarkDelivered already refuses to give a quarantined event
+// a delivery time, but this is the statement that destroys data, so it does not
+// rely on that: whatever state a row reaches, this refuses it by itself.
 const deleteDelivered = `
 DELETE FROM events
-WHERE delivered_at IS NOT NULL AND delivered_at < ?`
+WHERE delivered_at IS NOT NULL AND delivered_at < ? AND quarantined_at IS NULL`
 
 // Prune deletes events that were delivered longer ago than keepFor, and returns
 // how many went. Undelivered events are never touched.

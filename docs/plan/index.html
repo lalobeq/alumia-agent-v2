@@ -1167,6 +1167,29 @@
       <span class="stamp">19 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>A quarantined event is never marked delivered, and Prune refuses it whatever its delivery time</h3>
+      <p>
+        The schema keeps delivered and quarantined in two columns, so a row can have both.
+        <code>MarkDelivered</code> allowed it, and <code>Prune</code> then deleted the quarantined
+        event, which the package promised could not happen. Found by the verifier; no caller did
+        it. The reference cannot reach this state, because it has one <code>state</code> column.
+      </p>
+      <p>
+        <b>Both statements gained <code>AND quarantined_at IS NULL</code>.</b>
+        <code>MarkDelivered</code> skips a quarantined id quietly, as it skips one already
+        delivered, and marks the rest: an error would make the uploader send the whole batch again
+        for one event. <code>Prune</code> refuses a quarantined event by itself, rather than
+        relying on <code>MarkDelivered</code>, because it is the statement that destroys data.
+      </p>
+      <p>
+        <b>No database rule, and no trigger.</b> SQLite cannot add a rule to an existing table
+        without rebuilding it, the riskiest kind of rung. A trigger that aborts would reject a
+        whole <code>MarkDelivered</code> batch for one id.
+      </p>
+      <span class="stamp">19 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -2902,6 +2925,16 @@
           reported as read-only. Seen failing with the code condition removed, on the second
           try: the first attempt left an import unused, so it did not compile and proved
           nothing.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Fixed the verifier&rsquo;s fourth finding: a quarantined event could be marked delivered,
+          and Prune then deleted it (see Decisions). Two tests, both seen failing on the old code:
+          <code>MarkDelivered</code> with one quarantined id and one ordinary one, and
+          <code>Prune</code> on a row given both timestamps by direct SQL, since no method can
+          make one any more. With each condition removed in turn, only its own test failed.
         </td>
       </tr>
     </tbody>

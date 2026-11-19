@@ -53,9 +53,9 @@ LIMIT ?`
 //
 // A quarantined event is none of those. It is on disk, it is countable, it is
 // listed by Quarantines, and Release puts it back in the queue. Prune does not
-// touch it — the clause there is delivered_at IS NOT NULL — so it outlives
-// retention, which is correct: the event nobody could deliver is the one worth
-// keeping.
+// touch it — the clause there is quarantined_at IS NULL, and MarkDelivered
+// will not give it a delivery time either — so it outlives retention, which is
+// correct: the event nobody could deliver is the one worth keeping.
 //
 // What it costs is that nothing sends it. Quarantine is a decision to stop
 // blocking the race at the price of that one record, and it is only defensible

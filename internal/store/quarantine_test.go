@@ -244,3 +244,69 @@ func TestQuarantinesRefusesAZeroLimit(t *testing.T) {
 		t.Errorf("Quarantines(0) = %v, %v; want nil, nil", got, err)
 	}
 }
+
+// isDelivered reports whether the event has a delivery time.
+func isDelivered(t *testing.T, s *Store, id string) bool {
+	t.Helper()
+	var delivered bool
+	err := s.db.QueryRowContext(context.Background(),
+		`SELECT delivered_at IS NOT NULL FROM events WHERE id = ?`, id).Scan(&delivered)
+	if err != nil {
+		t.Fatalf("reading delivered_at of %s: %v", id, err)
+	}
+	return delivered
+}
+
+// Quarantined and delivered are opposite facts: the server can never have the
+// event, or it has it. MarkDelivered must not turn the first into the second,
+// because Prune would then delete the one record somebody will want to look at.
+//
+// It must also skip the quarantined id quietly and mark the rest. An error
+// would make the uploader treat the whole list as not marked and send the
+// whole batch again, for the sake of one event.
+func TestMarkDeliveredLeavesAQuarantinedEventQuarantined(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	ids := appendN(t, s, 2)
+	if err := s.Quarantine(ctx, ids[0], "400 Bad Request"); err != nil {
+		t.Fatalf("Quarantine: %v", err)
+	}
+
+	if err := s.MarkDelivered(ctx, ids); err != nil {
+		t.Fatalf("MarkDelivered: %v", err)
+	}
+
+	if isDelivered(t, s, ids[0]) {
+		t.Errorf("the quarantined event was marked delivered")
+	}
+	if got := quarantined(t, s); got != 1 {
+		t.Errorf("quarantined %d after MarkDelivered, want 1", got)
+	}
+	if !isDelivered(t, s, ids[1]) {
+		t.Errorf("the other event in the list was not marked delivered")
+	}
+}
+
+// Prune is the one operation that destroys data, so it must refuse a
+// quarantined event by itself, whatever state the row has reached. No method
+// can give a row both timestamps any more, so the test sets them directly.
+func TestPruneNeverDeletesAQuarantinedEvent(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	ids := appendN(t, s, 1)
+	if err := s.Quarantine(ctx, ids[0], "400 Bad Request"); err != nil {
+		t.Fatalf("Quarantine: %v", err)
+	}
+	deliveredAt(t, s, ids[0], time.Now().Add(-48*time.Hour))
+
+	n, err := s.Prune(ctx, time.Hour)
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("pruned %d, want 0: the event is quarantined", n)
+	}
+	if got := quarantined(t, s); got != 1 {
+		t.Errorf("quarantined %d after pruning, want 1", got)
+	}
+}

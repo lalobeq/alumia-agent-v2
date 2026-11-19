@@ -477,6 +477,13 @@ CREATE INDEX events_undelivered
     something twice does not move the timestamp. Delivered means the first time it was placed, not
     the last time somebody said so.
   </p>
+  <p class="note">
+    It also only writes where <code>quarantined_at IS NULL</code>. A quarantined id in the list is
+    skipped quietly, as an id already delivered is, and the rest of the list is still marked. An
+    error would make the uploader treat the whole list as not marked and send the whole batch
+    again, for one event. The way from quarantined to delivered is <code>Release</code>, then an
+    ordinary delivery.
+  </p>
 </section>
 
 <section>
@@ -504,6 +511,27 @@ CREATE INDEX events_undelivered
       A quarantined event is neither. It is on disk, counted, listed, and <code>Release</code> puts
       it back in the queue. What it costs is that nothing sends it — which is defensible only
       because it is loud and reversible. If it ever becomes quiet it has turned into a delete.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · two columns allow a state that means nothing</span>
+    <p>
+      Delivered and quarantined are kept in two columns, <code>delivered_at</code> and
+      <code>quarantined_at</code>, and nothing in the schema stops a row having both: the server
+      has it, and the server can never have it. <code>MarkDelivered</code> used to allow it, and
+      <code>Prune</code> then deleted the quarantined event. No caller did this, but the package
+      promised it could not happen. The reference has one <code>state</code> column instead, so
+      an event is in exactly one state by construction.
+    </p>
+    <p>
+      Here every statement that changes either column keeps the two apart itself:
+      <code>Quarantine</code> refuses a delivered event, <code>MarkDelivered</code> and
+      <code>Requeue</code> skip a quarantined one, <code>Release</code> touches only quarantined
+      ones, and <code>Prune</code> refuses a quarantined event whatever its delivery time. A
+      database rule forbidding both was not added: SQLite cannot add one to an existing table
+      without rebuilding it, and a trigger that aborts would reject a whole
+      <code>MarkDelivered</code> batch for one id.
     </p>
   </div>
 
@@ -595,6 +623,12 @@ CREATE INDEX events_undelivered
       Deleting by age alone would throw away exactly the events that matter most — the ones
       stranded by a week of bad internet at the venue, which is how an event comes to be both old
       and undelivered in the first place.
+    </p>
+    <p>
+      <code>quarantined_at IS NULL</code> is the same kind of clause. A quarantined event is the
+      one somebody will want to look at long after the race. <code>MarkDelivered</code> already
+      refuses to give it a delivery time, but this is the statement that destroys data, so it
+      refuses a quarantined event by itself.
     </p>
   </div>
 
