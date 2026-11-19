@@ -125,6 +125,35 @@ jobs:
             exit 1
           fi
 
+  # The tests themselves, built and run on Windows. Independent of the checks
+  # job, so it runs alongside it rather than after.
+  windows-tests:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # make is not known to be on the image, whose software list changes
+      # weekly, so it is installed only when it is missing.
+      - name: make, if the image lacks it
+        run: command -v make || choco install make -y --no-progress
+
+      - name: make test-windows
+        run: make test-windows
+
+      # Run even when the tests failed: whether the crash test can fail on
+      # Windows is a separate question, and worth its answer either way.
+      - name: make crash-canary
+        if: always()
+        run: make crash-canary
+
   # The Phase 7 gate, and the only evidence this project has about Windows that
   # is not "it compiles". Everything the service does — registering with the
   # Service Control Manager, running without a console, telling Windows it is

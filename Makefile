@@ -36,7 +36,7 @@ DEMOPKG := ./cmd/demoserver
 DEMOBIN := bin/demoserver
 
 .DEFAULT_GOAL := check
-.PHONY: help check fmt vet test tidy cross cross-demo build devserver fakefeed controlledfakefeed demoserver harness drill soak cover fuzz crash-canary clean
+.PHONY: help check fmt vet test test-windows tidy cross cross-demo build devserver fakefeed controlledfakefeed demoserver harness drill soak cover fuzz crash-canary clean
 
 FUZZTIME ?= 30s
 FUZZPKG  := ./internal/protocol
@@ -61,6 +61,7 @@ help:
 	@echo "cover  test coverage, per package"
 	@echo "fuzz   search for new crashes: make fuzz FUZZTIME=5m"
 	@echo "crash-canary  prove the crash test can fail — run by check"
+	@echo "test-windows  every package's tests, no -race — run on Windows by CI"
 	@echo "clean  remove bin/"
 
 check: fmt vet tidy test crash-canary cross
@@ -89,6 +90,15 @@ tidy:
 
 test:
 	go test -race ./...
+
+# Every package's tests, built and run natively on Windows by CI's
+# windows-tests job. The other Windows jobs run the .exe that ships; this one
+# runs test binaries built on Windows, because what they test is behaviour
+# there — file locking, the clock, killing a process — which Linux cannot show.
+# Not -race: on Windows the race detector needs a C compiler, and `test` already
+# runs it on Linux. -count=1 so a cached pass is never reported as this run's.
+test-windows:
+	go test -count=1 -timeout 5m ./...
 
 # Compiles for the machine this ships to. It proves the code builds for
 # windows/amd64 and nothing else — not that it runs, and not that it is
