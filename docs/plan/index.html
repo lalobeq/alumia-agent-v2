@@ -1080,6 +1080,36 @@
       <span class="stamp">26 Sep 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>The outbox path reaches SQLite as written, and may not contain <code>?</code></h3>
+      <p>
+        The connection string started with <code>file:</code>, as the reference&rsquo;s does. That
+        makes SQLite read it as a web address: everything from a <code>#</code> on is dropped, and
+        <code>%41</code> becomes <code>A</code>. Found by the verifier: with the default path, a
+        config in a folder named <code>Race #5</code> put the outbox in a file called
+        <code>Race </code> one folder up, and a second event in <code>Race #6</code> shared it and
+        would have uploaded the first event&rsquo;s passings under its own agent id. The path was
+        legal on both machines; it was not the path used.
+      </p>
+      <p>
+        <b>The prefix is gone.</b> Without it, the driver cuts the string at the first
+        <code>?</code>, applies the settings after it, and hands SQLite the rest untouched. So
+        <code>?</code> cannot appear in the path, and both <code>store.Open</code> and
+        <code>config.Validate</code> refuse it. The store does because the limitation is its own
+        and not every caller goes through config. Config does so that <code>validate</code>
+        reports it with every other problem, rather than passing a config that <code>run</code>
+        then rejects. Config repeats the one-line check instead of calling the store&rsquo;s,
+        because calling it would make config depend on SQLite. This deliberately differs from the
+        reference, which still has the bug.
+      </p>
+      <p>
+        <b>No rescue for outboxes already in the wrong file</b>, because the agent is deployed
+        nowhere yet. Once it is, a change like this would have to look for the old file and
+        refuse to start while it holds undelivered passings.
+      </p>
+      <span class="stamp">19 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -2739,6 +2769,43 @@
           <code>FINISH</code>, nothing logged at the disconnect.
           <br><br>
           Not yet on the demonstration laptop, whose agent was built before the fix.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Ran the verifier against <code>internal/store</code>, in its own copy of the repository.
+          It did not break the one rule: every <code>Append</code> that returned success was found
+          on disk after reopening, with six writers racing <code>Close</code>. It reported seven
+          defects and a stale wiki page.
+          <br><br>
+          Fixed the first: a <code>#</code> or <code>%</code> in the outbox path sent the outbox
+          to a different file (see Decisions). Tested first and seen failing: the <code>#</code>
+          case left <code>Race </code> and its two companion files beside the
+          <code>Race #5</code> folder, and the <code>%</code> case could not open at all. The
+          first version of the test named its subtest <code>Race #5</code>. That put a
+          <code>#</code> in the test&rsquo;s own temporary folder, so the stray file landed outside
+          the folder the test inspected; the subtests now have plain names.
+          <br><br>
+          The test then gained a read-back. A file existing at the path proves something is there,
+          not that the outbox is in it, so the test now stores one passing and opens the file at
+          the exact path directly to count it. Seen failing on the case it exists for, made real
+          for one run and then removed: the old prefix put back, and an empty file created at the
+          path first. The existence check passed; the read-back reported
+          <code>no such table: events</code>.
+          <br><br>
+          Still open from the same run:
+          <ul>
+            <li>two Opens at once can leave the outbox unopenable for good, because the migration
+                reads its version before taking the write lock;</li>
+            <li>Open accepts a read-only outbox file, and every Append then fails;</li>
+            <li>a quarantined event can be marked delivered, and Prune then deletes it;</li>
+            <li>events are not claimed in arrival order, and Windows&rsquo;s 15.6&nbsp;ms clock
+                makes it worse;</li>
+            <li>three of the eight crash-test rounds cannot fail;</li>
+            <li>no store test runs on Windows;</li>
+            <li><code>pkg-store.html</code> disagrees with the code in eight places.</li>
+          </ul>
         </td>
       </tr>
     </tbody>

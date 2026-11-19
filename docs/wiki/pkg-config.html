@@ -549,7 +549,14 @@ api_key           [not set]</code></pre>
 
   <div class="api">
     <span class="sig">func (s Store) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
-    <p class="role"><code>path</code> non-empty; <code>retention_days</code> at least 1.</p>
+    <p class="role"><code>path</code> non-empty and without <code>?</code>; <code>retention_days</code>
+      at least 1.</p>
+    <p class="role">The <code>?</code> rule belongs to the <a href="pkg-store.html">store</a>: the
+      SQLite driver cuts the connection string at the first <code>?</code>, so such a path cannot
+      reach SQLite whole, and <code>store.Open</code> refuses it. It is repeated here so that
+      <code>validate</code> reports it with every other problem, rather than <code>run</code>
+      finding it alone. Config does not call the store&rsquo;s check, because that would make
+      config depend on SQLite.</p>
     <p class="role">The floor of 1 is a judgement call. Pruning only ever deletes events already
       delivered, so it genuinely cannot lose data — but a typo'd <code>0</code> would mean "keep
       nothing", and a config error is better than a silent policy of immediate deletion.

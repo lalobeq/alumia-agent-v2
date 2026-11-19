@@ -960,6 +960,29 @@ func TestValidateRejectsAnEmptyStorePath(t *testing.T) {
 	}
 }
 
+// store.Open refuses a '?' in the outbox path. validate must refuse it as well,
+// or it passes a config that run then rejects — after validate said it was fine,
+// and alone rather than with every other problem.
+func TestValidateRefusesAQuestionMarkInTheStorePath(t *testing.T) {
+	cfg := Defaults()
+	cfg.AgentID = "v"
+	cfg.Sources = []Source{{Name: "sf", Listen: ":5000"}}
+	cfg.Upload.Endpoint = "https://e.example/x"
+	cfg.Upload.APIKey = "k"
+	cfg.Store.Path = filepath.Join(t.TempDir(), "what?", "agent.db")
+
+	errs := problems(t, cfg.Validate())
+	if len(errs) != 1 {
+		t.Errorf("got %d problems, want exactly 1", len(errs))
+		for _, e := range errs {
+			t.Errorf("  - %v", e)
+		}
+	}
+	if !mentions(errs, "store.path") {
+		t.Errorf("no problem mentions store.path")
+	}
+}
+
 func TestValidateNamesEachNonPositiveDuration(t *testing.T) {
 	// Upload.validate walks four durations in one loop, pairing a name with a
 	// field. Setting all four to zero would not catch a mispaired name, since

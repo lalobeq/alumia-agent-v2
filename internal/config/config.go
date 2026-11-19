@@ -398,6 +398,13 @@ func (s Store) validate() []error {
 	if s.Path == "" {
 		p = append(p, errors.New("store.path is required"))
 	}
+	// store.Open refuses this as well, and the reason is written there: the
+	// SQLite driver cuts the connection string at its first '?'. It is checked
+	// here too so that validate reports it with every other problem, instead
+	// of passing a config that run then rejects.
+	if strings.ContainsRune(s.Path, '?') {
+		p = append(p, fmt.Errorf("store.path %q cannot contain '?'", s.Path))
+	}
 	// Pruning only ever removes events already delivered, so it cannot lose
 	// anything — but a typo'd 0 should not silently mean "keep nothing".
 	if s.RetentionDays < 1 {

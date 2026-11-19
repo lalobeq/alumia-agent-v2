@@ -150,6 +150,20 @@ func Open(path string) (*Store, error) {
 	if path == "" {
 		return nil, fmt.Errorf("store: no path")
 	}
+	// The driver cuts the connection string at its first '?' and reads the rest
+	// as settings, so a path containing one would reach SQLite shortened and
+	// open some other file. It is refused before anything is created.
+	//
+	// Windows does not allow '?' in a file name, so a normal path there loses
+	// nothing. The exception is the long-path form \\?\C:\..., which is refused
+	// with this message instead of failing in a way nobody could read.
+	//
+	// config.Validate makes the same check, so that the validate command
+	// reports it alongside every other problem. This one covers any caller that
+	// does not go through config.
+	if strings.ContainsRune(path, '?') {
+		return nil, fmt.Errorf("store: %s: the outbox path cannot contain '?'", path)
+	}
 	if dir := filepath.Dir(path); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, fmt.Errorf("store: creating %s: %w", dir, err)
@@ -174,9 +188,16 @@ func Open(path string) (*Store, error) {
 }
 
 // dsn builds the connection string, pragmas and all.
+//
+// The path goes in bare, with no "file:" in front. That prefix makes SQLite read
+// the whole string as a web address: everything from a '#' on is dropped, and
+// "%41" becomes "A". A config kept in a folder called "Race #5" then put the
+// outbox in a file called "Race " one folder up, and a second event in
+// "Race #6" shared it. Without the prefix, the driver cuts the string at the
+// first '?', applies the settings after it itself, and hands SQLite the path
+// untouched — which is why Open refuses a path containing '?'.
 func dsn(path string) string {
 	var b strings.Builder
-	b.WriteString("file:")
 	b.WriteString(path)
 	for i, p := range pragmas {
 		if i == 0 {

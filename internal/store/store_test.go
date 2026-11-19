@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 )
 
 func open(t *testing.T) *Store {
@@ -214,5 +217,107 @@ func TestOpenFailsOnAFileThatIsNotADatabase(t *testing.T) {
 	if s, err := Open(path); err == nil {
 		s.Close()
 		t.Fatal("Open succeeded on a file that is not a database")
+	}
+}
+
+// The outbox must be the file the path names, whatever characters the folders
+// have in them. With "file:" in front of the path, SQLite read the whole string
+// as a web address: everything from a '#' on was dropped, and "%41" became "A".
+// A config kept in a folder called "Race #5" put the outbox in a file called
+// "Race " one level up, where a second event in "Race #6" would share it.
+//
+// A file existing at the path proves something is there, not that the outbox
+// is in it. So the test stores one passing and checks three things:
+//
+//   - the parent folder holds nothing but the folder that was asked for, since
+//     a stray file beside it is the outbox having gone somewhere else;
+//   - a file exists at the path;
+//   - that file, read back without going through Open or dsn, holds the
+//     passing. An empty file at the right path, with the data written
+//     elsewhere, passes the second check and fails this one.
+//
+// The subtests are named in plain words on purpose. t.TempDir builds its folder
+// name from the test name, so a subtest called "Race #5" puts a '#' in the
+// parent too, and the stray file lands outside the folder this test inspects.
+func TestOpenUsesThePathExactlyAsWritten(t *testing.T) {
+	for name, folder := range map[string]string{
+		"hash":    "Race #5",
+		"percent": "50%41off",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parent := t.TempDir()
+			path := filepath.Join(parent, folder, "alumia.db")
+
+			s, err := Open(path)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			rec := []protocol.Record{{"t": "13:11:30.904", "c": "0000041"}}
+			if _, err := s.Append(context.Background(), "10KM", protocol.FuncPassing, rec); err != nil {
+				s.Close()
+				t.Fatalf("Append: %v", err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+
+			entries, err := os.ReadDir(parent)
+			if err != nil {
+				t.Fatalf("listing %s: %v", parent, err)
+			}
+			for _, e := range entries {
+				if e.Name() != folder {
+					t.Errorf("unexpected %q beside %q: the outbox went somewhere else", e.Name(), folder)
+				}
+			}
+
+			// Fatal, not Errorf: the read below opens the path, and opening a
+			// path with no file creates an empty one, which it would then read.
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("the outbox is not at the path it was given: %v", err)
+			}
+
+			// A bare path is a plain file name to the driver. This relies on
+			// the same driver rule as the fix, so a driver that misread the
+			// path would fool this check too — the two checks above are what
+			// catch that case.
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatalf("opening %s directly: %v", path, err)
+			}
+			defer db.Close()
+			var n int
+			if err := db.QueryRow(`SELECT count(*) FROM events`).Scan(&n); err != nil {
+				t.Fatalf("reading the file at the path: %v", err)
+			}
+			if n != 1 {
+				t.Errorf("the file at the path holds %d events, want the 1 just stored", n)
+			}
+		})
+	}
+}
+
+// The driver cuts the connection string at its first '?', so a path containing
+// one cannot reach SQLite whole. Open must refuse it before creating anything,
+// and say why: a truncated path would open a different file without a word.
+func TestOpenRefusesAQuestionMarkInThePath(t *testing.T) {
+	parent := t.TempDir()
+	path := filepath.Join(parent, "what?", "alumia.db")
+
+	s, err := Open(path)
+	if err == nil {
+		s.Close()
+		t.Fatal("Open succeeded on a path containing '?'")
+	}
+	if !strings.Contains(err.Error(), "'?'") {
+		t.Errorf("the error does not say what is wrong with the path: %v", err)
+	}
+
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatalf("listing %s: %v", parent, err)
+	}
+	for _, e := range entries {
+		t.Errorf("Open created %q before refusing the path", e.Name())
 	}
 }

@@ -106,11 +106,39 @@
     <p class="role"><code>sql.Open</code> does not connect, so applying the schema is what actually
       opens the file — and therefore what reports a path that is a directory, unwritable, or an
       ordinary file that is not a database at all.</p>
+    <p class="role">The path reaches SQLite exactly as written. A path containing <code>?</code> is
+      refused before anything is created, because the driver cuts the connection string there;
+      <a href="pkg-config.html">config</a> refuses it too, so that <code>validate</code> reports
+      it.</p>
   </div>
 
   <div class="api">
     <span class="sig">func (s *Store) <b>Path</b>() string</span>
     <span class="sig">func (s *Store) <b>Close</b>() error</span>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · a <code>file:</code> prefix turns the path into a web address</span>
+    <p>
+      The connection string used to start with <code>file:</code>, as the reference&rsquo;s does.
+      SQLite then reads the whole string as a web address: everything from a <code>#</code> on is
+      dropped, and <code>%41</code> becomes <code>A</code>. With the default path, a config kept in
+      a folder called <code>Race #5</code> put the outbox in a file called <code>Race </code> one
+      folder up. A second event in <code>Race #6</code> shared that file, and would have uploaded
+      the first event&rsquo;s passings. The folder was created where asked; the outbox was not in
+      it.
+    </p>
+    <p>
+      Without the prefix, the driver cuts the string at the first <code>?</code>, applies the
+      settings after it, and gives SQLite the path untouched. The cost is that a <code>?</code>
+      cannot be in the path at all. Windows forbids it in file names anyway; the one Windows path
+      refused is the long-path form <code>\\?\C:\…</code>. A test stores one passing in folders
+      named <code>Race #5</code> and <code>50%41off</code>, checks the parent folder holds nothing
+      else, then opens the file at the exact path directly and counts one event in it. It was
+      seen failing on the old code, with <code>Race </code> and its two companion files beside the
+      folder. The read-back was also seen failing on its own case: an empty file at the right
+      path while the passing went elsewhere, which a check that the file exists would pass.
+    </p>
   </div>
 
   <div class="callout trap">
@@ -638,6 +666,12 @@ CREATE INDEX events_undelivered
     <li><b>Only rung 2 has ever been applied to a populated outbox.</b> The upgrade test builds a
         rung-1 database with one passing in it and checks it survives. A ladder&rsquo;s real risk
         is the fifth rung against six months of data, and nothing here simulates that.</li>
+    <li><b>A path that starts with <code>file:</code> is still read as a web address.</b> SQLite
+        treats any name beginning that way as one. Config always passes an absolute path, which
+        cannot start with it, so only a caller building its own relative path could reach this,
+        and nothing refuses it.</li>
+    <li><b>The path test has run only on macOS.</b> No store test runs on Windows yet. SQLite
+        reads the name with the same code there, which is reasoning, not evidence.</li>
   </ul>
 </section>
 
