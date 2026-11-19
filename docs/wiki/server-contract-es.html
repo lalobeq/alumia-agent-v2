@@ -404,6 +404,11 @@ footer a { color: var(--ink-2); }
           <td>Lo trata como un error permanente en los datos. Divide el lote en partes para
               encontrar el evento que el servidor rechaza. Aparta ese evento y no lo envía nunca
               más. Recuperarlo requiere trabajo manual en la PC de cronometraje.</td></tr>
+      <tr><td class="k">3xx (una redirección)</td>
+          <td>No la sigue, y la trata como un error de su propia configuración, igual que en la
+              fila siguiente. Conserva todos los eventos y no envía nada hasta que alguien pone la
+              URL donde está el servidor. Nunca responda al POST con una redirección, ni siquiera a
+              una página de inicio de sesión.</td></tr>
       <tr><td class="k">cualquier otro (401, 403, 404, 409, …)</td>
           <td>Supone que su propia configuración está mal, por ejemplo la clave o la URL. Conserva
               todos los eventos e intenta otra vez periódicamente. Ningún evento avanza hasta que

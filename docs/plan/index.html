@@ -1316,6 +1316,27 @@
       <span class="stamp">19 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>The uploader follows no redirect; a 3xx is a configuration to fix</h3>
+      <p>
+        Go&rsquo;s HTTP client follows redirects by default. A 301, 302 or 303 becomes a GET with no
+        body, and whatever answers it decided the outcome: a redirect to a page answering 200
+        marked the batch delivered with nothing received, the one rule broken outright. And Go
+        copies <code>Authorization</code> to a redirect on the same host whatever the scheme, so an
+        https endpoint redirecting to http sent the API key in plain text. Found by the verifier on
+        the uploader.
+      </p>
+      <p>
+        <b>None followed, 307 and 308 included.</b> They resend the POST, but to an address nobody
+        configured; allowing them only to the same scheme, host and port was considered, and is
+        more rules for no case that is known to need it. A 3xx is <code>ErrMisconfigured</code>,
+        like a 401: nothing marked, nothing quarantined, the events held until a person sets the
+        endpoint. The error names where the server pointed, without a password, query or fragment,
+        because it reaches the log and the status page.
+      </p>
+      <span class="stamp">19 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -3202,6 +3223,24 @@
           nine unanswered, about two and a half minutes. The watchdog is still needed, for a peer
           whose machine is up and whose program has hung, and the text now says that instead.
           No code changed.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Ran the verifier on <code>internal/upload</code>: ten defects, all reproduced. The worst
+          broke the one rule: a POST answered with a redirect was marked delivered when the server
+          had received nothing. Fixed that and the API key following a redirect to http together
+          (see Decisions). Both tests failed on the old code, for all five redirect codes, and the
+          plain-http server was sent the key. Each part was then removed in turn and caught: no
+          3xx case lost where the server pointed, and an unstripped address leaked a password and
+          a token into the error.
+          <br><br>
+          <code>make check</code> failed once along the way, on
+          <code>TestNetworkFailuresAreRetried</code>, which this change does not touch; alone it
+          failed 10 runs in 200. The verifier&rsquo;s reason replaces the one logged earlier today:
+          not a port reused by another test, but an assertion that the whole send took 1&nbsp;ms
+          while the random pauses are often shorter.
         </td>
       </tr>
       <tr>

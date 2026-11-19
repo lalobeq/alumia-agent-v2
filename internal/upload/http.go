@@ -106,11 +106,28 @@ func NewHTTPSender(cfg HTTPConfig, log *slog.Logger) (*HTTPSender, error) {
 	}
 	return &HTTPSender{
 		cfg: cfg,
-		// A timeout per attempt rather than one shared across all of them, or
-		// the first slow attempt eats the whole budget and the retries never
-		// get a chance to run.
-		client: &http.Client{Timeout: cfg.Timeout},
-		log:    log,
+		client: &http.Client{
+			// A timeout per attempt rather than one shared across all of them,
+			// or the first slow attempt eats the whole budget and the retries
+			// never get a chance to run.
+			Timeout: cfg.Timeout,
+
+			// No redirect is followed. Go would follow a 301, 302 or 303 with
+			// a GET carrying no body, and a 307 or 308 with the POST again,
+			// elsewhere; either way the answer that decided "delivered" came
+			// from something other than the configured endpoint. A sign-in
+			// gateway that redirects a bad credential to a login page answering
+			// 200 marked a whole race delivered that the server never saw. And
+			// Go copies the Authorization header to a redirect on the same host
+			// whatever the scheme, so an https endpoint redirecting to http
+			// sent the API key in plain text, past the config check that
+			// refuses an http endpoint. The 3xx comes back as it is, and attempt
+			// reports it as something for a person to fix.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		log: log,
 	}, nil
 }
 
@@ -183,6 +200,12 @@ func (h *HTTPSender) attempt(ctx context.Context, body []byte) error {
 	case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode >= 500:
 		// The server is having a moment. These pass.
 		return fmt.Errorf("upload: server returned %s", resp.Status)
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		// Not delivered, and not a refusal of the data either, which would
+		// quarantine passings that are perfectly good: the agent is pointed
+		// at the wrong place, which is a configuration for a person to fix.
+		return fmt.Errorf("%w: %s, pointing to %s; redirects are not followed, so set "+
+			"upload.endpoint to where the server is", ErrMisconfigured, resp.Status, redirectTarget(resp))
 	case rejectsContent(resp.StatusCode):
 		if d := excerpt(resp.Body); d != "" {
 			return fmt.Errorf("%w: %s: %s", ErrRejected, resp.Status, d)
@@ -191,6 +214,20 @@ func (h *HTTPSender) attempt(ctx context.Context, body []byte) error {
 	default:
 		return fmt.Errorf("%w: %s", ErrMisconfigured, resp.Status)
 	}
+}
+
+// redirectTarget says where a redirect pointed, for the error a person reads.
+//
+// Without its query string, its user name and password, or its fragment: the
+// error reaches the log and the status page, which can be posted to another
+// host, and a login page's address can carry a token in any of those.
+func redirectTarget(resp *http.Response) string {
+	u, err := resp.Location()
+	if err != nil {
+		return "no address it gave"
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	return u.String()
 }
 
 // pause waits before the next attempt, and stops early if the context ends.

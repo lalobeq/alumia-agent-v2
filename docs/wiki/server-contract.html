@@ -179,6 +179,10 @@
           <td>Treats it as a permanent error in the data. It splits the batch into parts to find
               the event that the server refuses. It sets that event aside and never sends it
               again. To get it back needs manual work on the timing PC.</td></tr>
+      <tr><td class="k">3xx (a redirect)</td>
+          <td>Does not follow it, and treats it as its own configuration being wrong, as in the row
+              below. It keeps all events and sends nothing until somebody sets the URL to where the
+              server is. Never answer the POST with a redirect, even to a login page.</td></tr>
       <tr><td class="k">anything else (401, 403, 404, 409, …)</td>
           <td>Assumes that its own configuration is wrong, for example the key or the URL. It keeps
               all events and tries again from time to time. No event moves until somebody corrects

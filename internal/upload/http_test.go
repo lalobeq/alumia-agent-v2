@@ -359,3 +359,86 @@ func TestTheAPIKeyNeverReachesAnError(t *testing.T) {
 		t.Errorf("the API key is in the network error: %v", err2)
 	}
 }
+
+// A redirect is never delivery. Go follows a 301, 302 or 303 by sending a GET
+// with no body, and a 307 or 308 by sending the POST again elsewhere; either
+// way the answer that decided "delivered" came from somewhere other than the
+// configured endpoint. A sign-in gateway that redirected a wrong credential to
+// its login page, which answers 200, marked a whole race delivered that the
+// server never saw.
+//
+// So no redirect is followed. A 3xx is a configuration to fix, like a 401: not
+// a delivery, and not a refusal of the data either, which would quarantine
+// passings that are perfectly good. The error says where the server pointed,
+// without the password or the token a login page's address can carry, because
+// the error reaches the log and the status page.
+func TestARedirectIsNeverDelivery(t *testing.T) {
+	for _, code := range []int{301, 302, 303, 307, 308} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var followed atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/elsewhere" {
+					followed.Add(1)
+					return // 200, with nothing stored: a login page
+				}
+				http.Redirect(w, r, "http://agent:pw-31337@"+r.Host+"/elsewhere?token=q-secret-7#f", code)
+			}))
+			defer srv.Close()
+
+			h, err := NewHTTPSender(testConfig(srv.URL+"/ingest"), quietLog())
+			if err != nil {
+				t.Fatalf("NewHTTPSender: %v", err)
+			}
+			err = h.Send(context.Background(), onePayload())
+			if err == nil {
+				t.Fatal("Send returned nil for a redirect: the batch would be marked delivered")
+			}
+			if !errors.Is(err, ErrMisconfigured) {
+				t.Errorf("got %v, want ErrMisconfigured", err)
+			}
+			if errors.Is(err, ErrRejected) {
+				t.Errorf("a redirect was taken as a refusal of the data, which quarantines it: %v", err)
+			}
+			if n := followed.Load(); n != 0 {
+				t.Errorf("the redirect was followed %d times", n)
+			}
+			if !strings.Contains(err.Error(), "/elsewhere") {
+				t.Errorf("the error does not say where the server pointed: %v", err)
+			}
+			for _, secret := range []string{"pw-31337", "q-secret-7"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("the error quotes %q from the redirect's address: %v", secret, err)
+				}
+			}
+		})
+	}
+}
+
+// Go copies the Authorization header to a redirect on the same host whatever
+// the scheme, so an https endpoint that redirected to http sent the API key in
+// plain text, past the config check that refuses an http endpoint. Not
+// following redirects is what stops it, and this holds that in place.
+func TestTheKeyIsNeverSentToARedirectTarget(t *testing.T) {
+	var saw atomic.Value
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		saw.Store(r.Header.Get("Authorization"))
+	}))
+	defer plain.Close()
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/ingest", http.StatusTemporaryRedirect)
+	}))
+	defer secure.Close()
+
+	h, err := NewHTTPSender(testConfig(secure.URL+"/ingest"), quietLog())
+	if err != nil {
+		t.Fatalf("NewHTTPSender: %v", err)
+	}
+	// Trust the test server's certificate and change nothing else: the client,
+	// and its redirect policy, stay as NewHTTPSender built them.
+	h.client.Transport = secure.Client().Transport
+
+	h.Send(context.Background(), onePayload())
+	if v, _ := saw.Load().(string); v != "" {
+		t.Errorf("the plain-http server was sent %q", v)
+	}
+}

@@ -59,7 +59,7 @@
     <span><b>Status</b> batches, drains, sends, and quarantines what cannot go</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/upload</span>
     <span><b>Files</b> payload.go, uploader.go, http.go</span>
-    <span><b>Coverage</b> 94.3% of statements</span>
+    <span><b>Coverage</b> 95.0% of statements, measured 19 Nov 2026</span>
   </div>
 </header>
 
@@ -380,7 +380,8 @@
     <span class="sig">var <b>ErrMisconfigured</b> = errors.New("upload: the server refused this agent")</span>
     <span class="sig">func <b>NewHTTPSender</b>(cfg HTTPConfig, log *slog.Logger) (*HTTPSender, error)</span>
     <p class="role">POSTs the payload with the API key as a bearer token, and retries what is
-      worth retrying.</p>
+      worth retrying. It follows no redirect: the client&rsquo;s <code>CheckRedirect</code> returns
+      <code>http.ErrUseLastResponse</code>, so a 3xx comes back as it is.</p>
   </div>
 
   <div class="scroll">
@@ -392,6 +393,9 @@
       <tr><td>A network error</td><td>Retried. So is a timeout.</td></tr>
       <tr><td>400, 413, 422</td><td><code>ErrRejected</code>, immediately, with no retry. About
         <em>these events</em>, so the drain bisects and quarantines.</td></tr>
+      <tr><td>3xx</td><td><code>ErrMisconfigured</code>, immediately, with no retry, saying where
+        the server pointed, without any password, query or fragment in that address. The redirect
+        is not followed.</td></tr>
       <tr><td>401, 403, 404, 409, anything else</td><td><code>ErrMisconfigured</code>, immediately,
         with no retry. About <em>this agent</em>, so nothing is ever quarantined and the events stay
         queued.</td></tr>
@@ -410,6 +414,23 @@
       Full jitter — uniform over the whole interval rather than a small wobble around it —
       decorrelates them completely. Half the delay in expectation is a price worth paying for
       that.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · following a redirect</span>
+    <p>
+      Go&rsquo;s client follows redirects unless told not to. A 301, 302 or 303 it follows with a
+      GET and no body, and whatever answers that GET decided the outcome: a sign-in gateway
+      redirecting a bad credential to a login page that answers 200 marked a whole race
+      delivered that the server never saw. Found by the verifier, for all three, and for 307 and
+      308 when the target is not the server.
+    </p>
+    <p>
+      And Go copies the <code>Authorization</code> header to a redirect on the same host whatever
+      the scheme, so an https endpoint redirecting to http sent the API key in plain text, past the
+      config check that refuses an http endpoint. No redirect is followed now; an endpoint that has
+      really moved stops the sending, safely and loudly, until somebody edits the config.
     </p>
   </div>
 
