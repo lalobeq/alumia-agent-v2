@@ -1110,6 +1110,32 @@
       <span class="stamp">19 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>The schema version is read inside the transaction that climbs, and every transaction takes the write lock when it begins</h3>
+      <p>
+        <code>migrate</code> read the version once, before any transaction. Two Opens of one file
+        at the same moment, as when the service starts while <code>reconcile</code> runs, could
+        both read 0. The late one then set the version back to 1 and failed on rung 2&rsquo;s
+        duplicate column, and so did every Open after it. Found by the verifier; the race test
+        broke a new outbox within 20 rounds in four runs.
+      </p>
+      <p>
+        <b>Now one rung per transaction, with the version read inside it.</b> That alone is the
+        fix: measured, no file was left broken. <b><code>_txlock=immediate</code></b> in the
+        connection string is a second, separate change, taken from the reference. Without it, on
+        an outbox one rung behind, 138 of 1000 racing Opens failed at once with
+        <code>database is locked</code>. With it, the late Open waits and succeeds. It applies to
+        every transaction in the store, and costs nothing, because every one of them writes.
+      </p>
+      <p>
+        <b>Not fixed: two first Opens of a brand-new file.</b> Switching a new file to WAL does
+        not wait for the lock, so one of them can fail. The failure is loud, the file is sound,
+        and the next start works. A retry would mean guessing how long to keep trying, and
+        would hide a real lock problem behind a delay.
+      </p>
+      <span class="stamp">19 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -2806,6 +2832,27 @@
             <li>no store test runs on Windows;</li>
             <li><code>pkg-store.html</code> disagrees with the code in eight places.</li>
           </ul>
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Fixed the verifier&rsquo;s second finding: two Opens at once could leave the outbox
+          unopenable for good (see Decisions). Tested first: 500 rounds of two Opens racing on a
+          new file, then a third Open alone. On the old <code>migrate</code> it broke at rounds 8,
+          2, 18 and 7, each time with <code>duplicate column name: quarantined_at</code>.
+          <br><br>
+          Each half of the fix was then removed in turn, and the cost measured. With the version
+          read before the lock but <code>_txlock=immediate</code> kept, 93 of 500 files were left
+          broken. With the version read inside the transaction but no
+          <code>_txlock</code>, none were. So reading inside is the fix, and the lock setting does
+          something else: on an outbox one rung behind it took racing failures from 138 of 1000
+          to none. That gained its own test, seen failing at round 1 without the setting.
+          <br><br>
+          A second race case, an outbox from before the ladder, passed 500 rounds three times on
+          the broken code and was dropped as proving nothing. The store&rsquo;s tests under
+          <code>-race</code> now take about 22&nbsp;s instead of 13&nbsp;s, almost all of it the
+          500 rounds.
         </td>
       </tr>
     </tbody>

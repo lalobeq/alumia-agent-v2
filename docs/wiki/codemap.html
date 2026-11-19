@@ -123,7 +123,7 @@
 │   │   ├── deliver_test.go    <i>order, idempotence, 1500 ids at once</i>
 │   │   ├── quarantine_test.go <i>unblocking, and refusing to overwrite a reason</i>
 │   │   ├── reconcile_test.go  <i>the window, and a count that means something</i>
-│   │   ├── migrate_test.go    <i>an outbox from March, upgraded in place</i>
+│   │   ├── migrate_test.go    <i>an outbox from March, upgraded in place; two Opens racing</i>
 │   │   ├── retention_test.go  <i>the asymmetry, and which clock is used</i>
 │   │   ├── crash_test.go      <i>kill the writer, check the survivors</i>
 │   │   ├── crash_writer_test.go   <i>the real writer the child uses</i>

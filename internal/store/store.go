@@ -95,45 +95,70 @@ var migrations = []string{
 	`,
 }
 
-// migrate brings the outbox up to len(migrations).
+// migrate brings the outbox up to len(migrations), one rung per pass.
 //
 // Each rung runs inside its own transaction together with the version bump that
 // records it, so a rung either happened and is recorded or did neither. Half a
 // migration, recorded as complete, is the one outcome that cannot be recovered
 // from without a human.
+//
+// The version is read inside that transaction, never before it. Another Open of
+// the same file — the service starting while reconcile runs — may be climbing
+// at the same moment. Reading the version first and climbing afterwards let the
+// late Open act on a number that was no longer true: it re-ran rung 1, which
+// does nothing, set the version back to 1, and failed on rung 2's duplicate
+// column, as did every Open after it. Because every transaction here takes the
+// write lock when it begins (_txlock=immediate, in dsn), the late Open waits at
+// the begin, then reads the version the other one left and finds nothing to do.
 func migrate(db *sql.DB) error {
+	for {
+		done, err := climb(db)
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+	}
+}
+
+// climb applies the next missing rung, if there is one, and reports whether the
+// outbox is up to date afterwards.
+func climb(db *sql.DB) (done bool, err error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return false, fmt.Errorf("starting a migration: %w", err)
+	}
+	// A rollback after a successful commit is a no-op. On the paths that return
+	// without committing, it ends the transaction and releases the lock.
+	defer tx.Rollback()
+
 	var at int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&at); err != nil {
-		return fmt.Errorf("reading the schema version: %w", err)
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&at); err != nil {
+		return false, fmt.Errorf("reading the schema version: %w", err)
 	}
 	if at > len(migrations) {
 		// The outbox was written by a newer agent. Guessing what its schema
 		// means is how you corrupt it; someone downgraded, and they need to
 		// know rather than be quietly served.
-		return fmt.Errorf("outbox is at schema %d, this build knows %d", at, len(migrations))
+		return false, fmt.Errorf("outbox is at schema %d, this build knows %d", at, len(migrations))
+	}
+	if at == len(migrations) {
+		return true, nil
 	}
 
-	for v := at; v < len(migrations); v++ {
-		tx, err := db.Begin()
-		if err != nil {
-			return fmt.Errorf("starting migration %d: %w", v+1, err)
-		}
-		if _, err := tx.Exec(migrations[v]); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("applying migration %d: %w", v+1, err)
-		}
-		// PRAGMA takes no host parameters, so this is formatted rather than
-		// bound. v is a loop counter over a package-level slice and can be
-		// nothing but an integer.
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", v+1)); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("recording migration %d: %w", v+1, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("committing migration %d: %w", v+1, err)
-		}
+	if _, err := tx.Exec(migrations[at]); err != nil {
+		return false, fmt.Errorf("applying migration %d: %w", at+1, err)
 	}
-	return nil
+	// PRAGMA takes no host parameters, so this is formatted rather than bound.
+	// at was scanned into an int, so it can be nothing but an integer.
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", at+1)); err != nil {
+		return false, fmt.Errorf("recording migration %d: %w", at+1, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("committing migration %d: %w", at+1, err)
+	}
+	return at+1 == len(migrations), nil
 }
 
 // Store is the outbox.
@@ -196,19 +221,20 @@ func Open(path string) (*Store, error) {
 // "Race #6" shared it. Without the prefix, the driver cuts the string at the
 // first '?', applies the settings after it itself, and hands SQLite the path
 // untouched — which is why Open refuses a path containing '?'.
+//
+// _txlock=immediate makes every transaction take SQLite's single write lock
+// when it begins, rather than at its first write. migrate depends on it: it
+// reads the schema version inside a transaction and must know nobody else can
+// change it before the commit. It costs the other transactions nothing, because
+// every one of them writes and would take the lock anyway; they now wait for it
+// at the begin, under busy_timeout. Taken from the reference.
 func dsn(path string) string {
-	var b strings.Builder
-	b.WriteString(path)
-	for i, p := range pragmas {
-		if i == 0 {
-			b.WriteString("?")
-		} else {
-			b.WriteString("&")
-		}
-		b.WriteString("_pragma=")
-		b.WriteString(p)
+	params := make([]string, 0, len(pragmas)+1)
+	for _, p := range pragmas {
+		params = append(params, "_pragma="+p)
 	}
-	return b.String()
+	params = append(params, "_txlock=immediate")
+	return path + "?" + strings.Join(params, "&")
 }
 
 // Path is where the outbox lives, for a log line or a status page.

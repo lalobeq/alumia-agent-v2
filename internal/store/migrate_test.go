@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -81,6 +82,93 @@ func TestRungOneStepsOverAnExistingTable(t *testing.T) {
 	if _, err := db.Exec(migrations[0]); err != nil {
 		t.Fatalf("rung 1 against a table that already exists: %v", err)
 	}
+}
+
+// Two Opens of one outbox at the same moment must not leave it broken. That
+// happens when the service starts while reconcile runs, or a console run
+// starts beside the service.
+//
+// migrate used to read the schema version once, outside any lock, and climb
+// from there. If the other Open climbed both rungs in the meantime, the late
+// one re-ran rung 1 (which does nothing, because of IF NOT EXISTS) and set the
+// version back to 1. Then rung 2 failed on "duplicate column", and so did every
+// Open after it, for good.
+//
+// The two racing Opens may fail. On a brand-new file, switching to WAL does not
+// wait for the lock, so one of them can get "database is locked"; that failure
+// is loud, and the next start works. What must never happen is a file that a
+// third Open, alone, cannot get past.
+//
+// A race test can only pass by luck, so this one was run against the old
+// migrate and seen failing before the fix: three runs, broken at rounds 8, 2
+// and 18.
+//
+// Only a new outbox is raced. An outbox from before the ladder (table present,
+// version 0) has the same window, but racing it passed 500 rounds three times
+// on the old migrate, so that case proved nothing and was dropped.
+func TestRacingOpensNeverLeaveTheOutboxBroken(t *testing.T) {
+	const rounds = 500
+	dir := t.TempDir()
+	for i := range rounds {
+		path := filepath.Join(dir, fmt.Sprintf("round-%03d.db", i))
+		_ = racingOpens(path) // either may fail; the file afterwards may not
+
+		s, err := Open(path)
+		if err != nil {
+			t.Fatalf("round %d: after two racing Opens, a third Open alone fails: %v", i+1, err)
+		}
+		got := version(t, s)
+		s.Close()
+		if got != len(migrations) {
+			t.Fatalf("round %d: schema version %d after the race, want %d", i+1, got, len(migrations))
+		}
+	}
+}
+
+// An outbox that exists and is one rung behind, as on the day the agent is
+// upgraded, is where _txlock=immediate earns its place. Without it, the late
+// Open's transaction begins as a read. When it then tries to write after the
+// other Open has committed, SQLite refuses at once with "database is locked",
+// and busy_timeout does not apply. Measured without it: 138 of 1000 racing
+// Opens failed, and this test failed too. With it, the late Open waits at the
+// begin, then finds nothing to do, so both Opens must succeed.
+//
+// The table already exists here, so neither Open has to switch a new file to
+// WAL: the failure the test above allows cannot happen.
+func TestRacingOpensOfAnOutboxOneRungBehindBothSucceed(t *testing.T) {
+	const rounds = 200
+	dir := t.TempDir()
+	for i := range rounds {
+		path := filepath.Join(dir, fmt.Sprintf("round-%03d.db", i))
+		v1(t, path, 1)
+		for _, err := range racingOpens(path) {
+			if err != nil {
+				t.Fatalf("round %d: a racing Open failed: %v", i+1, err)
+			}
+		}
+	}
+}
+
+// racingOpens opens path twice at the same moment, closes whichever Opens
+// succeeded, and returns both errors. The tests above decide which failures
+// are allowed.
+func racingOpens(path string) [2]error {
+	var wg sync.WaitGroup
+	var errs [2]error
+	start := make(chan struct{})
+	for i := range errs {
+		wg.Go(func() {
+			<-start
+			s, err := Open(path)
+			errs[i] = err
+			if err == nil {
+				s.Close()
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	return errs
 }
 
 // A downgrade is a real thing that happens — an operator rolls back a bad

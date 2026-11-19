@@ -100,8 +100,9 @@
 
   <div class="api">
     <span class="sig">func <b>Open</b>(path string) (*Store, error)</span>
-    <p class="role">Creates the outbox if it is not there and opens it if it is. Every statement in
-      the schema is idempotent, because the agent restarts far more often than it is installed.</p>
+    <p class="role">Creates the outbox if it is not there and opens it if it is. Opening an outbox
+      that is already up to date changes nothing, because the agent restarts far more often than
+      it is installed.</p>
     <p class="role">The directory is created first: <a href="pkg-config.html">config</a> resolves
       <code>store.path</code> to an absolute path but cannot know whether it exists, and SQLite
       will not make one.</p>
@@ -184,9 +185,37 @@
   <div class="api">
     <span class="sig">var <b>migrations</b> = []string{ /* one rung per version */ }</span>
     <span class="sig">func <b>migrate</b>(db *sql.DB) error</span>
+    <span class="sig">func <b>climb</b>(db *sql.DB) (done bool, err error)</span>
     <p class="role">The outbox records how far it has come in <code>PRAGMA user_version</code>.
       <code>Open</code> applies whatever is missing, each rung in a transaction together with the
       version bump, so a rung either happened and was recorded or did neither.</p>
+    <p class="role"><code>migrate</code> calls <code>climb</code> until it reports the outbox up to
+      date. Each <code>climb</code> begins a transaction, reads the version inside it, and applies
+      at most one rung. The connection string sets <code>_txlock=immediate</code>, so every
+      transaction in the package takes SQLite&rsquo;s single write lock when it begins, not at its
+      first write. Every one of them writes, so that changes only when they wait for the lock.</p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · reading the version before taking the lock</span>
+    <p>
+      <code>migrate</code> used to read the version once, outside any transaction, and climb from
+      there. Two Opens of one file at the same moment (the service starting while
+      <code>reconcile</code> runs, or a console run beside the service) could both read 0. The
+      first climbed both rungs. The second then re-ran rung 1, which does nothing because of
+      <code>IF NOT EXISTS</code>, set the version back to 1, and failed on rung 2&rsquo;s
+      <code>duplicate column name</code>. So did every Open after it. Only someone with a SQL
+      tool could recover the file.
+    </p>
+    <p>
+      Reading the version inside the transaction is the fix: measured with only that change,
+      no file was left broken in 500 races. <code>_txlock=immediate</code> does a different job.
+      On an outbox one rung behind, without it, 138 of 1000 racing Opens failed at once with
+      <code>database is locked</code>, because a transaction that began as a read cannot wait
+      to write. With it, the late Open waits at the begin, finds nothing left to do, and
+      succeeds. Each half has its own test. The first was seen failing on the old
+      <code>migrate</code>; the second was seen failing with only the lock setting removed.
+    </p>
   </div>
 
   <p>The table after rung 2:</p>
@@ -674,6 +703,18 @@ CREATE INDEX events_undelivered
         and nothing refuses it.</li>
     <li><b>The path test has run only on macOS.</b> No store test runs on Windows yet. SQLite
         reads the name with the same code there, which is reasoning, not evidence.</li>
+    <li><b>Two first Opens of a brand-new file can still fail.</b> Switching a new file to WAL
+        does not wait for the lock, so one of two Opens racing on a file that does not exist yet
+        can fail with <code>database is locked</code>: about 230 of 1000 when measured. The
+        failure is loud, the file is left sound, and the next start works. Left as it is: a retry
+        would mean guessing how long to keep trying.</li>
+    <li><b>Racing an outbox from before the ladder proves nothing.</b> Version 0 with the table
+        already present has the same window as a new file, but racing it passed 500 rounds three
+        times on the broken <code>migrate</code>, so the case is not in the test. Nothing deployed
+        is in that state.</li>
+    <li><b>The race tests use two pools in one process, not two processes.</b> SQLite&rsquo;s locks
+        work on the file, so the two behave alike here; on Windows the lock calls are different
+        code, and they have not been run.</li>
   </ul>
 </section>
 
