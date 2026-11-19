@@ -709,7 +709,7 @@ CREATE INDEX events_undelivered
     <p>
       That check would also fail when a slow machine is still starting the child at the moment
       of the kill, which is not a defect. So the child prints one line, <code>ready</code>, once
-      the outbox is open and before its first write, and the random 40&ndash;160&nbsp;ms wait
+      the outbox is open and before its first write, and the random 100&ndash;300&nbsp;ms wait
       starts from there. Under <code>-race</code>, starting the child takes a real share of that
       wait. The line says nothing about what was committed, so it is not the progress report
       the rule below rules out.
@@ -836,8 +836,9 @@ CREATE INDEX events_undelivered
     <li><b>On Windows the crash test&rsquo;s rounds are thin.</b> Each commit waits for the disk,
         which is much slower there: rounds added 10 to 200 events, against thousands on macOS,
         and one added a single batch. A round whose wait ends before its first commit fails the
-        &ldquo;every round adds&rdquo; check without any defect, so on Windows that check is
-        close to its margin.</li>
+        &ldquo;every round adds&rdquo; check without any defect. The wait was raised from
+        40&ndash;160&nbsp;ms to 100&ndash;300&nbsp;ms for that reason; whether that is margin
+        enough on a slow Windows machine is known only from the runs since.</li>
     <li><b>The write check runs once, at Open.</b> A file made read-only while the agent runs is
         still found only by the first <code>Append</code> that fails.</li>
     <li><b>On Windows, the read-only cases use the read-only attribute set by

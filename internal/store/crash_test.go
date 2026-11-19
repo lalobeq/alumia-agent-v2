@@ -152,7 +152,14 @@ func killWriterAfter(t *testing.T, path string, start int, wait time.Duration) {
 
 // storedIndices reads the outbox and maps every row back to the event number it
 // came from. An id that matches nothing means the store invented a row.
-func storedIndices(t *testing.T, path string, upTo int) map[int]bool {
+//
+// Which event numbers to look for comes from the outbox, not from a constant.
+// If the survivors are a prefix, as they must be, n rows are exactly events 0
+// to n-1. Twice that is searched, so that an id left beyond a gap still maps to
+// its event, and the prefix check, which says what is missing, reports it. A
+// fixed ceiling of 200,000 used to stand here, as "more than a round could
+// ever reach"; with longer waits a fast machine could have reached it.
+func storedIndices(t *testing.T, path string) map[int]bool {
 	t.Helper()
 
 	s, err := Open(path)
@@ -161,6 +168,11 @@ func storedIndices(t *testing.T, path string, upTo int) map[int]bool {
 	}
 	defer s.Close()
 
+	n, err := s.Count(context.Background())
+	if err != nil {
+		t.Fatalf("counting the outbox: %v", err)
+	}
+	upTo := 2*n + crashBatch
 	known := make(map[string]int, upTo)
 	for i := range upTo {
 		known[crashID(i)] = i
@@ -216,7 +228,6 @@ func TestCrashMidWriteLosesNothing(t *testing.T) {
 	}
 
 	const rounds = 8
-	const ceiling = 200000 // more events than a round could ever reach
 
 	dir := t.TempDir()
 	path := dir + "/outbox.db"
@@ -235,9 +246,14 @@ func TestCrashMidWriteLosesNothing(t *testing.T) {
 		// Long enough to be well inside the write loop, short enough that the
 		// test does not take a minute. Counted from the child being ready, so
 		// a slow start does not eat into it.
-		killWriterAfter(t, path, start, time.Duration(40+r.Intn(120))*time.Millisecond)
+		//
+		// 100 to 300 ms, raised from 40 to 160 after the first runs on Windows,
+		// where each commit waits for a much slower disk: rounds added only 10
+		// to 200 events there, one of them a single batch. A wait that ended
+		// before the first commit would fail the check below with no defect.
+		killWriterAfter(t, path, start, time.Duration(100+r.Intn(200))*time.Millisecond)
 
-		got := storedIndices(t, path, ceiling)
+		got := storedIndices(t, path)
 
 		// The prefix property. Every event from 0 to the highest one present
 		// must be there; a hole is a committed transaction that was lost.
@@ -295,8 +311,7 @@ func TestReplayAfterACrashDoesNotDuplicate(t *testing.T) {
 
 	killWriterAfter(t, path, 0, 120*time.Millisecond)
 
-	const ceiling = 200000
-	before := storedIndices(t, path, ceiling)
+	before := storedIndices(t, path)
 	if len(before) == 0 {
 		t.Fatal("nothing was written, so there is nothing to replay over")
 	}
