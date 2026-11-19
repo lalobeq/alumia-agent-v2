@@ -66,10 +66,14 @@ func Handle(sink Sink, enc *protocol.Encoder, idle time.Duration, log *slog.Logg
 
 		// The scanner carries the memory bound: one message at a time, capped,
 		// with a buffer that starts small and grows only if a large Passing
-		// actually arrives. idleConn carries the time bound.
-		sc := protocol.NewScanner(&idleConn{Conn: conn, idle: idle})
+		// actually arrives. idleConn carries the time bounds: the silence
+		// limit, and the looser message limit.
+		ic := &idleConn{Conn: conn, idle: idle, limit: messageLimitFactor * idle}
+		sc := protocol.NewScanner(ic)
 
-		for sc.Scan() {
+		// ic.waiting runs after every message, the continue below included, so
+		// the message limit restarts once each one has been handled.
+		for ic.waiting(); sc.Scan(); ic.waiting() {
 			// A stop has been asked for. Whatever is still in the buffer is
 			// left unanswered: none of it is acknowledged, so the sender still
 			// holds it and sends it again to whoever starts next. Handing it to
@@ -273,6 +277,13 @@ func survivable(log *slog.Logger, peer string, err error) bool {
 	// went quiet and a stream that went wrong need to be told apart by whoever
 	// is reading the log at the venue. This is also the expected way a
 	// connection ends when Timing & Scoring is simply shut down.
+	// The message limit, before the silence one, because it is also a
+	// deadline: the peer is sending and never finishing a message, which is
+	// not what "stopped responding" means.
+	if errors.Is(err, errNoMessage) {
+		log.Info("closing a connection that has completed no message for too long", "peer", peer, "err", err)
+		return false
+	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		// The error is carried too, because a read deadline and a write
 		// deadline are the same error and mean opposite things: a peer that

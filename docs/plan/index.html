@@ -1293,6 +1293,29 @@
       <span class="stamp">19 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>A second, looser watchdog limit: no complete message for four times the idle timeout</h3>
+      <p>
+        A peer sending a byte just inside each idle period, and never finishing a message, was
+        never silent, so it held a connection slot until 256&nbsp;KB had arrived: years. Found by
+        the verifier on the listener.
+      </p>
+      <p>
+        <b>A second limit, not a new kind of watchdog.</b> A bound on message length is the trap
+        the silence limit exists to avoid, because it cuts a slow, healthy Passing. So it is
+        loose: four times <code>idle_timeout</code>, 12 minutes by default, against at most
+        256&nbsp;KB per message. Derived rather than a new setting, so there is nothing more to
+        get wrong. The clock restarts once a message has been handled, not when it arrived, so a
+        slow disk does not count against the sender. A wrong cut costs one reconnect.
+      </p>
+      <p>
+        <b>Not a defence against a peer that speaks the protocol.</b> Any framed message restarts
+        it. That would need authentication, which is out of scope; a cap on connections per
+        address is listed as possible work.
+      </p>
+      <span class="stamp">19 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -1317,6 +1340,7 @@
         <li><em>The operator's experience</em> — a fresh install on Windows following <a href="../wiki/windows-setup.html">windows-setup.html</a>, ideally with the client's operator. Known already: the status page is in English, and its reader at the venue probably is not.</li>
       </ul>
       Not speed: the 25 Sep race produced 1,034 passings, far inside what the soak gate proved. Any large change it produces stays out of the week of an event. Added 2 Oct 2026.</li>
+    <li><b>A cap on connections per peer address</b>, beside the cap of 64 overall. Today one machine on the venue network can take every slot, with junk messages that restart the watchdog&rsquo;s message limit; a cap per address would leave room for Timing &amp; Scoring. Needs a decision on how many one address may hold, since one timing PC can run several exporters. Added 19 Nov 2026.</li>
     <li><b>A version number in the binary</b>, which the program can report — a subcommand, the status page. The client gets an executable and no source, so the first question about any reported fault is which build is installed, and today nothing answers it. Small, and worth doing before the first delivery. Added 3 Oct 2026.</li>
   </ul>
 </section>
@@ -3150,6 +3174,20 @@
           Seen in passing, not fixed: <code>TestNetworkFailuresAreRetried</code> in
           <code>upload</code> failed once while every package ran at once. It closes a server and
           expects its port to stay silent, and another test can be given that port.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Fixed the listener verifier&rsquo;s fourth finding: a peer that never finishes a message
+          was never cut (see Decisions). The test for it was seen failing first, still connected
+          after 5&nbsp;s with a 100&nbsp;ms idle limit; with the fix it closes at 400&nbsp;ms, four
+          times. Two more tests guard against cutting too much: three slow messages in a row, six
+          idle periods in all, and a sink that takes five. Each wrong version was made real in
+          turn: a limit that never restarts failed both, one that restarts on arrival failed the
+          slow-sink test. Logging the message limit as &ldquo;stopped responding&rdquo; failed
+          nothing at first, because the check looked for the words anywhere and the error carried
+          in that line contains them; it now checks the line itself.
         </td>
       </tr>
       <tr>

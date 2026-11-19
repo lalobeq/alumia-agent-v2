@@ -1,9 +1,29 @@
 package listener
 
 import (
+	"errors"
+	"fmt"
 	"net"
+	"os"
 	"time"
 )
+
+// messageLimitFactor sets the message limit: how long a connection may go
+// without completing a message, as a multiple of the idle timeout. 12 minutes
+// at the default of 3.
+//
+// It is a second bound, looser by design, and not a replacement for the
+// silence limit: a deadline on message length is the trap the silence limit
+// exists to avoid, because it cuts a slow, healthy Passing. Four times is far
+// beyond any healthy message. One is at most 256 KB, and even 50 KB at 1 KB/s
+// arrives in under a minute. Derived rather than configured, so there is no
+// second setting to get wrong, and it scales with the first.
+const messageLimitFactor = 4
+
+// errNoMessage marks a connection closed by the message limit, so the log can
+// say so: the peer is not silent, which is what the other limit reports, it is
+// sending and never finishing.
+var errNoMessage = errors.New("completed no message")
 
 // idleConn closes the gap between "this connection is quiet" and "this
 // connection is gone", which TCP does not close on its own.
@@ -13,10 +33,26 @@ import (
 // something else entirely — how long the message takes — and would cut off a
 // hundred-record Passing arriving over a slow link, which is the healthiest
 // thing that can happen here.
+//
+// That alone left one hole. A peer that sends a byte just inside each idle
+// period and never finishes a message is never silent, so it held a connection
+// slot until 256 KB had arrived: years, at a byte every three minutes. limit
+// closes it, counted from when the agent last began waiting for a message, and
+// each Read's deadline is whichever of the two ends first.
 type idleConn struct {
 	net.Conn
-	idle time.Duration
+	idle  time.Duration
+	limit time.Duration // messageLimitFactor * idle
+
+	since   time.Time // when the agent last began waiting for a message
+	byLimit bool      // whether the deadline last set was the message limit's
 }
+
+// waiting restarts the message limit. It is called each time the agent begins
+// waiting for a message: when the connection opens, and after each message has
+// been handled rather than when it arrived, so that time spent on the agent's
+// own work, a slow disk, never counts against the sender.
+func (c *idleConn) waiting() { c.since = time.Now() }
 
 // Read refreshes the deadline and then reads.
 //
@@ -26,8 +62,17 @@ type idleConn struct {
 // watchdog that is silently off leaves a half-open socket holding a connection
 // slot until the process restarts.
 func (c *idleConn) Read(p []byte) (int, error) {
-	if err := c.Conn.SetReadDeadline(time.Now().Add(c.idle)); err != nil {
+	deadline := time.Now().Add(c.idle)
+	c.byLimit = false
+	if end := c.since.Add(c.limit); end.Before(deadline) {
+		deadline, c.byLimit = end, true
+	}
+	if err := c.Conn.SetReadDeadline(deadline); err != nil {
 		return 0, err
 	}
-	return c.Conn.Read(p)
+	n, err := c.Conn.Read(p)
+	if err != nil && c.byLimit && errors.Is(err, os.ErrDeadlineExceeded) {
+		err = fmt.Errorf("%w in %s: %w", errNoMessage, c.limit, err)
+	}
+	return n, err
 }

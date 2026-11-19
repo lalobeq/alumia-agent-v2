@@ -289,6 +289,10 @@ listen = ":5000"</code></pre>
       connection may stay silent before it is closed. This is measured against <em>silence</em>,
       not against message length — a half-open socket looks perfectly healthy from the accept side
       forever, and silence is the only thing that distinguishes it from a quiet race.</p>
+    <p class="role">It also sets the <a href="pkg-listener.html">listener</a>&rsquo;s looser
+      message limit: a connection that completes no message for four times this, 12 minutes by
+      default, is closed. That catches a peer sending a byte at a time and never finishing, which
+      the silence limit cannot. Derived rather than a setting of its own.</p>
     <p class="role">Minutes rather than seconds, and the reason is a correction. The default was
       <code>10s</code> on the assumption that Timing &amp; Scoring's keepalive would keep a healthy
       link audible. The vendor manual says otherwise: <i>"The ping feature <b>can be enabled</b>

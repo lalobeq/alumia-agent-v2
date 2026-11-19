@@ -250,3 +250,110 @@ func TestWatchdogBoundsRepliesToo(t *testing.T) {
 		t.Errorf("the log does not say it was the write that stalled:\n%s", out)
 	}
 }
+
+// A peer that keeps sending, a byte at a time, and never finishes a message
+// was never cut: each byte reset the silence limit, so the connection slot was
+// held until 256 KB had arrived, which at a byte every few minutes is years.
+// The message limit, a multiple of the idle timeout, bounds that, and the log
+// says which limit it was.
+func TestWatchdogClosesAPeerThatNeverFinishesAMessage(t *testing.T) {
+	const idle = 100 * time.Millisecond
+	client, logs, done := watch(t, idle, noSink)
+	defer client.Close()
+
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		tick := time.NewTicker(idle / 2)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				if _, err := io.WriteString(client, "x"); err != nil {
+					return
+				}
+			}
+		}
+	}()
+
+	start := time.Now()
+	mustReturn(t, done, "a handler fed a message that never ends")
+	if waited := time.Since(start); waited > 10*idle {
+		t.Errorf("took %v to close it, want soon after %v", waited, messageLimitFactor*idle)
+	}
+	// The message line itself, not the words anywhere: the error carried in
+	// the silence limit's line contains them too, so a check on the words
+	// passed with the message limit logged as "stopped responding".
+	out := logs.String()
+	if !strings.Contains(out, `msg="closing a connection that has completed no message for too long"`) {
+		t.Errorf("the log does not name the message limit:\n%s", out)
+	}
+	if strings.Contains(out, "stopped responding") {
+		t.Errorf("a peer that was sending was reported as silent:\n%s", out)
+	}
+}
+
+// The message limit restarts with every message. Three slow messages in a
+// row, each arriving over about twice the idle timeout, take longer together
+// than the limit, and every one of them is healthy.
+func TestTheMessageLimitRestartsWithEachMessage(t *testing.T) {
+	const idle = 100 * time.Millisecond
+	var batches atomic.Int32
+	client, logs, done := watch(t, idle, func(context.Context, Batch) error {
+		batches.Add(1)
+		return nil
+	})
+	defer client.Close()
+	go io.Copy(io.Discard, client) // take the acknowledgements
+
+	for i := range 3 {
+		msg := "10KM@Passing@t=13:11:30.904|c=000004" + string(rune('1'+i)) + "@101" + string(rune('6'+i)) + "@$"
+		for _, chunk := range splitInto(msg, 6) {
+			if _, err := io.WriteString(client, chunk); err != nil {
+				t.Fatalf("writing: %v", err)
+			}
+			time.Sleep(idle / 3)
+		}
+	}
+	client.CloseWrite()
+	mustReturn(t, done, "a handler fed three slow messages")
+
+	if n := batches.Load(); n != 3 {
+		t.Errorf("the sink saw %d messages, want 3:\n%s", n, logs.String())
+	}
+	if out := logs.String(); strings.Contains(out, "completed no message") {
+		t.Errorf("slow, complete messages were cut by the message limit:\n%s", out)
+	}
+}
+
+// Time the agent spends on a message, in a slow sink, is not the sender's.
+// The limit restarts once a message has been handled, so a write that takes
+// five idle timeouts does not cut the connection the next message arrives on.
+func TestTheAgentsOwnWorkDoesNotCountAgainstTheSender(t *testing.T) {
+	const idle = 100 * time.Millisecond
+	var batches atomic.Int32
+	client, logs, done := watch(t, idle, func(context.Context, Batch) error {
+		if batches.Add(1) == 1 {
+			time.Sleep(5 * idle) // a slow disk
+		}
+		return nil
+	})
+	defer client.Close()
+
+	io.WriteString(client, "10KM@Passing@c=0000041@1016@$")
+	ack := "Test@AckPassing@1016@$"
+	client.SetReadDeadline(time.Now().Add(settle))
+	if _, err := io.ReadFull(client, make([]byte, len(ack))); err != nil {
+		t.Fatalf("reading the first acknowledgement: %v\n%s", err, logs.String())
+	}
+	io.WriteString(client, "10KM@Passing@c=0000042@1017@$")
+	client.CloseWrite()
+	mustReturn(t, done, "a handler behind a slow sink")
+
+	if n := batches.Load(); n != 2 {
+		t.Errorf("the sink saw %d messages, want 2: the slow write was counted against the sender:\n%s",
+			n, logs.String())
+	}
+}

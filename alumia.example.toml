@@ -117,6 +117,9 @@ listen = ":5000"    # every interface on this machine, port 5000
 # ('Send ping' on the exporter) is opt-in and its interval is not documented,
 # so anything shorter than the quiet stretch between waves would drop a
 # perfectly healthy connection over and over.
+#
+# Four times this is also the longest a connection may go without completing a
+# message, which closes one that sends a byte at a time and never finishes.
 # idle_timeout = "3m"
 
 

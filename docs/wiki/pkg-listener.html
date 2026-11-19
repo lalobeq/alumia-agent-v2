@@ -258,11 +258,15 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
   <h2>The idle watchdog</h2>
   <p>
     <code>idle.go</code>. One wrapper around the connection, refreshing the read deadline before
-    every read.
+    every read. Two limits, and each read&rsquo;s deadline is whichever ends first: the silence
+    limit, <code>idle_timeout</code> after now, and the message limit, four times that after the
+    agent last began waiting for a message.
   </p>
 
   <div class="api">
-    <span class="sig">type <b>idleConn</b> struct { net.Conn; idle time.Duration }  <i>&nbsp;// unexported</i></span>
+    <span class="sig">const <b>messageLimitFactor</b> = 4  <i>&nbsp;// unexported</i></span>
+    <span class="sig">type <b>idleConn</b> struct { net.Conn; idle time.Duration; limit time.Duration; since time.Time; byLimit bool }  <i>&nbsp;// unexported</i></span>
+    <span class="sig">func (c *idleConn) <b>waiting</b>()  <i>&nbsp;// unexported</i></span>
     <p class="role">Because the deadline is set before <em>each</em> read, what it bounds is the
       pause between one arrival and the next. Setting it once per message would bound something
       else entirely — how long the message takes — and would cut off a hundred-record Passing
@@ -271,6 +275,29 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
       read rather than during it. A connection closed between one message and the next surfaces
       there, and the error is returned rather than read past: carrying on without a deadline is how
       a watchdog silently stops being one.</p>
+    <p class="role"><code>waiting</code> restarts the message limit. The read loop calls it when
+      the connection opens and after each message has been <em>handled</em>, not when it arrived,
+      so time the agent spends on its own work, a slow disk, never counts against the sender. A
+      connection closed by the message limit is logged as having completed no message, not as
+      having stopped responding: the peer was sending.</p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · a peer that is never silent and never finishes</span>
+    <p>
+      The silence limit alone left one hole. A peer sending one byte just inside each idle period,
+      and never completing a message, reset the deadline every time, so it held a connection slot
+      until 256&nbsp;KB had arrived: about a year and a half at a byte every 179 seconds. The
+      example listens on every interface, so 64 such connections from anywhere on the venue
+      network would lock Timing &amp; Scoring out. Found by the verifier.
+    </p>
+    <p>
+      The message limit is a bound on message length, which is the trap below, so it is a second
+      limit and never a replacement: four times the idle timeout, 12 minutes by default, far
+      beyond any healthy message. One is at most 256&nbsp;KB, and even 50&nbsp;KB at 1&nbsp;KB/s
+      arrives in under a minute. A mistaken cut costs a reconnect; the sender resends what it has
+      not had acknowledged.
+    </p>
   </div>
 
   <div class="callout trap">
@@ -542,8 +569,9 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
         reading the tests.</li>
     <li><b>Nothing bounds a peer that behaves.</b> A sender that supplies a steady stream of legal
         messages holds its slot indefinitely and should — but nothing distinguishes that from a
-        sender doing it to keep everyone else out. The connection cap is the only defence, and it
-        is a blunt one.</li>
+        sender doing it to keep everyone else out. Any framed message restarts the message limit,
+        a junk one every few minutes included. The connection cap is the only defence, and it is a
+        blunt one; a cap per address would be a sharper one, and is not built.</li>
     <li><b>A clean end has been proven only with the bytes of one exporter.</b> The false
         <code>stream ended mid-message</code> on every disconnect from Timing &amp; Scoring was the
         <code>\r\n</code> after its last message, confirmed by the test above and fixed in the
