@@ -13,9 +13,11 @@
     <span class="brand">Relay Agent Wiki</span>
     <a href="index.html">Overview</a>
     <a href="reading-guide.html">Reading guide</a>
+    <a href="debugging.html">Debugging</a>
     <a href="windows-setup.html">Windows setup</a>
     <a href="client-demo.html">Client demo</a>
     <a href="server-contract.html">Server contract</a>
+    <a href="server-contract-es.html" lang="es">Contrato (ES)</a>
     <a href="architecture.html">Architecture</a>
     <a href="glossary.html">Glossary</a>
     <details class="menu here">
@@ -183,6 +185,8 @@
 ├── <b>.github/workflows/</b>     <i>ci.yml — the three CI jobs</i>
 ├── Makefile                <i>the checks, and what CI runs</i>
 ├── alumia.example.toml     <i>example config, deliberately incomplete</i>
+├── dev.toml                <i>config for a local debug session</i>
+├── <b>.vscode/</b>               <i>launch.json — the agent under Delve</i>
 ├── go.mod
 ├── go.sum
 ├── .gitignore
@@ -447,6 +451,19 @@
             default ever changes. <code>agent_id</code> and <code>upload.endpoint</code> are
             commented out too, so a copied-but-unedited file cannot start &mdash; running
             <code>validate</code> on it returns a three-item checklist instead.</td>
+      </tr>
+      <tr>
+        <td class="k">dev.toml</td><td class="nowrap">yes</td>
+        <td>A complete configuration for a debug session on this machine: the feed on 3097,
+            devserver on 8099, the outbox at <code>bin/dev.db</code> so git ignores it, and timeouts
+            long enough that they do not expire while the debugger has the program paused. Not a template for a venue.
+            See <a href="debugging.html">Debugging</a>.</td>
+      </tr>
+      <tr>
+        <td class="k">.vscode/launch.json</td><td class="nowrap">yes</td>
+        <td>One VS Code launch configuration, <em>agent (dev.toml)</em>: builds
+            <code>cmd/alumia-relay-agent</code> and runs it under Delve with
+            <code>run -config dev.toml</code> and <code>ALUMIA_UPLOAD_API_KEY=dev</code>.</td>
       </tr>
       <tr>
         <td class="k">CLAUDE.md</td><td class="nowrap">yes</td>

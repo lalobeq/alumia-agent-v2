@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Debugging a whole run — Relay Agent Wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="site">
+  <div class="inner">
+    <span class="brand">Relay Agent Wiki</span>
+    <a href="index.html">Overview</a>
+    <a href="reading-guide.html">Reading guide</a>
+    <a href="debugging.html" class="here">Debugging</a>
+    <a href="windows-setup.html">Windows setup</a>
+    <a href="client-demo.html">Client demo</a>
+    <a href="server-contract.html">Server contract</a>
+    <a href="server-contract-es.html" lang="es">Contrato (ES)</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="glossary.html">Glossary</a>
+    <details class="menu">
+      <summary>Code</summary>
+      <div class="panel">
+        <span class="group">The map</span>
+        <a href="codemap.html">Code map</a>
+        <span class="group">Packages</span>
+        <a href="pkg-config.html">config</a>
+        <a href="pkg-protocol.html">protocol</a>
+        <a href="protocol-reference.html">V2 reference</a>
+        <a href="pkg-listener.html">listener</a>
+        <a href="pkg-store.html">store</a>
+        <a href="pkg-upload.html">upload</a>
+        <a href="pkg-main.html">main</a>
+        <span class="group">Harness</span>
+        <a href="pkg-devserver.html">devserver</a>
+        <a href="pkg-demoserver.html">demoserver</a>
+        <a href="pkg-fakefeed.html">fakefeed</a>
+        <a href="pkg-controlledfakefeed.html">controlledfakefeed</a>
+        <a href="drills.html">drills</a>
+      </div>
+    </details>
+    <span class="spacer"></span>
+    <a href="../plan/index.html" class="out">Build plan &rarr;</a>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Guide</p>
+  <h1>Debugging a whole run</h1>
+  <p class="lede">
+    One passing, followed in the debugger from the socket to the server. The agent runs under
+    Delve in VS Code. A fake timing system sends one message each time you press Enter. A fake
+    web server receives the uploads. This page gives the setup, the traps to know before the first
+    breakpoint, and the stops in order.
+  </p>
+  <div class="meta">
+    <span><b>Tools</b> VS Code, Go extension, Delve 1.27.2</span>
+    <span><b>Time</b> about 30 minutes</span>
+    <span><b>Verified</b> 6 Oct 2026, commit 0c82aa7 &mdash; line numbers are from that commit</span>
+  </div>
+</header>
+
+<section>
+  <h2>The shape of it</h2>
+  <div class="scroll">
+<pre><code>  terminal 2                      VS Code, under Delve                 terminal 1
+  ┌────────────────────┐          ┌──────────────────────────┐         ┌───────────────┐
+  │ controlledfakefeed │──TCP────▶│ alumia-relay-agent       │──HTTP──▶│ devserver     │
+  │ plays T&amp;S         │  :3097   │   run -config dev.toml   │  :8099  │ page on :8099 │
+  │ Enter = 1 message  │◀──reply──│          │               │         └───────────────┘
+  └────────────────────┘          │          ▼               │
+                                  │   bin/dev.db (outbox)    │──▶ status page :8090
+                                  └──────────────────────────┘</code></pre>
+  </div>
+  <p>
+    Three processes, all at <code>127.0.0.1</code>, the address that reaches only this same
+    machine. The feed connects to the agent, because Timing &amp; Scoring is the TCP client and the
+    agent is the server. The agent connects to devserver to upload. The upload uses plain
+    <code>http</code>, which is not encrypted. <code>validate</code> allows that only for
+    <code>127.0.0.1</code>: the API key travels in the request, and at that address it never
+    leaves the machine. For any other address, <code>validate</code> refuses <code>http</code>.
+  </p>
+</section>
+
+<section>
+  <h2>Once: the setup</h2>
+  <p>Three things. Two of them are in the repository.</p>
+  <ol class="steps">
+    <li><b>Delve</b>, the Go debugger. VS Code's debug button drives it; without it the button does
+        nothing.
+        <code>go install github.com/go-delve/delve/cmd/dlv@latest</code>, then
+        <code>dlv version</code>. <code>go install</code> puts it in <code>$(go env GOPATH)/bin</code>, which must be on
+        <code>PATH</code>. On the first session macOS may ask to allow developer tools: allow it.</li>
+    <li><b><code>dev.toml</code></b> at the repository root: a configuration that points
+        everything at this machine.</li>
+    <li><b><code>.vscode/launch.json</code></b>: one configuration, <em>agent (dev.toml)</em>, that
+        builds <code>cmd/alumia-relay-agent</code> and starts it under Delve with
+        <code>run -config dev.toml</code> and <code>ALUMIA_UPLOAD_API_KEY=dev</code>.</li>
+  </ol>
+  <div class="scroll">
+<pre><code>agent_id = "dev"
+
+[[source]]
+name = "dev"
+listen = "127.0.0.1:3097"   <i># controlledfakefeed's default -addr</i>
+
+[store]
+path = "bin/dev.db"          <i># under bin/, which git already ignores</i>
+
+[upload]
+endpoint = "http://127.0.0.1:8099/v1/passings"   <i># devserver</i>
+timeout = "10m"              <i># long, so a paused debugger does not time it out</i>
+
+[feed]
+idle_timeout = "1h"          <i># same reason</i>
+
+[log]
+level = "debug"</code></pre>
+  </div>
+  <p class="note">
+    <code>bin/dev.db</code> and not <code>dev.db</code>: SQLite in WAL mode (write-ahead log: each
+    change is first added to a separate log file, and copied into the database later) makes three files,
+    <code>dev.db</code>, <code>dev.db-wal</code> and <code>dev.db-shm</code>. At the root they
+    would be untracked and not ignored. <code>level = "debug"</code> makes the agent log every
+    message it receives and every reply it sends. The log appears in VS Code's
+    <b>Debug Console</b>.
+  </p>
+</section>
+
+<section>
+  <h2>The traps &mdash; read these before the first breakpoint</h2>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; the clock does not stop when the program stops</span>
+    <p>
+      A breakpoint freezes the agent, not time. Every deadline in this program is a time of day,
+      such as "stop waiting at 17:20:30": the read deadline on the connection, the upload timeout,
+      the feed's resend timer. When you press Continue after a long pause, every deadline that
+      passed during the pause takes effect at once.
+      You then debug a timeout that a real run never has.
+    </p>
+    <p>
+      <code>dev.toml</code> raises the agent's two (<code>timeout</code>,
+      <code>idle_timeout</code>). The feed has its own, and the command below raises them:
+      <code>-resend 10m</code>, or the feed sends an unacknowledged passing again after 20 seconds;
+      <code>-keepalive 1h</code>, or the feed sends a <code>Ping</code> after 30 seconds of quiet,
+      and the Ping stops at your listener breakpoints.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; the feed waits ten seconds for its first answer, and no longer</span>
+    <p>
+      When the feed connects, it sends <code>Pong</code> and waits 10 seconds for
+      <code>AckPong</code>. This is not configurable. If a listener breakpoint holds the agent
+      longer than that, the feed prints <code>no answer to Pong</code> and exits.
+    </p>
+    <p>
+      The <code>Pong</code> is the first message to reach every listener breakpoint. So either
+      press Continue (F5) quickly through it, or leave the listener breakpoints disabled until the
+      feed prints <code>connected</code>.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; the uploader runs every second, with or without work</span>
+    <p>
+      <code>Uploader.Run</code> sends everything waiting in the outbox each time the listener
+      signals it <em>and</em> every <code>batch_max_wait</code> (1 s by default). A breakpoint on
+      the <code>Claim</code> call (<code>uploader.go:179</code>) therefore stops every second
+      while the outbox is empty, and every Continue ends there again. Put the uploader breakpoint at <code>uploader.go:196</code> instead:
+      that line is after the <code>len(events) == 0</code> return, so it stops only when there is
+      something to send.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; two goroutines carry one passing</span>
+    <p>
+      A goroutine is a function that runs at the same time as the rest of the program. The
+      listener half (read, store, acknowledge) runs on the connection's goroutine. The upload
+      half runs on the uploader's goroutine. They meet only at the outbox and at a channel that
+      holds at most one signal. Step Over (F10) stays on the current goroutine, but a breakpoint on the other
+      goroutine can stop the program in the middle of a step. The <b>Call Stack</b> panel lists
+      the goroutines; check which one you are on.
+    </p>
+    <p>
+      A goroutine's stack starts at its <code>go func()</code>. The code that started it is not in
+      the stack. To find it, look for the <code>go</code> statement: <code>relay.go:301-324</code>
+      for the six long-lived ones, <code>listener.go:170</code> for each connection.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; a second session sends nothing new</span>
+    <p>
+      The feed makes the same race every time for the same <code>-seed</code>, and the seed
+      defaults to 1. Each event's id is computed from its content, so the second run's passings are already
+      in <code>bin/dev.db</code>. <code>Append</code> returns <code>inserted = 0</code>, nothing is
+      undelivered, and the uploader breakpoints never stop. Before each session, delete all three
+      files, or pass a new <code>-seed</code>:
+    </p>
+    <div class="scroll">
+<pre><code>rm -f bin/dev.db bin/dev.db-wal bin/dev.db-shm</code></pre>
+    </div>
+  </div>
+
+  <p class="note">
+    The stop button (Shift+F5) kills the agent. Nothing shuts down cleanly, and that is fine: the
+    outbox is on disk. Restarting devserver empties <em>its</em> memory, but not the agent's
+    outbox &mdash; see the trap above.
+  </p>
+</section>
+
+<section>
+  <h2>Start the three processes</h2>
+  <ol class="steps">
+    <li><b>Terminal 1, the web server.</b>
+        <code>ALUMIA_UPLOAD_API_KEY=dev go run ./cmd/devserver</code>. The key must be
+        <code>dev</code>, the same as the launch configuration, or every upload gets 401. Its board
+        is at <code>http://127.0.0.1:8099/</code>.</li>
+    <li><b>VS Code, the agent.</b> Set the Phase 1 breakpoints below. Open <b>Run and Debug</b>,
+        choose <b>agent (dev.toml)</b>, press F5.</li>
+    <li><b>Terminal 2, the feed</b>, only after the agent prints
+        <code>relaying. listening on 127.0.0.1:3097</code>:
+        <div class="scroll">
+<pre><code>go run ./cmd/controlledfakefeed -runners 2 -mats FINISH -resend 10m -keepalive 1h</code></pre>
+        </div>
+        It connects, agrees on protocol version 2 with the agent, and then waits. Each Enter sends one message with one passing.
+        <code>q</code> and Enter stops it.</li>
+  </ol>
+  <p>
+    The keys in VS Code: <b>F5</b> continue, <b>F10</b> step over, <b>F11</b> step into,
+    <b>Shift+F11</b> step out, <b>Shift+F5</b> stop. Hover a variable to see its value, or add it
+    to <b>Watch</b>.
+  </p>
+</section>
+
+<section>
+  <h2>Phase 1 &mdash; startup</h2>
+  <p>
+    Question: <em>what exists before the first byte arrives, and in what order is it built?</em>
+    The feed is not running yet.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Breakpoint</th><th>What to look at</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><code>main.go:148</code> <code>cmdRun</code></td>
+          <td>Step over (F10) line by line. <code>loadConfig</code>, then <code>Validate</code>,
+              then <code>logger</code>. Everything that can fail fails here, before the program
+              opens any network port.</td></tr>
+      <tr><td class="k"><code>main.go:195</code> <code>assemble(cfg, log)</code></td>
+          <td>Step into (F11). <code>relay.go:158</code> builds every part and connects them: the
+              encoder, <code>store.Open</code>, the HTTP sender, the uploader, the listener's
+              handler with <code>sink</code> inside it, and <code>listener.Bind</code>. This is the
+              only place the parts meet.</td></tr>
+      <tr><td class="k"><code>relay.go:297</code> <code>(*relay).Run</code></td>
+          <td>Six <code>go func()</code> blocks: the listener, the uploader, pruning, the count
+              poller, the status page and the health ping. Then <code>wg.Wait()</code>. From here
+              the main goroutine only waits.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>
+    Look at the call stack at <code>Run</code>: <code>cmdRun</code> &larr; <code>run</code>
+    &larr; <code>main</code>. That is the last time the stack is that simple.
+  </p>
+  <p class="note">
+    Checkpoint: in <code>assemble</code>, find which three values are wrapped by a
+    <code>watch&hellip;</code> function. Each one calls the real function and counts what goes
+    through it, for the status page. They appear in every stack below.
+  </p>
+</section>
+
+<section>
+  <h2>Phase 2 &mdash; the handshake</h2>
+  <p>
+    Question: <em>what does the first message do?</em> Set a breakpoint at
+    <code>conn.go:81</code>, the <code>ParseMessage</code> call, then start the feed. Remember the
+    ten seconds.
+  </p>
+  <p>
+    The Debug Console shows <code>received … raw=FakeFeed@Pong</code>. At line 81 the message is
+    still text: <code>sc.Text()</code>. Step over once and <code>m</code> appears in Variables,
+    with <code>Function = "Pong"</code>. Continue. <code>dispatch</code> answers it with
+    <code>dev@AckPong@Version2.1@$</code>. That reply selects version 2 of the protocol. The feed
+    prints <code>connected agent=dev version=Version2.1</code>.
+  </p>
+</section>
+
+<section>
+  <h2>Phase 3 &mdash; one passing, the listener half</h2>
+  <p>
+    Question: <em>is the passing on disk before the acknowledgement leaves?</em> Press Enter in
+    the feed once. Stops, in order:
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Breakpoint</th><th>What to look at</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><code>conn.go:81</code> <code>ParseMessage</code></td>
+          <td><code>sc.Text()</code> is the whole message without <code>@$</code>, for example
+              <code>FINISH@Passing@t=13:11:24.199|c=0001000|…|b=41|n=41@1</code>. The trailing
+              <code>@1</code> is the message number the acknowledgement must repeat.</td></tr>
+      <tr><td class="k"><code>conn.go:151</code> <code>s.sink(…)</code></td>
+          <td>Inside <code>store</code>. <code>recs</code> holds the parsed records,
+              <code>number</code> is <code>"1"</code>. <code>m.Source</code> is
+              <code>"FINISH"</code>: the location comes off the wire, not from the configured source
+              name <code>dev</code>.</td></tr>
+      <tr><td class="k"><code>relay.go:261</code> <code>st.Append(…)</code></td>
+          <td>The single most important line. Step into it to see one transaction: an
+              <code>EventID</code> per record, an <code>INSERT … ON CONFLICT(id) DO NOTHING</code>,
+              then <code>tx.Commit()</code> at <code>append.go:91</code>. Step out (Shift+F11) and
+              read <code>inserted</code>: 1 for a new passing, 0 for a repeat.</td></tr>
+      <tr><td class="k"><code>conn.go:172</code> <code>s.reply(ack)</code></td>
+          <td><code>ack</code> is <code>dev@AckPassing@1@$</code>. Only now does the feed print
+              <code>&lt;- ack 1</code>.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>
+    The call stack at <code>relay.go:261</code>, copied from the verified run. The current
+    function is at the top; each line below it is the function that called the line above:
+  </p>
+  <div class="scroll">
+<pre><code>main.sink.func1                      relay.go:261
+main.watchSink.func1                 health.go:301      <i>counts for the status page</i>
+listener.(*session).store            conn.go:151
+listener.(*session).dispatch         conn.go:131
+listener.Handle.func1                conn.go:92         <i>the read loop</i>
+main.watchHandler.func1              health.go:316      <i>counts for the status page</i>
+listener.(*Server).accept.func1      listener.go:179    <i>one goroutine per connection</i>
+runtime.goexit</code></pre>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">See the rule with your own eyes</span>
+    <p>
+      Stop at <code>conn.go:172</code>, before the reply. In a third terminal:
+    </p>
+    <div class="scroll">
+<pre><code>sqlite3 bin/dev.db "select substr(id,1,12), location, received_at, delivered_at from events"</code></pre>
+    </div>
+    <p>
+      The row is there and <code>delivered_at</code> is empty, while the feed has not yet printed
+      its <code>&lt;- ack</code>. On disk first, acknowledged second. The read works while the agent
+      holds the database open because of WAL mode: readers do not block the writer.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Phase 4 &mdash; the upload half</h2>
+  <p>
+    Question: <em>how does a stored passing reach the server, and when is it marked delivered?</em>
+    <code>sink</code> ends with <code>upload.Wake(wake)</code> at <code>relay.go:272</code>. It
+    puts a signal into a channel that holds at most one. If a signal is already waiting, it does
+    nothing, so the listener never waits for the uploader. The signal ends the uploader's wait in
+    the <code>select</code> in <code>Uploader.Run</code>.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Breakpoint</th><th>What to look at</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><code>uploader.go:196</code> <code>NewPayload</code></td>
+          <td><code>events</code> came from <code>store.Claim</code>, a plain read of the
+              undelivered rows. Nothing is marked as "being sent"; see the comment on
+              <code>Claim</code> for why.</td></tr>
+      <tr><td class="k"><code>http.go:126</code> <code>(*HTTPSender).Send</code></td>
+          <td>The payload is encoded to JSON once and posted up to five times. Watch
+              devserver's terminal print <code>accepted a batch … events=1 stored=1</code>.</td></tr>
+      <tr><td class="k"><code>uploader.go:272</code> <code>MarkDelivered</code></td>
+          <td>Reached only when <code>Send</code> returned nil. Run the <code>sqlite3</code> query
+              before and after this line: <code>delivered_at</code> goes from empty to a
+              time.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>The call stack at <code>uploader.go:272</code>, from the verified run:</p>
+  <div class="scroll">
+<pre><code>upload.(*Uploader).sendBatch         uploader.go:272
+upload.(*Uploader).drain             uploader.go:205
+upload.(*Uploader).Run               uploader.go:121
+main.(*relay).Run.func2              relay.go:307       <i>started at relay.go:305</i>
+runtime.goexit</code></pre>
+  </div>
+  <p>
+    Compare the two stacks. No function appears in both. The listener never calls the uploader; the
+    outbox is the only path between them. That is the second half of the rule: nothing is sent
+    from anywhere but the disk.
+  </p>
+</section>
+
+<section>
+  <h2>Phase 5 &mdash; break something <span class="tag">optional</span></h2>
+  <p>Each one shows a path the quiet run does not take.</p>
+  <ul class="plain">
+    <li><b>The server fails twice.</b> With a breakpoint in <code>Send</code>:
+        <div class="scroll">
+<pre><code>curl -s -X POST -H 'Content-Type: application/json' \
+     -d '{"mode":"500","remaining":2}' 127.0.0.1:8099/api/fault</code></pre>
+        </div>
+        Send a passing. Step through the <code>for attempt</code> loop: a failure, a
+        <code>pause</code>, a second failure, a second <code>pause</code>, and success on the
+        third attempt. Nothing is marked delivered until then. <code>{"mode":""}</code> clears a fault. Other modes: <code>401</code>,
+        <code>400</code>, <code>429</code>, <code>hang</code>, and <code>slow</code> with a
+        <code>delay_ms</code>.</li>
+    <li><b>A wrong key.</b> Mode <code>401</code>. <code>Send</code> returns at once without
+        retrying, and the event stays queued. Nothing is quarantined, because a bad key is about
+        the agent, not the data.</li>
+    <li><b>A repeat.</b> Stop the feed, start it again with the same seed, press Enter. At
+        <code>relay.go:261</code>, <code>Append</code> returns <code>inserted = 0</code>. The
+        acknowledgement still goes out: "already held" is a success.</li>
+    <li><b>A clean shutdown.</b> The stop button kills the agent. To see <code>Run</code> stop
+        each part in order instead, put a breakpoint after <code>wg.Wait()</code> at
+        <code>relay.go:328</code> and send an interrupt:
+        <code>kill -INT $(lsof -tiTCP:3097 -sTCP:LISTEN)</code>, which finds the process
+        listening on the agent's port. Continue, and the Debug Console prints
+        <code>stopped.</code>; the process exits with status 0.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>All the breakpoints</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Where</th><th>Function</th><th>Stops when</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><code>main.go:148</code></td><td><code>cmdRun</code></td><td>once, at start</td></tr>
+      <tr><td class="k"><code>main.go:195</code></td><td><code>assemble</code> call</td><td>once, at start</td></tr>
+      <tr><td class="k"><code>relay.go:297</code></td><td><code>(*relay).Run</code></td><td>once, at start</td></tr>
+      <tr><td class="k"><code>listener.go:179</code></td><td><code>accept</code> goroutine</td><td>each new connection</td></tr>
+      <tr><td class="k"><code>conn.go:81</code></td><td><code>Handle</code> read loop</td><td>every message, Pong and Ping included</td></tr>
+      <tr><td class="k"><code>conn.go:151</code></td><td><code>(*session).store</code></td><td>every Passing or Marker</td></tr>
+      <tr><td class="k"><code>relay.go:261</code></td><td><code>sink</code></td><td>every Passing or Marker</td></tr>
+      <tr><td class="k"><code>conn.go:172</code></td><td><code>(*session).store</code></td><td>after a successful store, before the ack</td></tr>
+      <tr><td class="k"><code>uploader.go:196</code></td><td><code>(*Uploader).drain</code></td><td>only when there is something to send</td></tr>
+      <tr><td class="k"><code>http.go:126</code></td><td><code>(*HTTPSender).Send</code></td><td>every batch</td></tr>
+      <tr><td class="k"><code>uploader.go:272</code></td><td><code>(*Uploader).sendBatch</code></td><td>after the server accepted a batch</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">
+    Line numbers change when the code changes. Function names change less often: if a line has
+    moved, search for the function.
+  </p>
+</section>
+
+<section>
+  <h2>What this page has not checked</h2>
+  <ul class="plain">
+    <li><b>The stops and stacks were verified with Delve's command line</b>, scripted, on 6 Oct 2026
+        against commit 0c82aa7. The VS Code clicks themselves were not run. VS Code drives the same
+        Delve, so the stops are the same; panel names may differ between extension versions.</li>
+    <li><b>macOS only.</b> The agent ships to Windows, and nothing on this page says anything about
+        Windows. The service path (<code>runService</code>) is never reached on macOS.</li>
+    <li><b>Phase 5 was only partly run.</b> The fault switch and the clean shutdown were run. The
+        retry, 401 and repeat paths are described from the code, not from a session.</li>
+    <li><b>One connection.</b> With two feeds connected, two connection goroutines stop at the
+        same listener breakpoints.</li>
+  </ul>
+</section>
+
+<footer>
+  <code>docs/wiki/debugging.html</code> · see also
+  <a href="reading-guide.html">How to read this codebase</a>,
+  <a href="pkg-controlledfakefeed.html">controlledfakefeed</a>,
+  <a href="pkg-devserver.html">devserver</a> and <a href="pkg-main.html">main</a>.
+</footer>
+
+</div>
+</body>
+</html>

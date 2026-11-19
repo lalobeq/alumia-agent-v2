@@ -1,0 +1,602 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contrato del servidor — Relay Agent Wiki</title>
+<style>
+/* Copy of docs/wiki/style.css: this page is sent on its own, without the wiki. */
+/* Relay Agent — wiki. Palette shared with docs/plan/style.css so the two
+   document sets read as one project. */
+
+:root {
+  --bg: #fbfaf8;
+  --panel: #ffffff;
+  --panel-2: #f4f2ee;
+  --ink: #1c1b19;
+  --ink-2: #56534d;
+  --ink-3: #86827a;
+  --rule: #e2ded6;
+  --accent: #9a4f22;
+  --ok: #2f6b46;
+  --open: #8a6d1f;
+  --todo: #6b6862;
+  --stop: #a33a2c;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161513;
+    --panel: #1e1d1a;
+    --panel-2: #26241f;
+    --ink: #eceae5;
+    --ink-2: #b3aea4;
+    --ink-3: #837e74;
+    --rule: #33302a;
+    --accent: #d98a52;
+    --ok: #6fb98c;
+    --open: #d4b35e;
+    --todo: #7e7a72;
+    --stop: #e0705e;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #161513;
+  --panel: #1e1d1a;
+  --panel-2: #26241f;
+  --ink: #eceae5;
+  --ink-2: #b3aea4;
+  --ink-3: #837e74;
+  --rule: #33302a;
+  --accent: #d98a52;
+  --ok: #6fb98c;
+  --open: #d4b35e;
+  --todo: #7e7a72;
+  --stop: #e0705e;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.65 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.wrap { max-width: 62rem; margin: 0 auto; padding: 0 1.5rem 6rem; }
+
+a { color: var(--accent); text-decoration: none; border-bottom: 1px solid transparent; }
+a:hover { border-bottom-color: var(--accent); }
+
+/* ---- site navigation ---- */
+nav.site {
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+  position: sticky; top: 0; z-index: 5;
+}
+nav.site .inner {
+  max-width: 62rem; margin: 0 auto; padding: .7rem 1.5rem;
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1.1rem;
+}
+nav.site .brand {
+  font-weight: 700; font-size: .82rem; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--ink); border: 0; margin-right: .4rem;
+}
+nav.site a { font-size: .84rem; color: var(--ink-3); }
+nav.site a:hover { color: var(--ink); border-bottom-color: var(--ink-3); }
+nav.site a.here { color: var(--accent); font-weight: 650; }
+nav.site .spacer { flex: 1 1 auto; }
+nav.site a.out { font-size: .78rem; }
+
+/* ---- nav: the code pages, grouped ---- */
+/* <details> rather than a script: the wiki opens straight from the filesystem
+   and has no build step, so a menu that needs JavaScript is a menu that breaks
+   the first time someone saves the page or opens it over a file:// URL. */
+nav.site details.menu { position: relative; }
+nav.site details.menu > summary {
+  /* display:block as well as list-style:none — a summary is display:list-item
+     by default, and engines differ over which of the two removes the triangle. */
+  display: block; list-style: none;
+  font-size: .84rem; color: var(--ink-3); cursor: pointer;
+  border-bottom: 1px solid transparent;
+}
+nav.site details.menu > summary::-webkit-details-marker { display: none; }
+nav.site details.menu > summary::marker { content: ""; }
+nav.site details.menu > summary::after { content: "\00a0\25be"; font-size: .68rem; }
+nav.site details.menu > summary:hover { color: var(--ink); }
+nav.site details.menu[open] > summary { color: var(--ink); }
+nav.site details.menu.here > summary { color: var(--accent); font-weight: 650; }
+nav.site details.menu .panel {
+  position: absolute; top: calc(100% + .6rem); left: -.75rem; z-index: 10;
+  display: flex; flex-direction: column; min-width: 11.5rem;
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 6px;
+  padding: .4rem 0; box-shadow: 0 10px 28px rgba(0,0,0,.18);
+}
+nav.site details.menu .panel a {
+  padding: .3rem 1rem; border-bottom: 0; white-space: nowrap; color: var(--ink-2);
+}
+nav.site details.menu .panel a:hover { color: var(--ink); background: var(--panel-2); }
+nav.site details.menu .panel a.here { color: var(--accent); font-weight: 650; }
+nav.site details.menu .panel .group {
+  padding: .5rem 1rem .2rem; font-size: .68rem; text-transform: uppercase;
+  letter-spacing: .07em; color: var(--ink-3); font-weight: 700;
+}
+
+/* ---- page head ---- */
+header.page { border-bottom: 1px solid var(--rule); padding: 3rem 0 1.75rem; margin-bottom: 2.5rem; }
+header.page .kicker {
+  font-size: .72rem; text-transform: uppercase; letter-spacing: .1em;
+  color: var(--ink-3); font-weight: 700; margin: 0 0 .5rem;
+}
+header.page h1 { font-size: 1.9rem; letter-spacing: -0.02em; margin: 0 0 .5rem; }
+header.page p.lede { color: var(--ink-2); margin: 0 0 1rem; max-width: 46rem; }
+.meta { display: flex; flex-wrap: wrap; gap: .5rem 1.75rem; font-size: .82rem; color: var(--ink-3); }
+.meta b { color: var(--ink-2); font-weight: 600; }
+
+section { margin: 0 0 3rem; }
+h2 {
+  font-size: .78rem; text-transform: uppercase; letter-spacing: .1em;
+  color: var(--accent); margin: 0 0 .35rem; font-weight: 700;
+}
+h2 + p.note { margin: 0 0 1.25rem; color: var(--ink-3); font-size: .88rem; max-width: 46rem; }
+h3 { font-size: 1.02rem; margin: 1.6rem 0 .5rem; }
+p { max-width: 46rem; }
+section > p { color: var(--ink-2); }
+
+/* ---- cards ---- */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .7rem; }
+.card {
+  display: block; background: var(--panel); border: 1px solid var(--rule);
+  border-radius: 6px; padding: 1rem 1.1rem; color: inherit;
+}
+.card:hover { border-color: var(--accent); }
+.card h3 { margin: 0 0 .3rem; font-size: .98rem; color: var(--ink); }
+.card p { margin: 0; font-size: .88rem; color: var(--ink-2); }
+.card .dest { display: block; margin-top: .6rem; font-family: var(--mono); font-size: .72rem; color: var(--ink-3); }
+
+/* ---- status tags ---- */
+.tag {
+  display: inline-block; font-size: .68rem; text-transform: uppercase; letter-spacing: .06em;
+  font-weight: 700; padding: .18rem .5rem; border-radius: 3px; white-space: nowrap;
+  background: var(--panel-2); color: var(--todo); border: 1px solid var(--rule);
+  vertical-align: middle;
+}
+.tag.built { color: var(--ok); border-color: var(--ok); }
+.tag.wip { color: var(--accent); border-color: var(--accent); }
+.tag.stub { color: var(--open); border-color: var(--open); }
+.tag.planned { color: var(--todo); border-color: var(--rule); }
+
+/* ---- callouts ---- */
+.callout {
+  background: var(--panel); border: 1px solid var(--rule); border-left: 3px solid var(--ink-3);
+  border-radius: 5px; padding: .9rem 1.1rem; margin: 1.1rem 0;
+}
+.callout p { margin: 0; color: var(--ink-2); font-size: .92rem; max-width: none; }
+.callout p + p { margin-top: .5rem; }
+.callout .label {
+  display: block; font-size: .7rem; text-transform: uppercase; letter-spacing: .08em;
+  font-weight: 700; margin-bottom: .35rem; color: var(--ink-3);
+}
+.callout.trap { border-left-color: var(--stop); }
+.callout.trap .label { color: var(--stop); }
+.callout.rule { border-left-color: var(--accent); }
+.callout.rule .label { color: var(--accent); }
+.callout.todo { border-left-color: var(--open); }
+.callout.todo .label { color: var(--open); }
+
+/* ---- code ---- */
+code { font-family: var(--mono); font-size: .87em; background: var(--panel-2); padding: .1rem .32rem; border-radius: 3px; }
+pre {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 6px;
+  padding: .9rem 1.1rem; overflow-x: auto; margin: 1rem 0;
+  font-family: var(--mono); font-size: .82rem; line-height: 1.6; color: var(--ink-2);
+}
+pre code { background: none; padding: 0; font-size: inherit; }
+pre b { color: var(--ink); font-weight: 600; }
+pre i { color: var(--ink-3); font-style: normal; }
+
+/* ---- API entries ---- */
+.api {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 1rem 1.15rem; margin-bottom: .7rem;
+}
+.api > .sig {
+  font-family: var(--mono); font-size: .84rem; color: var(--ink);
+  display: block; overflow-x: auto; white-space: pre; padding-bottom: .2rem;
+}
+.api .sig b { color: var(--accent); font-weight: 600; }
+.api .role { margin: .55rem 0 0; font-size: .92rem; color: var(--ink-2); max-width: none; }
+.api .role + .role { margin-top: .5rem; }
+.api h4 {
+  margin: .95rem 0 .35rem; font-size: .7rem; text-transform: uppercase;
+  letter-spacing: .08em; color: var(--ink-3); font-weight: 700;
+}
+.api ul { margin: .3rem 0 0; padding-left: 1.1rem; color: var(--ink-2); font-size: .9rem; }
+.api ul li { margin: .22rem 0; }
+.api ul li b { color: var(--ink); font-weight: 600; }
+
+/* ---- tables ---- */
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .89rem; }
+th {
+  text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .07em;
+  color: var(--ink-3); font-weight: 600; padding: 0 .8rem .5rem 0;
+  border-bottom: 1px solid var(--rule); white-space: nowrap;
+}
+td { padding: .65rem .8rem .65rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; color: var(--ink-2); }
+td:first-child, th:first-child { padding-left: .1rem; }
+td.k { color: var(--ink); font-family: var(--mono); font-size: .82rem; white-space: nowrap; }
+td.nowrap { white-space: nowrap; }
+td b { color: var(--ink); font-weight: 600; }
+
+/* ---- steps ---- */
+ol.steps { counter-reset: s; list-style: none; padding: 0; margin: 0; }
+ol.steps li {
+  counter-increment: s; position: relative; padding: .7rem 0 .7rem 2.4rem;
+  border-bottom: 1px solid var(--rule); color: var(--ink-2); font-size: .93rem;
+}
+ol.steps li::before {
+  content: counter(s); position: absolute; left: 0; top: .7rem;
+  width: 1.6rem; text-align: center; font-family: var(--mono); font-size: .78rem; color: var(--ink-3);
+}
+ol.steps li b { color: var(--ink); font-weight: 650; }
+
+ul.plain { list-style: none; padding: 0; margin: 0; }
+ul.plain li {
+  padding: .55rem 0 .55rem 1.1rem; border-bottom: 1px solid var(--rule);
+  color: var(--ink-2); font-size: .92rem; position: relative;
+}
+ul.plain li::before { content: "\2014"; position: absolute; left: 0; color: var(--ink-3); }
+ul.plain li b { color: var(--ink); font-weight: 650; }
+
+/* ---- diagram ---- */
+figure { margin: 1.25rem 0; }
+figure .frame {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 1.1rem; overflow-x: auto;
+}
+figure svg { display: block; min-width: 40rem; width: 100%; height: auto; }
+figcaption { margin-top: .6rem; font-size: .8rem; color: var(--ink-3); max-width: 46rem; }
+svg text { font-family: var(--sans); }
+
+footer { margin-top: 4rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); color: var(--ink-3); font-size: .8rem; }
+footer a { color: var(--ink-2); }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+<header class="page">
+  <p class="kicker">Para el equipo del servidor</p>
+  <h1>Cómo envía el agente los datos de cronometraje</h1>
+  <p class="lede">
+    El agente es un programa que se ejecuta en la PC de cronometraje de la carrera. Recibe cada
+    lectura de chip de MYLAPS Timing &amp; Scoring, la guarda en disco y la envía al servidor de
+    Alumia por HTTPS. Si un envío falla, el agente intenta otra vez hasta que el servidor acepta el
+    evento. Esta página describe lo que el agente envía y lo que necesita como respuesta.
+  </p>
+  <div class="meta">
+    <span><b>Actualizado</b> 7 oct 2026</span>
+  </div>
+</header>
+
+<section>
+  <h2>En resumen</h2>
+  <ul class="plain">
+    <li><b>Un mismo evento puede llegar más de una vez.</b> Guarde una sola copia por
+        <code>id</code> y responda 2xx a la repetición. <a href="#answers">Nunca responda 409.</a></li>
+    <li><b>Para un problema temporal, responda 503.</b> Use 400, 413 o 422 solo para datos que el
+        servidor nunca va a aceptar. Con esos códigos, el agente deja de enviar el evento para
+        siempre.</li>
+    <li><b>El agente no envía nombres ni un id de carrera.</b> El servidor relaciona el dorsal o el
+        chip con una persona, y cada evento con una carrera.</li>
+    <li><b>La ubicación es texto libre</b> que escribió el operador de cronometraje. Relaciónela
+        con un punto de control de la carrera. <a href="#location">Detalles.</a></li>
+    <li><b>Un corredor produce varias lecturas al cruzar una alfombra.</b> El agente las envía
+        todas. El servidor elige cuál cuenta. <a href="#repeats">Ejemplo.</a></li>
+    <li><b>La hora del cruce no tiene zona horaria.</b> El servidor debe conocer la zona horaria de
+        cada carrera. <a href="#time">Detalles.</a></li>
+    <li><b>No dependa del orden.</b> Los eventos pueden llegar tarde, repetidos o en otro
+        orden.</li>
+    <li><b>Implemente también <code>GET …/ids</code>.</b> Después de la carrera, el operador lo usa
+        para comprobar que no falta ningún evento. <a href="#reconcile">Detalles.</a></li>
+  </ul>
+</section>
+
+<section>
+  <h2>Las solicitudes</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Solicitud</th><th>Necesaria</th><th>Para qué sirve</th></tr></thead>
+    <tbody>
+      <tr><td class="k">POST {upload.endpoint}</td>
+          <td>Sí</td>
+          <td>Envía lotes de eventos. Es la única forma en que llegan los eventos.</td></tr>
+      <tr><td class="k">GET {upload.endpoint}/ids</td>
+          <td>Sí, después de la carrera</td>
+          <td>Devuelve los ids que el servidor tiene de un agente.
+              <a href="#reconcile">Detalles.</a></td></tr>
+      <tr><td class="k">POST {status.endpoint}</td>
+          <td>No, opcional</td>
+          <td>Un aviso de estado cada 30 segundos. <a href="#status">Detalles.</a></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>
+    <code>upload.endpoint</code> y <code>status.endpoint</code> son las URLs que el operador escribe
+    en la configuración del agente. Cada solicitud lleva el encabezado
+    <code>Authorization: Bearer &lt;clave de API&gt;</code>. Excepción: el aviso de estado lleva la
+    clave solo si su URL tiene el mismo host y el mismo puerto que <code>upload.endpoint</code>.
+  </p>
+</section>
+
+<section>
+  <h2>Envío de eventos</h2>
+  <p>
+    El agente envía un <code>POST</code> con <code>Content-Type: application/json</code>. El cuerpo
+    es un lote de eventos. Un ejemplo de lote con un evento:
+  </p>
+  <pre><code>{"agent_id":"alumia-demo","events":[{
+  "id":"36b03017d981ca9aa05b7e2fe865080cb85eb142d934fbdd06022bf77d9ccada",
+  "location":"Start",
+  "type":"Passing",
+  "record":{"an":"-1","b":"1000","c":"4601000","ct":"UH","d":"260925","dv":"1",
+            "g":"46","l":"1","n":"46-1000","re":"0","t":"14:41:02.920"},
+  "received_at":"2026-09-25T19:42:52.378Z"}]}</code></pre>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Campo</th><th>Qué es</th></tr></thead>
+    <tbody>
+      <tr><td class="k">agent_id</td>
+          <td>El nombre del agente. Cada PC de cronometraje tiene uno.</td></tr>
+      <tr><td class="k">id</td>
+          <td>64 caracteres hexadecimales en minúscula. Identifica el evento.
+              <a href="#identity">Detalles.</a></td></tr>
+      <tr><td class="k">location</td>
+          <td>El nombre del punto de cronometraje, como lo escribió el operador.
+              <a href="#location">Detalles.</a></td></tr>
+      <tr><td class="k">type</td>
+          <td><code>Passing</code> (una lectura de chip) o <code>Marker</code> (un disparo de
+              salida, o una marca manual del operador).</td></tr>
+      <tr><td class="k">record</td>
+          <td>Los datos de la lectura, con los nombres de clave del fabricante. Todos los valores
+              son texto. <a href="#record">Qué significan.</a></td></tr>
+      <tr><td class="k">received_at</td>
+          <td>Cuándo guardó el agente el evento, en UTC, con milisegundos. <b>No</b> es la hora del
+              cruce.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p>
+    <b>Tamaño y frecuencia.</b> El agente envía cada evento en cuanto llega. Con la red funcionando,
+    el evento normalmente llega al servidor en menos de un segundo. Un lote tiene como máximo 200 eventos (unos
+    60&nbsp;KB). Los lotes grandes aparecen solo cuando el agente se pone al día después de un corte
+    de red. El agente espera la respuesta un máximo de 15 segundos.
+  </p>
+</section>
+
+<section id="answers">
+  <h2>Qué hace el agente con su respuesta</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>El servidor responde</th><th>El agente</th></tr></thead>
+    <tbody>
+      <tr><td class="k">2xx</td>
+          <td>Marca todos los eventos del lote como entregados y no los envía otra vez. Ignora el
+              cuerpo de la respuesta.</td></tr>
+      <tr><td class="k">5xx, 429, sin respuesta, error de red</td>
+          <td>Lo trata como un problema temporal. Intenta otra vez, hasta 5 veces, con esperas de
+              1 a 60 segundos. Después conserva el lote y lo envía más tarde. No se pierde ningún
+              evento.</td></tr>
+      <tr><td class="k">400, 413, 422</td>
+          <td>Lo trata como un error permanente en los datos. Divide el lote en partes para
+              encontrar el evento que el servidor rechaza. Aparta ese evento y no lo envía nunca
+              más. Recuperarlo requiere trabajo manual en la PC de cronometraje.</td></tr>
+      <tr><td class="k">cualquier otro (401, 403, 404, 409, …)</td>
+          <td>Supone que su propia configuración está mal, por ejemplo la clave o la URL. Conserva
+              todos los eventos e intenta otra vez periódicamente. Ningún evento avanza hasta que
+              alguien corrige el problema.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Un duplicado es 2xx. Nunca 409.</span>
+    <p>
+      Si la red falla después de que el servidor guarda un lote y antes de que la respuesta llegue
+      al agente, el agente envía ese lote otra vez. Conserve la primera copia y responda 2xx.
+      Muchos frameworks responden 409 a una clave duplicada. Para el agente, un 409 significa
+      «configuración incorrecta», y detiene todos los eventos que vienen detrás.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Un 400 por un problema temporal cuesta el tiempo de un corredor</span>
+    <p>
+      Si la base de datos del servidor no está disponible, o todavía no hay una carrera activa,
+      responda 503, no 400. Ante la duda, acepte el evento, guárdelo y márquelo para revisión. El
+      agente no puede pedir el evento otra vez: el corredor ya pasó.
+    </p>
+  </div>
+</section>
+
+<section id="identity">
+  <h2>El id</h2>
+  <p>
+    El agente calcula el <code>id</code> a partir del contenido del evento: la ubicación, el tipo y
+    todo el <code>record</code>.
+  </p>
+  <ul class="plain">
+    <li><b>Un evento enviado otra vez tiene el mismo id.</b> Use el id para guardar una sola
+        copia.</li>
+    <li><b>Dos lecturas del mismo chip tienen ids diferentes</b>, porque su hora es diferente.
+        Guardar una copia por id no combina las lecturas repetidas. Eso es
+        <a href="#repeats">otra decisión</a>.</li>
+    <li><b>No calcule el id otra vez.</b> Compruebe solo su formato. Si el mismo id llega con
+        contenido diferente, conserve la primera copia y registre el problema.</li>
+    <li><b>Un cambio de nombre produce ids nuevos.</b> Si el operador cambia el nombre de una
+        ubicación durante la carrera y Timing &amp; Scoring envía los eventos otra vez, llegan con
+        ids nuevos. Acuerde los nombres antes de la salida.</li>
+  </ul>
+</section>
+
+<section id="location">
+  <h2>Ubicación</h2>
+  <p>
+    <code>location</code> es el nombre que el operador de cronometraje dio al punto en Timing &amp;
+    Scoring, por ejemplo <code>SALIDA</code>, <code>Start</code> o <code>Meta</code>. Es texto
+    libre. Puede cambiar de idioma o de mayúsculas de una carrera a otra.
+  </p>
+  <ul class="plain">
+    <li>Para cada carrera, mantenga una tabla que relaciona cada nombre con un punto de control,
+        con su orden y su distancia. Acuerde los nombres con el operador antes de la carrera.</li>
+    <li>Compare los nombres sin distinguir mayúsculas y minúsculas, y sin los espacios de
+        alrededor. Guarde el valor original.</li>
+    <li><b>Un nombre desconocido:</b> recomendamos aceptar el evento con 2xx, guardarlo y marcarlo
+        para que alguien lo relacione. Así, un error de escritura cuesta una corrección, no el
+        tiempo de un corredor.</li>
+  </ul>
+</section>
+
+<section id="record">
+  <h2>Dentro de un evento <code>Passing</code></h2>
+  <p>
+    Estas son las once claves que envía Timing &amp; Scoring con su configuración por defecto.
+    Ignore las claves que no conoce. No rechace un evento por ellas.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Clave</th><th>Significado</th><th>Ejemplo</th></tr></thead>
+    <tbody>
+      <tr><td class="k">c</td><td>Código del chip</td><td><code>4601000</code></td></tr>
+      <tr><td class="k">ct</td><td>Tipo de chip</td><td><code>UH</code></td></tr>
+      <tr><td class="k">t</td><td>Hora del cruce, sin zona horaria</td><td><code>14:41:02.920</code></td></tr>
+      <tr><td class="k">d</td><td>Fecha, <code>AAMMDD</code>, año de dos dígitos</td><td><code>260925</code></td></tr>
+      <tr><td class="k">l</td><td>Número de vuelta (L minúscula)</td><td><code>1</code></td></tr>
+      <tr><td class="k">dv</td><td>Número del decodificador, el aparato que lee los chips</td><td><code>1</code></td></tr>
+      <tr><td class="k">re</td><td>Número de lector</td><td><code>0</code></td></tr>
+      <tr><td class="k">an</td><td>Antena. El formato depende del equipo: un número, o una serie de
+          0 y 1 con una posición por antena.</td>
+          <td><code>-1</code>, <code>00111111</code></td></tr>
+      <tr><td class="k">g</td><td>Grupo (chips BibTag)</td><td><code>46</code></td></tr>
+      <tr><td class="k">b</td><td>Dorsal (chips BibTag)</td><td><code>1000</code></td></tr>
+      <tr><td class="k">n</td><td>Texto impreso en el dorsal. No es un nombre.</td><td><code>46-1000</code></td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3 id="names">No hay nombres</h3>
+  <p>
+    Timing &amp; Scoring no envía el nombre del participante. <code>n</code> parece «name», pero
+    <code>46-1000</code> significa grupo 46, dorsal 1000. Con chips BibTag, use <code>b</code> para
+    encontrar al corredor en las inscripciones. Con chips reutilizables (ProChip, ChampionChip), use
+    <code>c</code> y una lista que asigna cada chip a un dorsal.
+  </p>
+
+  <h3 id="repeats">Un cruce, varias lecturas</h3>
+  <p>
+    La alfombra lee el chip varias veces mientras el corredor pasa, y el agente envía todas las
+    lecturas. Un ejemplo real, el dorsal 849 en la salida:
+  </p>
+  <pre><code>t=08:02:50.244  l=2
+t=08:02:51.957  l=2
+t=08:02:58.423  l=2
+t=10:56:59.989  l=3</code></pre>
+  <p>
+    Son tres lecturas en ocho segundos, y después una vuelta real tres horas más tarde. El servidor
+    elige qué lectura cuenta (la primera o la última) y en qué ventana de tiempo.
+  </p>
+
+  <h3 id="time">Hora</h3>
+  <ul class="plain">
+    <li><b><code>t</code> y <code>d</code> no tienen zona horaria.</b> Vienen del equipo de
+        cronometraje. Para saber el momento exacto del cruce, el servidor necesita la zona horaria
+        de la carrera.</li>
+    <li><b>Una fecha antigua es válida.</b> Timing &amp; Scoring puede enviar otra vez una carrera
+        guardada, de días o semanas antes. No rechace un evento por su fecha.</li>
+    <li><b>El reloj del cronometraje puede estar mal.</b> Si la hora del cruce es posterior a
+        <code>received_at</code>, uno de los dos relojes está mal. Compruebe el reloj con el
+        operador antes de la carrera.</li>
+    <li><b><code>received_at</code> viene del reloj del agente</b>, en UTC. Sirve para medir el
+        retraso de un evento. No lo use para los resultados.</li>
+  </ul>
+</section>
+
+<section id="reconcile">
+  <h2>Comprobar que no falta nada: <code>GET …/ids</code></h2>
+  <p>
+    Después de una carrera, el operador ejecuta un comando en el agente que compara los ids del
+    agente con los ids del servidor. Compara ids, no cantidades.
+  </p>
+  <pre><code>GET {upload.endpoint}/ids?agent_id=alumia-demo&amp;since=2026-09-25T19:00:00Z
+Authorization: Bearer &lt;clave de API&gt;
+
+200 OK
+{"ids":["36b03017…","…"]}</code></pre>
+  <ul class="plain">
+    <li>Devuelva solo los eventos de ese <code>agent_id</code>.</li>
+    <li>Filtre por el <code>received_at</code> de cada evento, desde <code>since</code> inclusive.
+        No filtre por la hora en que el evento llegó al servidor: los eventos que llegaron tarde
+        parecerían perdidos.</li>
+    <li>Devuelva todos los ids en una sola respuesta, sin paginar.</li>
+    <li>Si <code>since</code> no es una fecha válida (RFC 3339, en UTC), responda 400.</li>
+    <li>Si faltan eventos, el operador puede pedir al agente que los envíe otra vez, por el
+        <code>POST</code> normal.</li>
+  </ul>
+</section>
+
+<section id="status">
+  <h2>Aviso de estado (opcional)</h2>
+  <p>
+    Si el operador configura <code>status.endpoint</code>, el agente envía un <code>POST</code> con
+    su estado al iniciar y después cada 30 segundos. No hay reintentos: el siguiente aviso es el
+    reintento. El agente ignora la respuesta.
+  </p>
+  <pre><code>{"state":"OK","detail":"…","agent_id":"alumia-demo",
+ "uptime":"…","connections":1,"passings_stored":79,"passings_already_held":0,
+ "events_uploaded":79,"pending":0,"quarantined":0,"events_on_disk":79,
+ "goroutines":…,"last_passing":"…","last_upload":"…",
+ "store_error":"…","upload_error":"…","counts_error":"…"}</code></pre>
+  <p>
+    Para mostrar el estado de una sede bastan <code>state</code>, <code>detail</code> y
+    <code>last_passing</code>. Los demás campos son contadores para diagnóstico. Los campos
+    <code>*_error</code> aparecen solo cuando hay un error.
+  </p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>state</th><th>Significado</th></tr></thead>
+    <tbody>
+      <tr><td class="k">FAILING</td><td>Llegan eventos y el agente no puede guardarlos. Timing
+          &amp; Scoring los conserva. Es el único estado que pide actuar de inmediato.</td></tr>
+      <tr><td class="k">HOLDING</td><td>El agente guarda los eventos, pero no puede enviarlos: no
+          llega al servidor, o el servidor lo rechaza. Los eventos están seguros en disco.</td></tr>
+      <tr><td class="k">SILENT</td><td>Llegaron eventos antes, pero ninguno en los últimos cinco
+          minutos.</td></tr>
+      <tr><td class="k">OK</td><td>Todo funciona. También aparece antes del primer evento del
+          día.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>
+    Si no llega ningún aviso, el agente está detenido o la sede no tiene internet. El servidor no
+    puede saber cuál de los dos.
+  </p>
+</section>
+
+</div>
+
+<footer>
+  <code>docs/wiki/server-contract-es.html</code> · Este archivo no necesita otros archivos y se
+  puede enviar solo. La versión en inglés es <code>server-contract.html</code>.
+</footer>
+
+</body>
+</html>

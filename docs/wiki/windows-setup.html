@@ -13,9 +13,11 @@
     <span class="brand">Relay Agent Wiki</span>
     <a href="index.html">Overview</a>
     <a href="reading-guide.html">Reading guide</a>
+    <a href="debugging.html">Debugging</a>
     <a href="windows-setup.html" class="here">Windows setup</a>
     <a href="client-demo.html">Client demo</a>
     <a href="server-contract.html">Server contract</a>
+    <a href="server-contract-es.html" lang="es">Contrato (ES)</a>
     <a href="architecture.html">Architecture</a>
     <a href="glossary.html">Glossary</a>
     <details class="menu">
@@ -50,115 +52,121 @@
   <p class="kicker">Guide</p>
   <h1>Installing on the timing PC</h1>
   <p class="lede">
-    Getting <code>alumia-relay-agent.exe</code> onto a Windows machine, configured, running as a
-    service, and verified — in nine steps, each of which produces something you can look at. Then
-    what to do when it is wrong.
+    This guide installs <code>alumia-relay-agent.exe</code> on a Windows PC, configures it, runs it
+    as a service, and checks it. It has nine steps. Each step gives a result that you can see. After
+    the steps, the guide tells you what to do when something is wrong.
   </p>
   <div class="meta">
     <span><b>Target</b> windows/amd64, Windows 10 / Server 2016 or later</span>
     <span><b>Needs</b> an Administrator prompt</span>
     <span><b>Time</b> about 20 minutes the first time</span>
+    <span><b>Rewritten</b> 5 Oct 2026, in Simplified Technical English</span>
   </div>
 </header>
 
 <section>
   <h2>Before you start</h2>
   <ul class="plain">
-    <li><b>The binary.</b> One file, <code>alumia-relay-agent.exe</code>. No installer, no runtime
-        to install, no .NET, no Visual C++ redistributable — it is a single static executable and
-        the SQLite driver inside it is pure Go.</li>
-    <li><b>Administrator rights.</b> Registering a Windows service and an Event Log source both
-        need them. Everything else on this page does not.</li>
-    <li><b>The API key</b> for the Alumia server, and the endpoint URL it goes to.</li>
-    <li><b>The port MYLAPS Timing &amp; Scoring will send to.</b> Whoever configures the exporter
-        decides this; you need the number before you write the config file.</li>
+    <li><b>The binary.</b> One file, <code>alumia-relay-agent.exe</code>. You do not need an
+        installer, a runtime, .NET or a Visual C++ redistributable. The file is a single static
+        executable. Its SQLite driver is pure Go.</li>
+    <li><b>Administrator rights.</b> You need them for every <code>service</code> command
+        (<code>install</code>, <code>start</code>, <code>stop</code>, <code>status</code>,
+        <code>remove</code>), because each one connects to the Service Control Manager. You also
+        need them for the firewall rule in Step 5 and for <code>setx /M</code> in Step 2.</li>
+    <li><b>The API key</b> for the Alumia server, and the endpoint URL where the agent sends
+        events.</li>
+    <li><b>The port that the exporter sends to.</b> The exporter is the part of MYLAPS Timing &amp;
+        Scoring that sends data to the agent. The person who configures the exporter chooses this
+        port. You need the number before you write the config file.</li>
   </ul>
 
   <div class="callout rule">
-    <span class="label">The direction of the connection is the opposite of what most people expect</span>
+    <span class="label">The connection goes in the opposite direction from what most people expect</span>
     <p>
-      <b>Timing &amp; Scoring dials this agent.</b> The agent binds a port and waits; it never
-      connects out to the timing system. So the agent must be reachable <em>from</em> the T&amp;S
-      machine, and the firewall rule you need is an <em>inbound</em> one.
+      <b>The exporter connects to the agent.</b> The agent listens on a port and waits. The agent
+      never connects to the exporter. Thus the exporter's PC must be able to reach the agent, and the
+      firewall rule that you need is an <em>inbound</em> rule.
     </p>
     <p>
-      If both run on the same PC — the usual case at a small event — nothing has to cross a network
-      at all and no firewall rule is needed.
+      If the exporter and the agent run on the same PC, no data goes across a network. Then you do
+      not need a firewall rule. This is the usual case at a small race.
     </p>
   </div>
 </section>
 
 <section>
-  <h2>Step 1 · Put the files where a service can reach them</h2>
+  <h2>Step 1 · Put the files where a service can access them</h2>
   <p>
-    A Windows service runs as <code>LocalSystem</code> with its working directory set to
-    <code>C:\Windows\System32</code>. It has no user profile, no mapped drives, and no access to
-    anything on a network share. Everything it touches must be a local absolute path.
+    A Windows service runs as <code>LocalSystem</code>, and its working directory is
+    <code>C:\Windows\System32</code>. It has no user profile and no mapped drives. It cannot access
+    a network share. Each file that the service uses must have a local absolute path.
   </p>
   <div class="scroll">
 <pre><code>mkdir C:\Alumia
-mkdir C:\ProgramData\Alumia          <i># see the note below — made first so that</i>
-                                    <i># permissions can be set before anything runs</i>
+mkdir C:\ProgramData\Alumia          <i># make it before the agent runs, so that</i>
+                                    <i># you can set its permissions first</i>
 copy alumia-relay-agent.exe C:\Alumia\</code></pre>
   </div>
   <p>
-    <code>C:\Alumia</code> holds the program and its configuration;
-    <code>C:\ProgramData\Alumia</code> holds the things that grow — the outbox and the log.
-    Splitting them is not required, but it means a backup policy or a disk-space alarm can point at
-    one directory without also watching the executable.
+    <code>C:\Alumia</code> contains the program and its configuration.
+    <code>C:\ProgramData\Alumia</code> contains the files that grow: the database and the log. Two
+    directories are not necessary. But with two, a backup policy or a disk-space alarm can watch one
+    directory without the executable.
   </p>
   <div class="callout rule">
-    <span class="label">When directories get made, and when they do not</span>
+    <span class="label">When the agent creates directories</span>
     <p>
-      The agent creates the parent directories of the two files it was told to write —
-      <code>store.path</code> and <code>log.file</code> — but only <b>when it starts relaying</b>:
-      a foreground <code>run</code>, or the service starting. Nothing else does.
+      The agent creates the parent directories of its two files, <code>store.path</code> and
+      <code>log.file</code>. It creates them only <b>when it starts to relay</b>: in a foreground
+      <code>run</code>, or when the service starts. No other command creates them.
     </p>
     <p>
-      In particular, <b>double-clicking the .exe does nothing at all.</b> With no arguments it
-      prints its usage and exits, and because it is a console program Windows closes the window
-      immediately — so you see a black box flash and disappear. It never reads a configuration
-      file. This program is driven from a command prompt or by the Service Control Manager, and
-      there is no window to open.
+      <b>A double-click on the .exe does nothing.</b> Without arguments, the program prints its usage
+      and stops. It is a console program, so Windows closes its window immediately. You see a black
+      window that appears and disappears. The program does not read a configuration file in this
+      case. You control this program from a command prompt, or the Service Control Manager controls
+      it. It has no window to open.
     </p>
     <p>
-      <code>validate</code> and <code>service install</code> create nothing either. Install checks
-      the file and registers the service; the first thing to touch the disk is
-      <code>service start</code>. That is why a wrong or unwritable path shows up at <em>start</em>
-      rather than at install, and why the only place it is reported is the Event Log.
+      <code>validate</code> and <code>service install</code> also create no directories. Install
+      checks the file and registers the service. <code>service start</code> is the first command that
+      writes to the disk. Thus a wrong path, or a path that the service cannot write to, causes an
+      error at <em>start</em>, not at install. The Event Log is the only place that shows this
+      error.
     </p>
     <p>
-      <code>C:\Alumia</code> is yours to create — it is where you are copying the executable to,
-      so nothing could have made it for you.
+      You must create <code>C:\Alumia</code> yourself. You copy the executable into it, so no
+      program can create it before you.
     </p>
   </div>
 
   <p class="note">
-    <b>Do not put the outbox on a network drive or in a synced folder</b> (OneDrive, Dropbox). It is
-    a SQLite database in WAL mode being written to during a race; a sync client copying it mid-write
-    is the one thing that can corrupt it.
+    <b>Do not put the database on a network drive or in a synced folder</b> (OneDrive, Dropbox). It
+    is a SQLite database in WAL mode, and the agent writes to it during a race. A sync client that
+    copies it during a write is the one thing that can corrupt it.
   </p>
 </section>
 
 <section>
   <h2>Step 2 · Write the configuration</h2>
   <p>
-    Copy <code>alumia.example.toml</code> to <code>C:\Alumia\alumia.toml</code> and edit it. The
-    example is deliberately incomplete: it will not validate until you supply the values nobody else
-    can supply for you. Everything with a default is shown commented out — leave those alone unless
-    you actually need to change one.
+    Copy <code>alumia.example.toml</code> to <code>C:\Alumia\alumia.toml</code>. Edit the copy. The
+    example is intentionally incomplete. It does not pass <code>validate</code> until you supply the
+    values that only you can supply. Each setting that has a default is a comment in the example. Do
+    not change these lines unless you must change that setting.
   </p>
   <p>
-    A minimal working file for a Windows service looks like this. Note the single quotes: TOML
-    treats <code>\</code> as an escape character in double-quoted strings, so a Windows path either
-    goes in single quotes or has every backslash doubled.
+    This is a minimal working file for a Windows service. Look at the single quotes. In a TOML
+    string with double quotes, <code>\</code> is an escape character. Thus, put a Windows path in
+    single quotes, or write each backslash two times.
   </p>
   <div class="scroll">
-<pre><code>agent_id = "oslo-marathon-01"       <i># how this venue appears in the server's logs</i>
+<pre><code>agent_id = "oslo-marathon-01"       <i># the name of this venue in the server's logs</i>
 
 [[source]]
 name   = "start-finish"
-listen = "0.0.0.0:5000"            <i># where T&amp;S connects in; must match the exporter</i>
+listen = "0.0.0.0:5000"            <i># the exporter connects here. Use the exporter's port.</i>
 
 [store]
 path           = 'C:\ProgramData\Alumia\outbox.db'
@@ -166,7 +174,7 @@ retention_days = 14
 
 [upload]
 endpoint = "https://api.alumia.example/v1/passings"
-api_key  = "sk-live-..."           <i># see the box below — this is the service exception</i>
+api_key  = "sk-live-..."           <i># see the trap below: a service is the exception</i>
 
 [status]
 listen = "127.0.0.1:8090"          <i># the local "is it working?" page</i>
@@ -177,31 +185,32 @@ level = "info"</code></pre>
   </div>
 
   <div class="callout trap">
-    <span class="label">Trap &middot; the API key and the environment variable that will not reach a service</span>
+    <span class="label">Trap &middot; a service does not see the environment variable that you set</span>
     <p>
-      Everywhere else, the key belongs in <code>ALUMIA_UPLOAD_API_KEY</code> and <em>not</em> in this
-      file — the file is the one that gets copied between venues and pasted into support emails.
+      In all other cases, put the key in <code>ALUMIA_UPLOAD_API_KEY</code>, <em>not</em> in this
+      file. People copy this file between venues and paste it into support emails.
     </p>
     <p>
-      <b>A service is the exception.</b> The Service Control Manager starts the agent as
-      LocalSystem with the machine's environment and nothing from the session that installed it. A
-      variable you <code>set</code> in a command prompt, or that exists in your own user profile, is
-      a variable the service will never see: it will refuse to start with <code>upload.api_key is
-      required</code>, and the only place that sentence appears is the Event Log.
+      <b>A service is the exception.</b> The Service Control Manager starts the agent as LocalSystem,
+      with the machine environment only. The agent gets nothing from the session that installed the
+      service. The service never sees a variable that you <code>set</code> in a command prompt. It
+      never sees a variable from your own user profile. Without the key, the service refuses to start
+      with the error <code>upload.api_key is required</code>. This error appears only in the Event
+      Log.
     </p>
     <p>
-      So there are two routes and no third. Either write <code>api_key</code> in the file and
-      restrict the file's permissions, or set the variable <em>machine-wide</em> so services inherit
-      it:
+      So you have two options, and no third option. Option 1: write <code>api_key</code> in the file,
+      and restrict the permissions of the file. Option 2: set the variable for the <em>whole
+      machine</em>, so that services inherit it:
     </p>
     <div class="scroll">
 <pre><code>setx /M ALUMIA_UPLOAD_API_KEY "sk-live-..."
-<i># /M writes to the machine environment. Services pick it up on the next start;</i>
-<i># a service already running will not see it until restarted.</i></code></pre>
+<i># /M writes to the machine environment. A service reads it when the service starts.</i>
+<i># A service that is already running does not see it until it starts again.</i></code></pre>
     </div>
     <p>
-      If you put the key in the file, take the file off the shared-with-everyone list before you
-      forget:
+      If you put the key in the file, restrict access to the file immediately. This command removes
+      the inherited permissions. It gives read access to SYSTEM and full access to Administrators:
     </p>
     <div class="scroll">
 <pre><code>icacls C:\Alumia\alumia.toml /inheritance:r /grant SYSTEM:R /grant Administrators:F</code></pre>
@@ -209,96 +218,108 @@ level = "info"</code></pre>
   </div>
 
   <p class="note">
-    <b><code>log.file</code> is not optional here.</b> <code>service install</code> refuses without
-    it and says so. A service has no console, so everything the agent says between "started" and
-    "stopped" — a quarantined passing, a refused batch, the reason the page says HOLDING — would go
-    nowhere at all. The log rotates on its own at roughly 60&nbsp;MB total by default.
+    <b>For a service, <code>log.file</code> is necessary.</b> Without it, <code>service install</code>
+    refuses and tells you why. A service has no console. Without a log file, the agent's messages
+    between "started" and "stopped" would go nowhere. For example: a quarantined event, a refused
+    batch, or the reason why the page shows HOLDING. By default, the log rotates automatically at
+    approximately 60&nbsp;MB in total.
   </p>
 </section>
 
 <section>
-  <h2>Step 3 · Check the file before Windows does</h2>
+  <h2>Step 3 · Check the file before the service uses it</h2>
   <div class="scroll">
 <pre><code>cd C:\Alumia
 alumia-relay-agent.exe validate -config alumia.toml</code></pre>
   </div>
   <p>
-    <code>validate</code> prints the whole configuration as the agent understood it — with the API
-    key redacted, and saying which of the file or the environment it came from — then either
-    <code>alumia.toml is valid.</code> and exit code 0, or every problem at once and exit code 1.
-    It is a checklist, not one error per attempt.
+    <code>validate</code> prints the full configuration as the agent read it. It hides the API key,
+    and it tells you whether the key came from the file or from the environment. Then it prints one
+    of two results:
   </p>
+  <ul>
+    <li><code>alumia.toml is valid.</code> and exit code 0.</li>
+    <li>All the problems together, and exit code 1. You get a full checklist, not one error per
+        attempt.</li>
+  </ul>
   <p>
-    Read the paths in the output rather than skimming them. Relative paths resolve against
-    <em>the directory holding the configuration file</em>, not the working directory, and this is
-    where you find out what that actually produced.
+    Read each path in the output carefully. The agent resolves a relative path from <em>the
+    directory that contains the configuration file</em>, not from the working directory. This output
+    shows you the result.
   </p>
 </section>
 
 <section>
-  <h2>Step 4 · Try it in the foreground first</h2>
+  <h2>Step 4 · Run it in the foreground first</h2>
   <p>
-    Before making it a service, run it as yourself. Everything is visible, Ctrl+C stops it, and no
-    privileges are involved.
+    Before you make it a service, run it with your own account. You can see all the output. Ctrl+C
+    stops it. It needs no special privileges.
   </p>
   <div class="scroll">
 <pre><code>alumia-relay-agent.exe run -config alumia.toml</code></pre>
   </div>
   <p>
     It prints the configuration, then <code>relaying. listening on ...</code>. Open
-    <code>http://127.0.0.1:8090/</code> in a browser: you should get a page saying <b>OK</b> with
-    "listening. Nothing has connected yet." Leave it running for the next step.
+    <code>http://127.0.0.1:8090/</code> in a browser. The page should show <b>OK</b> and "listening.
+    Nothing has connected yet." Keep the agent running for the next step.
   </p>
 </section>
 
 <section>
-  <h2>Step 5 · Point Timing &amp; Scoring at it</h2>
+  <h2>Step 5 · Configure the exporter</h2>
   <p>
-    In the MYLAPS Timing &amp; Scoring exporter configuration, add this agent as a destination: the
-    IP address of this PC (or <code>127.0.0.1</code> if T&amp;S runs on the same machine) and the
-    port from <code>[[source]] listen</code>.
+    In MYLAPS Timing &amp; Scoring, open the exporter configuration. Add this agent as a destination.
+    Use the IP address of this PC and the port from <code>[[source]] listen</code>. If the exporter
+    runs on this PC, use <code>127.0.0.1</code>.
   </p>
   <p class="note">
-    <b>The exact menu path is in the vendor's manual, not here.</b> This project has never been
-    connected to a real exporter — everything it knows about the protocol comes from the manual and
-    from a fake exporter written against it. Treat the first real connection as the test it is, and
-    see <a href="protocol-reference.html">the V2 reference</a> for what the agent expects on the
-    wire.
+    <b>The exact menu path is in the vendor's manual, not here.</b> The agent has connected to a real
+    exporter only in two recorded runs, on 25 Sep 2026 (see the
+    <a href="server-contract.html">server contract</a>). Before those runs, everything that the
+    project knew about the protocol came from the manual and from a fake exporter built from the
+    manual. Treat the first connection at a venue as a test. The
+    <a href="protocol-reference.html">V2 reference</a> tells you what data the agent expects.
   </p>
   <p>
-    When the exporter connects, the status page changes within a couple of seconds:
-    <code>connections</code> goes to 1, and <code>passings_stored</code> starts climbing as runners
-    cross. An <b>Already held</b> row appearing beneath it means those passings were already in the
-    outbox — the same event sent twice is the same row, so this is the agent being right, but at a
-    real event it means the outbox was carried over from a previous one. The agent answers the exporter's <code>Pong</code> with
-    <code>AckPong@Version2.1</code>, which selects protocol version 2 — if that negotiation does not
-    happen, nothing after it can be read, and the log will say so.
+    When the exporter connects, the status page changes in a few seconds. <code>connections</code>
+    changes to 1. <code>passings_stored</code> increases as runners cross the mats.
   </p>
   <p>
-    If T&amp;S is on another machine, Windows will need an inbound rule before it can connect at all:
+    Sometimes an <b>Already held</b> row appears below it. This row means that those events were
+    already in the database. The same event sent two times is the same row, so the agent is correct.
+    But at a real race, this row means that the database came from an earlier race.
+  </p>
+  <p>
+    The agent answers the <code>Pong</code> from the exporter with
+    <code>AckPong@Version2.1</code>. This answer selects protocol version 2. If this negotiation does
+    not occur, the agent cannot read the data that follows, and the log tells you.
+  </p>
+  <p>
+    If the exporter runs on a different PC, add an inbound firewall rule in an Administrator prompt.
+    Without the rule, the exporter cannot connect:
   </p>
   <div class="scroll">
 <pre><code>netsh advfirewall firewall add rule name="Alumia Relay Agent" ^
   dir=in action=allow protocol=TCP localport=5000</code></pre>
   </div>
   <p>
-    Nothing needs an <em>outbound</em> rule: Windows allows outbound connections by default, which
-    is what the uploads are.
+    You do not need an <em>outbound</em> rule. Windows allows outbound connections by default. The
+    agent sends events through an outbound connection.
   </p>
 </section>
 
 <section>
   <h2>Step 6 · Install it as a service</h2>
   <p>
-    Stop the foreground run with Ctrl+C first — two copies cannot bind the same port. Then, in an
-    <b>Administrator</b> prompt:
+    First, stop the foreground run with Ctrl+C. Two copies cannot listen on the same port. Then, in
+    an <b>Administrator</b> prompt:
   </p>
   <div class="scroll">
 <pre><code>cd C:\Alumia
 alumia-relay-agent.exe service install -config alumia.toml</code></pre>
   </div>
   <p>
-    It prints the <em>absolute</em> path it recorded before it registers anything:
+    Before it registers anything, it prints the <em>absolute</em> path that it recorded:
   </p>
   <div class="scroll">
 <pre><code>registering AlumiaRelayAgent with config C:\Alumia\alumia.toml
@@ -306,58 +327,67 @@ AlumiaRelayAgent installed
 start it with:  alumia-relay-agent service start</code></pre>
   </div>
   <p>
-    <b>Read that path.</b> It is printed before the attempt on purpose: a wrong config path is the
-    classic way a Windows service fails, and it fails at <em>start</em>, long after anybody remembers
-    what was typed.
+    <b>Read that path.</b> The program prints it before the attempt, on purpose. A wrong config path
+    is the typical cause of a failed Windows service. The service fails at <em>start</em>, long
+    after anybody remembers what they typed.
   </p>
   <p>
-    Install validates the file, refuses without a <code>log.file</code>, registers the Event Log
-    source, and creates the service with start type <b>Automatic</b> — the timing PC gets switched
-    on in the morning and nobody logs in to start anything.
+    Install does these steps:
+  </p>
+  <ol>
+    <li>It validates the file.</li>
+    <li>It refuses to continue if <code>log.file</code> is not set.</li>
+    <li>It registers the Event Log source.</li>
+    <li>It creates the service with the start type <b>Automatic</b>.</li>
+  </ol>
+  <p>
+    The start type is Automatic because somebody turns on the timing PC in the morning, and nobody
+    logs in to start programs.
   </p>
 </section>
 
 <section>
-  <h2>Step 7 · Start it, and ask two different questions</h2>
+  <h2>Step 7 · Start it, and check two different things</h2>
   <div class="scroll">
 <pre><code>alumia-relay-agent.exe service start
 alumia-relay-agent.exe service status     <i># -&gt; AlumiaRelayAgent: running</i></code></pre>
   </div>
   <div class="callout rule">
-    <span class="label">"Running" and "working" are not the same question</span>
+    <span class="label">"Running" and "working" are two different things</span>
     <p>
-      <code>service status</code> reports what the Service Control Manager thinks of the
-      <em>process</em>. The status page reports whether the <em>agent</em> is doing its job. A
-      service can sit at Running while the agent is FAILING, which is why these are two commands and
-      not one.
+      <code>service status</code> shows the state of the <em>process</em>, from the Service Control
+      Manager. The status page shows whether the <em>agent</em> does its job. A service can show
+      Running while the agent is FAILING. That is why there are two commands, not one.
     </p>
     <p>
-      So always ask both. <code>service status</code> exits 0 only when the state is
-      <code>running</code>, which makes it usable in a script; anything else, including the
-      perfectly ordinary "installed but stopped", exits 1.
+      Thus, always check both. <code>service status</code> exits with 0 only when the state is
+      <code>running</code>, so you can use it in a script. For all other states, it exits with 1.
+      This includes the normal state "installed but stopped".
     </p>
   </div>
   <p>
-    Open <code>http://127.0.0.1:8090/</code> again. It should answer, and the
-    <code>agent_id</code> on it should be <em>yours</em> — a service started with the wrong
-    configuration file would still answer, and answer as somebody else.
+    Open <code>http://127.0.0.1:8090/</code> again. The page should open, and its
+    <code>agent_id</code> should be <em>your</em> <code>agent_id</code>. A service that started with
+    the wrong configuration file would also show the page, but as a different agent.
   </p>
 </section>
 
 <section>
-  <h2>Step 8 · Confirm it can be watched</h2>
+  <h2>Step 8 · Check that you can monitor it</h2>
   <p>
-    Three places, and it is worth seeing all three once so you know where to look at 7am.
+    There are three places to look. Look at each one once now, so that you know where to look at
+    7am.
   </p>
   <ul class="plain">
-    <li><b>The status page</b> — <code>http://127.0.0.1:8090/</code>. One word and a line saying
-        what to do about it.</li>
-    <li><b>The log file</b> — <code>C:\ProgramData\Alumia\relay.log</code>. It should already have a
-        couple of lines in it. If the file does not exist, the service is not logging and nothing
-        later will explain why.</li>
-    <li><b>The Windows Event Log</b> — Application, source <code>AlumiaRelayAgent</code>. Four
-        entries ever: <code>1</code> failed to start, <code>2</code> started, <code>3</code>
-        stopped, <code>4</code> stopped on its own. Everything else goes in the log file.</li>
+    <li><b>The status page</b>: <code>http://127.0.0.1:8090/</code>. It shows one word, and a line
+        that tells you what to do.</li>
+    <li><b>The log file</b>: <code>C:\ProgramData\Alumia\relay.log</code>. It should already
+        contain a few lines. If the file does not exist, the service does not write a log. Then no
+        later message will explain a problem.</li>
+    <li><b>The Windows Event Log</b>: Application, source <code>AlumiaRelayAgent</code>. The agent
+        writes only four types of entry: <code>1</code> failed to start, <code>2</code> started,
+        <code>3</code> stopped, <code>4</code> stopped by itself. All other messages go to the log
+        file.</li>
   </ul>
   <div class="scroll">
 <pre><code>Get-Content C:\ProgramData\Alumia\relay.log -Tail 20
@@ -366,43 +396,45 @@ Get-WinEvent -FilterHashtable @{LogName="Application"; ProviderName="AlumiaRelay
 </section>
 
 <section>
-  <h2>Step 9 · The four words the page can say</h2>
+  <h2>Step 9 · The four states that the page can show</h2>
   <div class="scroll">
   <table>
-    <thead><tr><th>Word</th><th>What it means</th><th>What to do</th></tr></thead>
+    <thead><tr><th>State</th><th>What it means</th><th>What to do</th></tr></thead>
     <tbody>
-      <tr><td class="k">OK</td><td>Passings are arriving and reaching the server.</td>
+      <tr><td class="k">OK</td><td>Events arrive, and the server receives them.</td>
           <td>Nothing.</td></tr>
       <tr><td class="k">HOLDING</td>
-          <td>Passings are arriving and being stored, but not getting to the server. They are safe
-              on this machine.</td>
-          <td><b>The race is not affected.</b> Check the venue's internet. The agent will send
-              everything the moment it comes back, and nothing needs restarting.</td></tr>
+          <td>Events arrive and the agent stores them, but they do not get to the server. They are
+              safe on this PC.</td>
+          <td><b>The race is not affected.</b> Check the internet at the venue. When the internet
+              works again, the agent sends everything immediately. You do not need to restart
+              anything.</td></tr>
       <tr><td class="k">SILENT</td>
-          <td>Nothing has arrived for five minutes.</td>
-          <td>Normal between waves and before the start. During a race, check the exporter and the
-              cable.</td></tr>
+          <td>No event arrived in the last five minutes.</td>
+          <td>This is normal before the start and between waves. During a race, check the exporter
+              and the cable.</td></tr>
       <tr><td class="k">FAILING</td>
-          <td>Passings are arriving and cannot be stored.</td>
-          <td><b>The only one that loses data.</b> Usually a full or unwritable disk. The log file
-              says which. T&amp;S is holding the passings it has not had acknowledged, so fixing the
-              disk recovers them.</td></tr>
+          <td>Events arrive, and the agent cannot store them.</td>
+          <td><b>This is the only state that loses data.</b> The usual cause is a full disk, or a
+              disk that the agent cannot write to. The log file tells you which. The exporter keeps
+              each event that the agent did not acknowledge. When you repair the disk, you recover
+              those events.</td></tr>
     </tbody>
   </table>
   </div>
   <p class="note">
-    HOLDING is the one worth explaining to whoever is standing there in advance. It looks alarming
-    and is not: it is the state a venue with bad internet is in for the whole event, and every
-    passing is still on disk and still going to arrive.
+    Explain HOLDING in advance to the people at the timing PC. It looks alarming, but it is not. A
+    venue with bad internet is in this state for the whole race. Every event is still on disk, and
+    every event will still arrive.
   </p>
 </section>
 
 <section>
   <h2>Changing the configuration afterwards</h2>
   <p>
-    <b>There is no reload.</b> The agent reads its configuration once, at start-up, deliberately —
-    a file re-read halfway through a race is a way to change behaviour at the worst possible moment
-    with nobody watching. To change anything:
+    <b>The agent cannot reload its configuration.</b> It reads the configuration one time, at
+    start-up. This is intentional. If the agent read the file again during a race, its behaviour
+    could change at the worst possible time, with nobody watching. To change the configuration:
   </p>
   <div class="scroll">
 <pre><code>alumia-relay-agent.exe validate -config C:\Alumia\alumia.toml   <i># check it first</i>
@@ -410,16 +442,21 @@ alumia-relay-agent.exe service stop
 alumia-relay-agent.exe service start</code></pre>
   </div>
   <p>
-    Stopping waits until the service has actually stopped rather than returning as soon as it has
-    asked, so the start on the next line will not fail for a reason that has nothing to do with it.
-    A stop during a race drains what is in flight first; the Service Control Manager is told the
-    agent is still working so it does not kill it partway.
+    <code>service stop</code> waits until the service has stopped. It does not return immediately
+    after the request. Thus <code>service start</code> on the next line does not fail for an
+    unrelated reason. During a race, a stop first completes the work that is in progress. During
+    this time, the agent tells the Service Control Manager that it is still working. Then the
+    Service Control Manager does not kill it before the work is complete.
   </p>
   <p>
-    If you changed the config <em>path</em>, that is stored in the service registration and needs a
-    reinstall: <code>service stop</code>, <code>service remove</code>, then
-    <code>service install -config &lt;the new path&gt;</code>.
+    The service registration contains the config <em>path</em>. If you change the path, install the
+    service again:
   </p>
+  <ol>
+    <li><code>service stop</code></li>
+    <li><code>service remove</code></li>
+    <li><code>service install -config &lt;the new path&gt;</code></li>
+  </ol>
 </section>
 
 <section>
@@ -430,16 +467,16 @@ copy /Y alumia-relay-agent-new.exe C:\Alumia\alumia-relay-agent.exe
 alumia-relay-agent.exe service start</code></pre>
   </div>
   <p>
-    The service registration points at the path, not at a particular copy, so replacing the file in
-    place is the whole upgrade — no reinstall. <b>Windows will not let you overwrite the .exe while
-    the service is running</b>, which is a useful safety rail rather than an obstacle: if the copy
-    fails with a sharing violation, the service did not stop.
+    The service registration contains the path of the file, not a specific copy. So the upgrade is
+    only a replacement of the file. You do not need to install the service again. <b>Windows does
+    not let you overwrite the .exe while the service runs.</b> This is a useful safety check, not a
+    problem. If the copy fails with a sharing violation, the service did not stop.
   </p>
   <p>
-    The outbox survives an upgrade. Its schema is a numbered ladder, so a database that has been
-    collecting passings since March is migrated on the next start rather than silently left behind.
-    Anything undelivered at the moment of the upgrade is still undelivered afterwards and is sent
-    when it starts again.
+    The database stays after an upgrade. Its schema changes are numbered steps. At the next start,
+    the agent migrates a database that has collected events since March. The agent does not leave
+    the database behind without a warning. Events that the server has not accepted at the time of
+    the upgrade stay in the queue. The agent sends them when it starts again.
   </p>
 </section>
 
@@ -450,15 +487,14 @@ alumia-relay-agent.exe service start</code></pre>
 alumia-relay-agent.exe service remove</code></pre>
   </div>
   <p>
-    In that order. <code>remove</code> unregisters the service and then the Event Log source — that
-    way round, because the source is the only thing that could report a failure to remove the
-    service.
+    Use this order. <code>remove</code> first unregisters the service, then the Event Log source. It
+    uses this order because only the Event Log source can report a failure to remove the service.
   </p>
   <p class="note">
-    <b>Removal leaves the outbox and the log alone.</b> Deleting
-    <code>C:\ProgramData\Alumia\outbox.db</code> destroys anything in it that has not reached the
-    server. Run <code>alumia-relay-agent reconcile</code> against the server first if you want to
-    know whether that is nothing.
+    <b>Removal does not delete the database or the log.</b> If you delete
+    <code>C:\ProgramData\Alumia\outbox.db</code>, you destroy each event in it that the server has
+    not accepted. To find out if there are such events, first run
+    <code>alumia-relay-agent reconcile</code> against the server.
   </p>
 </section>
 
@@ -470,62 +506,67 @@ alumia-relay-agent.exe service remove</code></pre>
     <tbody>
       <tr>
         <td class="k">install: "connecting to the Service Control Manager (this needs an elevated prompt)"</td>
-        <td>The prompt is not Administrator. Right-click, Run as administrator.</td>
+        <td>The prompt does not have Administrator rights. Right-click Command Prompt, then click
+            <b>Run as administrator</b>.</td>
       </tr>
       <tr>
         <td class="k">install: "sets no log.file, and a service has no console to write to"</td>
-        <td>Add a <code>[log] file = '...'</code> line. Deliberate: the refusal is the feature.</td>
+        <td>Add a <code>[log] file = '...'</code> line. This refusal is intentional.</td>
       </tr>
       <tr>
         <td class="k">install: "AlumiaRelayAgent is already installed"</td>
-        <td>Remove it first. Re-registering over an existing service would silently keep the old
-            config path.</td>
+        <td>Remove the service first. If you register again over an existing service, the old
+            config path would stay, without a warning.</td>
       </tr>
       <tr>
         <td class="k">The service starts and immediately stops</td>
-        <td>Event Log, source <code>AlumiaRelayAgent</code>, event id&nbsp;1 — it carries the whole
-            reason in one entry. Nearly always the config path, a port already in use, or the API
-            key not reaching a LocalSystem process.</td>
+        <td>Look in the Event Log, source <code>AlumiaRelayAgent</code>, event id&nbsp;1. This one
+            entry contains the full reason. The cause is nearly always one of these: the config
+            path, a port that is already in use, or an API key that the LocalSystem process does
+            not get.</td>
       </tr>
       <tr>
         <td class="k">"upload.api_key is required" from a service that works in the foreground</td>
-        <td>The environment-variable trap above. Use <code>setx /M</code>, or put the key in the
-            file.</td>
+        <td>See the environment variable trap in Step 2. Use <code>setx /M</code>, or put the key in
+            the file.</td>
       </tr>
       <tr>
         <td class="k">No log file appears at all</td>
-        <td>Not a missing directory: the agent creates the parents of both files when it starts
-            relaying. So it is a path LocalSystem cannot write to, or a drive letter that does not
-            exist on this machine. Check the Event Log — and check the service actually reached
-            running, because a service that never started wrote nothing by definition.</td>
+        <td>The cause is not a missing directory. The agent creates the parent directories of both
+            files when it starts to relay. So the cause is a path that LocalSystem cannot write to,
+            or a drive letter that does not exist on this PC. Check the Event Log. Also check that
+            the service got to the state <code>running</code>. A service that never started wrote
+            nothing.</td>
       </tr>
       <tr>
         <td class="k">Status page does not answer</td>
-        <td>Check <code>service status</code> first. If it is running, the page may be off
-            (<code>status.listen</code> empty) or on a different port. The log line
-            <code>"status page"</code> at start-up says the URL it actually bound.</td>
+        <td>First, check <code>service status</code>. If the service is running, the page may be
+            off (<code>status.listen</code> is empty), or it may use a different port. At start-up,
+            the log line <code>"status page"</code> gives the URL where the page actually
+            listens.</td>
       </tr>
       <tr>
-        <td class="k">T&amp;S will not connect</td>
-        <td>Firewall rule, wrong port, or the agent bound to loopback only. Confirm with
-            <code>netstat -an | findstr 5000</code> from the agent's machine and
-            <code>Test-NetConnection &lt;ip&gt; -Port 5000</code> from the T&amp;S machine.</td>
+        <td class="k">The exporter does not connect</td>
+        <td>The cause is the firewall rule, a wrong port, or an agent that listens on loopback only.
+            Check with <code>netstat -an | findstr 5000</code> on the agent's PC. Check with
+            <code>Test-NetConnection &lt;ip&gt; -Port 5000</code> on the exporter's PC.</td>
       </tr>
       <tr>
-        <td class="k">Page says HOLDING for a long time</td>
-        <td>Not a fault of this machine. The passings are safe. Check the endpoint URL, the API key,
-            and the venue's internet; the log records what the server actually answered.</td>
+        <td class="k">Page shows HOLDING for a long time</td>
+        <td>This PC has no fault. The events are safe. Check the endpoint URL, the API key and the
+            internet at the venue. The log records each response from the server.</td>
       </tr>
       <tr>
-        <td class="k">Passings arriving, nothing reaching the server, state OK</td>
-        <td>Look for <b>Already held</b> on the status page. If it is climbing, these passings are
-            already in the outbox and already delivered, so there is nothing to send — an outbox
-            from an earlier run. Nothing is wrong and nothing will move.</td>
+        <td class="k">Events arrive, nothing gets to the server, state OK</td>
+        <td>Look for <b>Already held</b> on the status page. If this number increases, these events
+            are already in the database, and the server has already accepted them. So the agent has
+            nothing to send. The database is from an earlier run. Nothing is wrong, and no event
+            will move.</td>
       </tr>
       <tr>
-        <td class="k">Page says FAILING</td>
-        <td>The one to act on immediately. Disk full, disk read-only, or the outbox path gone. The
-            log names the error.</td>
+        <td class="k">Page shows FAILING</td>
+        <td>Act immediately. The cause is a full disk, a read-only disk, or a database path that no
+            longer exists. The log gives the error.</td>
       </tr>
     </tbody>
   </table>
@@ -535,17 +576,18 @@ alumia-relay-agent.exe service remove</code></pre>
 <section>
   <h2>After the race</h2>
   <p>
-    The question worth asking is not "did it look fine" but "does the server hold exactly what this
-    machine holds". <code>reconcile</code> answers it by comparing identities, never counts —
-    equal counts with different contents is precisely the failure a count cannot see.
+    Do not ask "did it look correct?". Ask "does the server hold exactly the events that this PC
+    holds?". <code>reconcile</code> answers this question. It compares ids, never counts. Two equal
+    counts can contain different events, and a count cannot show this failure.
   </p>
   <div class="scroll">
 <pre><code>alumia-relay-agent.exe reconcile -config C:\Alumia\alumia.toml -since 24h</code></pre>
   </div>
   <p>
-    It reports and changes nothing by default. If it finds events the server is missing,
-    <code>-resend</code> requeues them — behind guards that refuse an implausible answer, because
-    a server that replies with an empty list would otherwise cause the whole race to be sent again.
+    By default, it only reports. It changes nothing. If it finds events that the server does not
+    have, <code>-resend</code> puts them back in the queue. Guards refuse an implausible response
+    from the server. Without the guards, a server that answered with an empty list would cause the
+    agent to send the whole race again.
   </p>
 </section>
 
