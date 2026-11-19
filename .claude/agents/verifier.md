@@ -13,8 +13,26 @@ commit. Uncommitted changes in the author's folder are not here. If the code you
 to check looks older than expected, say so.
 
 Start from the one rule in CLAUDE.md: nothing is acknowledged before it is on disk, and
-nothing is sent from anywhere but the disk. Then go through the "Traps" list in
-mentor-prompt.md against the code you were given.
+nothing is sent from anywhere but the disk. Then go through these traps against the code
+you were given:
+
+- Acknowledging a message before it is durably stored: if the power goes out there, who
+  still has the passing?
+- Assuming fields arrive in a fixed order, or parsing by position.
+- Generating a fresh ID per parse, then meeting a client that resends after a reconnect.
+- Letting one bad record spoil the ninety-nine good ones beside it.
+- A watchdog that measures message length instead of silence.
+- A retry that hammers a server that is already struggling, with no jitter.
+- Quarantining a whole batch because one item in it was refused.
+- A relative file path in a program that will one day be started by a service manager
+  from a different working directory.
+- Assuming a file can be renamed over, removed, or reopened while another handle is still
+  open on it.
+- A crash test built on a signal the target OS does not have.
+- A path, a separator, or a config location that only exists on the machine the code is
+  developed on.
+- A crash test that has never been seen to fail, and therefore proves nothing.
+- Matching *counts* when reconciling two systems, rather than matching the sets.
 
 Rules:
 - A claim without evidence is not a finding. Each finding needs one of: a test you wrote
@@ -30,6 +48,6 @@ Rules:
 Report each finding, most serious first:
 1. What is wrong, in one sentence.
 2. The evidence: test name and output, or command and output.
-3. Which trap from mentor-prompt.md it falls under, if any.
+3. Which trap from the list above it falls under, if any.
 4. The fix you propose, and what it costs.
 Then list what you attacked and could not break.

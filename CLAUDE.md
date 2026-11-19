@@ -12,13 +12,8 @@ anywhere but the disk. A passing cannot be asked for again — the runner has al
 - **Ships to windows/amd64. Developed on macOS.** A green build here is evidence about the
   compiler, not about Windows.
 
-## Working agreement — read `mentor-prompt.md` before writing anything
+## Working agreement
 
-This is a learning project. The agreement there governs; the essentials:
-
-- **You write the code; the author directs, interrogates and approves it.** Explain every
-  function and method you write — what it is for, what failure it prevents, why it is not the
-  obvious shape. Work in pieces small enough to follow, and stop after each one.
 - **Commands run without asking, auto mode included.** Builds, tests, formatters, vet, and
   anything else that only reads or only writes inside the working tree: run them, and report
   what came back rather than asking first. Ask anyway before anything destructive or hard to
@@ -26,8 +21,6 @@ This is a learning project. The agreement there governs; the essentials:
 - **Git only on request**, for the named change. The message is not shown for approval first:
   commit, then say what was committed. Never on your own initiative — not when a gate passes,
   not to save progress before something risky.
-- **Explain the trap before the code**, not after. The list is in `mentor-prompt.md`, and it is
-  the substance of what the author is here to learn — never quietly handle one and move past it.
 - **Take from the reference** (`~/Documents/alumia_reference`) freely, but say when a design came
   from it, and say where you are deliberately differing and why.
 - **Review your own work as harshly as a colleague's.** Correctness, then failure modes, then
