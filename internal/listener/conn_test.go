@@ -405,10 +405,53 @@ func TestSurvivable(t *testing.T) {
 	}
 }
 
-// A Passing whose records will not parse costs that message. It is not stored
-// and not acknowledged, so the sender sends it again — which is the only
-// response that can recover it.
-func TestPassingWithABadRecordIsNotStored(t *testing.T) {
+// A Passing with one record that will not parse is handed to the sink whole:
+// the good records as records, the bad one as it arrived. Once the sink has
+// stored both, it is acknowledged. It used to cost the whole message, on the
+// grounds that the sender would send it again; but the sender resends the same
+// bytes, so the same record failed every time and the good ones beside it were
+// never stored.
+//
+// The bad record is logged as a warning, with the message number, so the line
+// can be matched to what Timing & Scoring shows.
+func TestPassingWithABadRecordIsStoredWhole(t *testing.T) {
+	var got []Batch
+	var mu sync.Mutex
+
+	h := start(t, func(_ context.Context, b Batch) error {
+		mu.Lock()
+		got = append(got, b)
+		mu.Unlock()
+		return nil
+	}, time.Minute)
+
+	io.WriteString(h.client, "10KM@Passing@c=1@c=2|garbage@c=3@1016@$T&S@Ping@$")
+	replies, logs := h.finish(t)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("the sink was called %d times, want once", len(got))
+	}
+	if n := len(got[0].Records); n != 2 {
+		t.Errorf("%d readable records reached the sink, want 2", n)
+	}
+	if u := got[0].Unreadable; len(u) != 1 || u[0].Raw != "c=2|garbage" {
+		t.Errorf("unreadable records %v, want only %q", u, "c=2|garbage")
+	}
+	if want := "Test@AckPassing@1016@$Test@AckPing@$"; replies != want {
+		t.Errorf("replied %q, want %q", replies, want)
+	}
+	if !strings.Contains(logs, "could not be read") || !strings.Contains(logs, "number=1016") {
+		t.Errorf("the bad record was not reported with its message number:\n%s", logs)
+	}
+}
+
+// A sender that leaves the message number off puts its last record where the
+// number goes. Taken as the number, it was acknowledged, and that record was
+// never stored: the one acknowledgement this package sent for data it did not
+// have. Now nothing reaches the sink and nothing is acknowledged.
+func TestALastFieldThatIsARecordIsNotTakenAsTheNumber(t *testing.T) {
 	var calls int
 	var mu sync.Mutex
 
@@ -419,19 +462,16 @@ func TestPassingWithABadRecordIsNotStored(t *testing.T) {
 		return nil
 	}, time.Minute)
 
-	io.WriteString(h.client, "10KM@Passing@c=1|garbage@1016@$T&S@Ping@$")
-	replies, logs := h.finish(t)
+	io.WriteString(h.client, "10KM@Passing@c=0000041@c=0000039@$T&S@Ping@$")
+	replies, _ := h.finish(t)
 
 	mu.Lock()
 	defer mu.Unlock()
 	if calls != 0 {
-		t.Errorf("the sink was called %d times for a message that would not parse", calls)
+		t.Errorf("the sink was called %d times for a message with no number", calls)
 	}
 	if want := "Test@AckPing@$"; replies != want {
 		t.Errorf("replied %q, want only the ping answered", replies)
-	}
-	if !strings.Contains(logs, "discarding a message") {
-		t.Errorf("the bad record was not reported:\n%s", logs)
 	}
 }
 

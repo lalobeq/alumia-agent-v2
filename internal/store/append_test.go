@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -26,7 +27,7 @@ func TestAppendStoresOneRowPerRecord(t *testing.T) {
 		{"t": "13:11:30.904", "c": "0000041"},
 		{"t": "13:12:21.830", "c": "0000039"},
 	}
-	if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs); err != nil {
+	if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs, nil); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 	if got := count(t, s); got != 2 {
@@ -69,7 +70,7 @@ func TestStoredRecordParsesBack(t *testing.T) {
 	// n carries a space and a value carries an "=", both of which the wire
 	// format permits and neither of which may survive the round trip damaged.
 	in := protocol.Record{"n": "Gunshot 1", "mt": "Gunshot", "x": "a=b"}
-	if _, err := s.Append(ctx, "Finish", protocol.FuncMarker, []protocol.Record{in}); err != nil {
+	if _, err := s.Append(ctx, "Finish", protocol.FuncMarker, []protocol.Record{in}, nil); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 
@@ -103,7 +104,7 @@ func TestAppendingTheSameBatchTwiceStoresItOnce(t *testing.T) {
 		{"t": "13:12:21.830", "c": "0000039"},
 	}
 	for i := range 3 {
-		if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs); err != nil {
+		if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs, nil); err != nil {
 			t.Fatalf("Append %d: %v", i, err)
 		}
 	}
@@ -118,10 +119,10 @@ func TestDifferentEventsAreNotCollapsed(t *testing.T) {
 	ctx := context.Background()
 	rec := []protocol.Record{{"t": "13:11:30.904", "c": "0000041"}}
 
-	if _, err := s.Append(ctx, "Start", protocol.FuncPassing, rec); err != nil {
+	if _, err := s.Append(ctx, "Start", protocol.FuncPassing, rec, nil); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
-	if _, err := s.Append(ctx, "Finish", protocol.FuncPassing, rec); err != nil {
+	if _, err := s.Append(ctx, "Finish", protocol.FuncPassing, rec, nil); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 	if got := count(t, s); got != 2 {
@@ -139,7 +140,7 @@ func TestAppendStoresNothingWhenCancelled(t *testing.T) {
 	cancel()
 
 	recs := []protocol.Record{{"c": "0000041"}, {"c": "0000042"}}
-	if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs); err == nil {
+	if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs, nil); err == nil {
 		t.Fatal("Append on a cancelled context returned nil")
 	}
 	if got := count(t, s); got != 0 {
@@ -149,7 +150,7 @@ func TestAppendStoresNothingWhenCancelled(t *testing.T) {
 
 func TestAppendOfNothingIsNotAnError(t *testing.T) {
 	s := open(t)
-	if _, err := s.Append(context.Background(), "10KM", protocol.FuncPassing, nil); err != nil {
+	if _, err := s.Append(context.Background(), "10KM", protocol.FuncPassing, nil, nil); err != nil {
 		t.Errorf("Append with no records: %v", err)
 	}
 	if got := count(t, s); got != 0 {
@@ -177,7 +178,7 @@ func TestConcurrentAppendsAllLand(t *testing.T) {
 					"c": fmt.Sprintf("%07d", w*each+i),
 					"t": "13:11:30.904",
 				}
-				if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{rec}); err != nil {
+				if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{rec}, nil); err != nil {
 					errs <- err
 					return
 				}
@@ -205,8 +206,7 @@ func TestUsingAClosedStoreFails(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	if _, err := s.Append(ctx, "10KM", protocol.FuncPassing,
-		[]protocol.Record{{"c": "0000041"}}); err == nil {
+	if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{{"c": "0000041"}}, nil); err == nil {
 		t.Error("Append on a closed store returned nil")
 	}
 	if _, err := s.Count(ctx); err == nil {
@@ -232,7 +232,7 @@ func TestAppendReportsHowManyWereNew(t *testing.T) {
 		{"c": "0000043", "t": "13:11:31.998"},
 	}
 
-	n, err := s.Append(ctx, "5KM", protocol.FuncPassing, recs)
+	n, err := s.Append(ctx, "5KM", protocol.FuncPassing, recs, nil)
 	if err != nil {
 		t.Fatalf("first append: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestAppendReportsHowManyWereNew(t *testing.T) {
 	}
 
 	// The same three again: the whole batch is already held.
-	n, err = s.Append(ctx, "5KM", protocol.FuncPassing, recs)
+	n, err = s.Append(ctx, "5KM", protocol.FuncPassing, recs, nil)
 	if err != nil {
 		t.Fatalf("second append: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestAppendReportsHowManyWereNew(t *testing.T) {
 	// Two held and one genuinely new, which is the case a count has to get
 	// right and a boolean could not express at all.
 	mixed := append([]protocol.Record{{"c": "0000044", "t": "13:11:32.500"}}, recs[:2]...)
-	n, err = s.Append(ctx, "5KM", protocol.FuncPassing, mixed)
+	n, err = s.Append(ctx, "5KM", protocol.FuncPassing, mixed, nil)
 	if err != nil {
 		t.Fatalf("mixed append: %v", err)
 	}
@@ -276,10 +276,10 @@ func TestTheSameRecordAtADifferentMatIsNew(t *testing.T) {
 	ctx := context.Background()
 	rec := []protocol.Record{{"c": "0000041", "t": "13:11:30.904"}}
 
-	if n, err := s.Append(ctx, "5KM", protocol.FuncPassing, rec); err != nil || n != 1 {
+	if n, err := s.Append(ctx, "5KM", protocol.FuncPassing, rec, nil); err != nil || n != 1 {
 		t.Fatalf("5KM: %d new, %v", n, err)
 	}
-	if n, err := s.Append(ctx, "10KM", protocol.FuncPassing, rec); err != nil || n != 1 {
+	if n, err := s.Append(ctx, "10KM", protocol.FuncPassing, rec, nil); err != nil || n != 1 {
 		t.Errorf("the same record at 10KM reported %d new, want 1: the mat is part of the identity", n)
 	}
 }
@@ -287,8 +287,82 @@ func TestTheSameRecordAtADifferentMatIsNew(t *testing.T) {
 // An empty batch is not an error and is not new.
 func TestAnEmptyAppendIsZeroAndNil(t *testing.T) {
 	s := open(t)
-	n, err := s.Append(context.Background(), "5KM", protocol.FuncPassing, nil)
+	n, err := s.Append(context.Background(), "5KM", protocol.FuncPassing, nil, nil)
 	if err != nil || n != 0 {
 		t.Errorf("empty append: %d, %v", n, err)
+	}
+}
+
+// A record that could not be read is kept, in the same transaction as the good
+// records in its message, so that the message can be acknowledged with all of
+// it on disk. It is quarantined from the moment it arrives: never claimed, so
+// never sent, and counted with the other quarantined events. A resend lands on
+// the same row, as a readable record's does.
+func TestAnUnreadableRecordIsKeptQuarantined(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	good := []protocol.Record{{"c": "0000041", "t": "13:11:30.904"}}
+	_, err := protocol.ParseRecord("c=0000042|garbage")
+	bad := []protocol.Unreadable{{Raw: "c=0000042|garbage", Err: err}}
+
+	n, err := s.Append(ctx, "10KM", protocol.FuncPassing, good, bad)
+	if err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if n != 2 {
+		t.Errorf("Append reported %d new, want 2: the good record and the unreadable one", n)
+	}
+	if got := count(t, s); got != 2 {
+		t.Errorf("stored %d rows, want 2", got)
+	}
+	if got := quarantined(t, s); got != 1 {
+		t.Errorf("quarantined %d, want the unreadable record", got)
+	}
+
+	claimed, err := s.Claim(ctx, 10)
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	if len(claimed) != 1 || claimed[0].ID != EventID("10KM", protocol.FuncPassing, good[0]) {
+		t.Errorf("claimed %v, want only the good record: the unreadable one must never be sent", claimed)
+	}
+
+	q, err := s.Quarantines(ctx, 10)
+	if err != nil {
+		t.Fatalf("Quarantines: %v", err)
+	}
+	if len(q) != 1 {
+		t.Fatalf("listed %d quarantined events, want 1", len(q))
+	}
+	if q[0].Record != "c=0000042|garbage" {
+		t.Errorf("kept %q, want the record exactly as it arrived", q[0].Record)
+	}
+	if !strings.HasPrefix(q[0].Reason, "unreadable when received: ") || !strings.Contains(q[0].Reason, "not key=value") {
+		t.Errorf("reason %q does not say it was unreadable, and why", q[0].Reason)
+	}
+
+	// The sender resends the same message, unchanged.
+	if n, err := s.Append(ctx, "10KM", protocol.FuncPassing, good, bad); err != nil || n != 0 {
+		t.Errorf("the resend reported %d new and %v, want 0 and nil", n, err)
+	}
+	if got := count(t, s); got != 2 {
+		t.Errorf("stored %d rows after the resend, want still 2", got)
+	}
+}
+
+// An unreadable record's identity must never be a readable record's, or one
+// would be dropped as a duplicate of the other. "c=1" is both: readable as
+// {c: 1}, and the raw text a sink could be handed as unreadable.
+func TestAnUnreadableIdentityIsNeverAReadableOne(t *testing.T) {
+	raw := UnreadableID("10KM", protocol.FuncPassing, "c=1")
+	if raw == EventID("10KM", protocol.FuncPassing, protocol.Record{"c": "1"}) {
+		t.Errorf("UnreadableID and EventID agree for c=1")
+	}
+	if raw != UnreadableID("10KM", protocol.FuncPassing, "c=1") {
+		t.Errorf("UnreadableID is not stable")
+	}
+	if raw == UnreadableID("5KM", protocol.FuncPassing, "c=1") {
+		t.Errorf("the same text at two locations shares an identity")
 	}
 }

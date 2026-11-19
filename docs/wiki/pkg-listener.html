@@ -125,7 +125,7 @@
   </p>
 
   <div class="api">
-    <span class="sig">type <b>Batch</b> struct { Location, Function string; Records []protocol.Record }</span>
+    <span class="sig">type <b>Batch</b> struct { Location, Function string; Records []protocol.Record; Unreadable []protocol.Unreadable }</span>
     <span class="sig">type <b>Sink</b> func(ctx context.Context, b Batch) error</span>
     <span class="sig">func <b>Handle</b>(sink Sink, enc *protocol.Encoder, idle time.Duration, log *slog.Logger) Handler</span>
     <p class="role">Frames messages off the connection with
@@ -134,6 +134,11 @@
     <p class="role"><b>Returning nil from the sink is a promise that the batch is durable, and it is
       the only thing that produces an acknowledgement.</b> Nothing else in the package sends one for
       data, so the promise cannot be made by accident.</p>
+    <p class="role"><b>The promise includes the records that could not be read.</b> They are in
+      <code>Unreadable</code>, with their text as it arrived, and the acknowledgement covers the
+      whole message, so a sink must keep them too. Each one is logged as a warning with the
+      message number. A message is refused whole, without an acknowledgement, only when it cannot
+      be acknowledged at all: no records, or no usable message number.</p>
     <p class="role">It takes a built <code>*protocol.Encoder</code> rather than a name, so a server
       name the wire format cannot carry is refused at startup rather than on the first reply.</p>
   </div>

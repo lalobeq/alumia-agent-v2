@@ -38,9 +38,12 @@ func TestWhatThisSendsIsWhatTheAgentReads(t *testing.T) {
 		t.Errorf("parsed as %s/%s, want 10KM/Passing", parsed.Source, parsed.Function)
 	}
 
-	got, number, err := parsed.Records()
+	got, unreadable, number, err := parsed.Records()
 	if err != nil {
 		t.Fatalf("Records: %v", err)
+	}
+	if len(unreadable) != 0 {
+		t.Errorf("the feed wrote %d records the agent cannot read: %v", len(unreadable), unreadable)
 	}
 	if number != "1016" {
 		t.Errorf("message number %q, want 1016", number)

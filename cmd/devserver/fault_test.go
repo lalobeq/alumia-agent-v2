@@ -276,8 +276,7 @@ func TestASlowServerProducesARealDuplicateThatTheServerAbsorbs(t *testing.T) {
 	}
 	defer st.Close()
 	rec := protocol.Record{"c": "0000041", "t": "13:11:30.904"}
-	if _, err := st.Append(context.Background(), "10KM", protocol.FuncPassing,
-		[]protocol.Record{rec}); err != nil {
+	if _, err := st.Append(context.Background(), "10KM", protocol.FuncPassing, []protocol.Record{rec}, nil); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 

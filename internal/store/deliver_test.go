@@ -22,7 +22,7 @@ func appendN(t *testing.T, s *Store, n int) []string {
 	ids := make([]string, 0, n)
 	for i := range n {
 		rec := protocol.Record{"c": fmt.Sprintf("%07d", i), "t": "13:11:30.904"}
-		if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{rec}); err != nil {
+		if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{rec}, nil); err != nil {
 			t.Fatalf("Append %d: %v", i, err)
 		}
 		ids = append(ids, EventID("10KM", protocol.FuncPassing, rec))
@@ -89,7 +89,7 @@ func TestClaimKeepsTheOrderEventsWereStoredIn(t *testing.T) {
 
 	t.Run("one message", func(t *testing.T) {
 		s := open(t)
-		if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs); err != nil {
+		if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs, nil); err != nil {
 			t.Fatalf("Append: %v", err)
 		}
 		claimedInOrder(t, s, want)
@@ -98,7 +98,7 @@ func TestClaimKeepsTheOrderEventsWereStoredIn(t *testing.T) {
 	t.Run("separate messages within one clock step", func(t *testing.T) {
 		s := open(t)
 		for i, r := range recs {
-			if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{r}); err != nil {
+			if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{r}, nil); err != nil {
 				t.Fatalf("Append %d: %v", i, err)
 			}
 		}
@@ -312,7 +312,7 @@ func TestMarkDeliveredHandlesMoreThanTheParameterLimit(t *testing.T) {
 		recs = append(recs, r)
 		ids = append(ids, EventID("10KM", protocol.FuncPassing, r))
 	}
-	if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs); err != nil {
+	if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, recs, nil); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 	if err := s.MarkDelivered(ctx, ids); err != nil {

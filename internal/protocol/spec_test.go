@@ -214,10 +214,13 @@ func checkRecords(t *testing.T, tc specCase, m Message) {
 
 	fields := m.Data
 	if tc.number != "" {
-		recs, number, err := m.Records()
+		recs, unreadable, number, err := m.Records()
 		if err != nil {
 			t.Errorf("p%d %q: Records: %v", tc.page, tc.raw, err)
 			return
+		}
+		if len(unreadable) != 0 {
+			t.Errorf("p%d %q: %d records the vendor's own example cannot be read: %v", tc.page, tc.raw, len(unreadable), unreadable)
 		}
 		if number != tc.number {
 			t.Errorf("p%d %q: number = %q, want %q", tc.page, tc.raw, number, tc.number)

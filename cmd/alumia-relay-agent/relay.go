@@ -258,11 +258,13 @@ const retryAttempts = 5
 // against an outbox that was never cleared.
 func sink(st *store.Store, h *health, wake chan struct{}) listener.Sink {
 	return func(ctx context.Context, b listener.Batch) error {
-		inserted, err := st.Append(ctx, b.Location, b.Function, b.Records)
+		// The unreadable records go in with the rest, in the same transaction:
+		// the acknowledgement that follows covers the whole message.
+		inserted, err := st.Append(ctx, b.Location, b.Function, b.Records, b.Unreadable)
 		if err != nil {
 			return err
 		}
-		h.deduplicated(len(b.Records) - inserted)
+		h.deduplicated(len(b.Records) + len(b.Unreadable) - inserted)
 
 		// After the store, never before: a wake sent first would start a drain
 		// looking for something that is not there yet. It never blocks, because

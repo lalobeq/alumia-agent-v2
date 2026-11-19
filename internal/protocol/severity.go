@@ -29,9 +29,17 @@ const (
 	// around it still frames correctly. It costs one message and nothing else.
 	//
 	// The response is to log it and, specifically, NOT to acknowledge it.
-	// Timing & Scoring resends anything unacknowledged every 20 seconds, so
-	// declining to answer is what asks for it again. Acknowledging a message
-	// that could not be read is the one response that loses data permanently.
+	// Acknowledging a message that could not be read is the one response that
+	// loses data permanently. Declining is not a recovery, though: Timing &
+	// Scoring resends anything unacknowledged every 20 seconds, but it resends
+	// the same bytes, which fail the same way. It is simply the only answer
+	// there is for a message with no envelope or no usable number, because
+	// there is nothing that could be acknowledged.
+	//
+	// A record that cannot be read, inside a Passing or Marker that otherwise
+	// can, is not this case. Records returns it apart from the rest, so that it
+	// is stored with them and the message is acknowledged; treating it as this
+	// case cost the good records beside it, for ever.
 	Malformed
 
 	// Unsupported means the message was read perfectly well and this agent has

@@ -14,17 +14,23 @@ import (
 )
 
 // Batch is one Passing or Marker, ready to be made durable.
+//
+// Unreadable are the records in it that could not be read. They are part of
+// the batch, not left out of it: the acknowledgement covers the whole message,
+// so a sink must keep them as well, or acknowledge records it never stored.
 type Batch struct {
-	Location string // the SourceName off the wire, not anything configured
-	Function string // protocol.FuncPassing or protocol.FuncMarker
-	Records  []protocol.Record
+	Location   string // the SourceName off the wire, not anything configured
+	Function   string // protocol.FuncPassing or protocol.FuncMarker
+	Records    []protocol.Record
+	Unreadable []protocol.Unreadable
 }
 
 // Sink is handed every Passing and Marker that arrives.
 //
-// Returning nil is a promise that the batch is durable, and it is the only
-// thing that produces an acknowledgement. Nothing else in this package sends
-// one for a passing, so the promise cannot be made by accident.
+// Returning nil is a promise that the batch is durable — its unreadable records
+// included — and it is the only thing that produces an acknowledgement.
+// Nothing else in this package sends one for a passing, so the promise cannot
+// be made by accident.
 //
 // Returning an error is not a loss. Timing & Scoring holds up to ten
 // unacknowledged messages and then waits, so declining to answer stalls the
@@ -143,12 +149,23 @@ func (s *session) dispatch(ctx context.Context, m protocol.Message) bool {
 // store is the one place an acknowledgement for data is produced, and the
 // ordering in it is the whole program.
 func (s *session) store(ctx context.Context, m protocol.Message) bool {
-	recs, number, err := m.Records()
+	recs, unreadable, number, err := m.Records()
 	if err != nil {
 		return survivable(s.log, s.peer, err)
 	}
 
-	if err := s.sink(ctx, Batch{Location: m.Source, Function: m.Function, Records: recs}); err != nil {
+	// Logged here, where the message number is known, so the line can be
+	// matched to what Timing & Scoring shows. A warning, not an error: the
+	// record is not lost, it is stored with its raw text and counted with the
+	// quarantined events, but nothing will ever send it to the server.
+	for _, u := range unreadable {
+		s.log.Warn("a record could not be read; keeping it as it arrived, and it will not be sent",
+			"peer", s.peer, "location", m.Source, "function", m.Function,
+			"number", number, "record", u.Raw, "err", u.Err)
+	}
+
+	b := Batch{Location: m.Source, Function: m.Function, Records: recs, Unreadable: unreadable}
+	if err := s.sink(ctx, b); err != nil {
 		// No acknowledgement, deliberately. An acknowledgement says the data is
 		// on disk, and it is not. Silence is not a loss: the sender holds ten
 		// unacknowledged messages and then waits, so the passings stay with it
@@ -156,7 +173,7 @@ func (s *session) store(ctx context.Context, m protocol.Message) bool {
 		// may come back and because the peer has done nothing wrong.
 		s.log.Error("not acknowledging: these passings are not stored",
 			"peer", s.peer, "location", m.Source, "function", m.Function,
-			"records", len(recs), "err", err)
+			"records", len(recs)+len(unreadable), "err", err)
 		return true
 	}
 

@@ -31,8 +31,7 @@ func agentStore(t *testing.T, recs ...protocol.Record) *store.Store {
 	}
 	t.Cleanup(func() { s.Close() })
 	for i, r := range recs {
-		if _, err := s.Append(context.Background(), "10KM", protocol.FuncPassing,
-			[]protocol.Record{r}); err != nil {
+		if _, err := s.Append(context.Background(), "10KM", protocol.FuncPassing, []protocol.Record{r}, nil); err != nil {
 			t.Fatalf("Append %d: %v", i, err)
 		}
 		time.Sleep(time.Millisecond) // so the claim order is the append order

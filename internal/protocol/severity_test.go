@@ -116,7 +116,7 @@ func packageErrorPaths(t *testing.T) []errorPath {
 		if err != nil {
 			t.Fatalf("ParseMessage(%q): %v", raw, err)
 		}
-		_, _, err = m.Records()
+		_, _, _, err = m.Records()
 		return err
 	}
 	scannerErr := func(stream string) error {
@@ -153,7 +153,7 @@ func packageErrorPaths(t *testing.T) []errorPath {
 		{"passing, no data", recordsErr("10KM@Passing"), Malformed},
 		{"passing, no record", recordsErr("10KM@Passing@1016"), Malformed},
 		{"passing, empty number", recordsErr("10KM@Passing@c=1@"), Malformed},
-		{"passing, bad record", recordsErr("10KM@Passing@c=1|garbage@1016"), Malformed},
+		{"passing, a record where the number goes", recordsErr("10KM@Passing@c=1@c=2"), Malformed},
 
 		// A well-formed message this agent has nothing to do with.
 		{"records asked of the wrong function", recordsErr("Test@AckPing"), Unsupported},

@@ -261,7 +261,7 @@ func TestOpenUsesThePathExactlyAsWritten(t *testing.T) {
 				t.Fatalf("Open: %v", err)
 			}
 			rec := []protocol.Record{{"t": "13:11:30.904", "c": "0000041"}}
-			if _, err := s.Append(context.Background(), "10KM", protocol.FuncPassing, rec); err != nil {
+			if _, err := s.Append(context.Background(), "10KM", protocol.FuncPassing, rec, nil); err != nil {
 				s.Close()
 				t.Fatalf("Append: %v", err)
 			}

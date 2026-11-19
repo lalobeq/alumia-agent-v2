@@ -104,18 +104,22 @@ func TestDrillGarbage(t *testing.T) {
 // Garbage shaped like the protocol is the harder case: it frames, so it reaches
 // the parser rather than dying at the boundary. Each of these is a different
 // way to be wrong, and none may be answered or stored.
+//
+// Every one of them is a message that cannot be acknowledged at all. A Passing
+// with a usable number whose records cannot be read is not on this list: it is
+// kept and acknowledged, and TestDrillUnreadableRecordsAreKeptAndAcknowledged
+// holds it to that.
 func TestDrillStructuredNonsense(t *testing.T) {
 	sink, count := countingSink()
 	addr, _ := agent(t, sink)
 
 	nonsense := []string{
-		"@$",                       // empty message
-		"@@$",                      // empty source and function
-		"OnlyASource@$",            // no function
-		"10KM@Passing@$",           // a Passing with no records and no number
-		"10KM@Passing@c=1@$",       // a record but no message number
-		"10KM@Passing@||||@1016@$", // a record of nothing but separators
-		"10KM@Passing@c=1|c=2@1@$", // a duplicate key
+		"@$",                     // empty message
+		"@@$",                    // empty source and function
+		"OnlyASource@$",          // no function
+		"10KM@Passing@$",         // a Passing with no records and no number
+		"10KM@Passing@c=1@$",     // a record but no message number
+		"10KM@Passing@c=1@c=2@$", // the number left off: a record where it goes
 		strings.Repeat("@", 64) + "$",
 	}
 
@@ -128,6 +132,62 @@ func TestDrillStructuredNonsense(t *testing.T) {
 
 	if got := count(); got != 0 {
 		t.Errorf("the sink saw %d batches of structured nonsense", got)
+	}
+	stillServing(t, addr)
+}
+
+// A Passing or Marker with a usable number is acknowledged even when records in
+// it cannot be read, because they are kept: the sink is handed them, and must
+// store them with the rest. Refusing the message instead was a refusal for
+// ever, since the sender resends the same bytes, and the good records beside a
+// bad one were never stored.
+func TestDrillUnreadableRecordsAreKeptAndAcknowledged(t *testing.T) {
+	var mu sync.Mutex
+	var batches []Batch
+	sink := func(_ context.Context, b Batch) error {
+		mu.Lock()
+		batches = append(batches, b)
+		mu.Unlock()
+		return nil
+	}
+	addr, _ := agent(t, sink)
+
+	tests := []struct {
+		send, ack  string
+		readable   int
+		unreadable string
+	}{
+		{"10KM@Passing@||||@1016@$", "Test@AckPassing@1016@$", 0, "||||"},      // nothing but separators
+		{"10KM@Passing@c=1|c=2@1@$", "Test@AckPassing@1@$", 0, "c=1|c=2"},      // a duplicate key
+		{"10KM@Passing@c=1@c=2|x@c=3@7@$", "Test@AckPassing@7@$", 2, "c=2|x"},  // one bad among good
+		{"Start@Marker@n=Wave 1|2@8@$", "Test@AckMarker@8@$", 0, "n=Wave 1|2"}, // a typed "|"
+	}
+
+	e := dial(t, addr)
+	e.handshake()
+	for _, tc := range tests {
+		e.send(tc.send)
+		e.expect(tc.ack)
+	}
+	e.conn.Close()
+
+	// Copied out under the lock and released at once: stillServing below sends
+	// a Passing, and the sink would wait on a lock this test still held.
+	mu.Lock()
+	seen := append([]Batch(nil), batches...)
+	mu.Unlock()
+
+	if len(seen) != len(tests) {
+		t.Fatalf("the sink saw %d batches, want %d", len(seen), len(tests))
+	}
+	for i, tc := range tests {
+		b := seen[i]
+		if len(b.Records) != tc.readable {
+			t.Errorf("%q: %d readable records, want %d", tc.send, len(b.Records), tc.readable)
+		}
+		if len(b.Unreadable) != 1 || b.Unreadable[0].Raw != tc.unreadable {
+			t.Errorf("%q: unreadable %v, want only %q", tc.send, b.Unreadable, tc.unreadable)
+		}
 	}
 	stillServing(t, addr)
 }

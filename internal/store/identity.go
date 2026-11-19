@@ -44,6 +44,26 @@ func EventID(location, function string, r protocol.Record) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// UnreadableID is the identity of a record that could not be read, derived from
+// its raw text as EventID is from a readable record's fields, and for the same
+// reason: the sender resends the message unchanged, and the resend must land
+// on the same row.
+//
+// It must never equal an EventID. If it could, an unreadable record could be
+// taken for a readable one already held, or the reverse, and the second would
+// be dropped as a duplicate. The number of fields keeps them apart: this hashes
+// three, and EventID always an even number — location, function, then a key
+// and a value for each pair. writeField puts each field's length in front, so a
+// stream of fields can be read back only one way, and three fields can never
+// produce the same bytes as an even number of them.
+func UnreadableID(location, function, raw string) string {
+	h := sha256.New()
+	writeField(h, location)
+	writeField(h, function)
+	writeField(h, raw)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // writeField length-prefixes before writing, so the encoding cannot be
 // ambiguous.
 //

@@ -324,8 +324,7 @@ func TestReplayAfterACrashDoesNotDuplicate(t *testing.T) {
 
 	ctx := context.Background()
 	for i := range len(before) {
-		if _, err := s.Append(ctx, "crash", protocol.FuncPassing,
-			[]protocol.Record{crashEvent(i)}); err != nil {
+		if _, err := s.Append(ctx, "crash", protocol.FuncPassing, []protocol.Record{crashEvent(i)}, nil); err != nil {
 			t.Fatalf("replaying event %d: %v", i, err)
 		}
 	}

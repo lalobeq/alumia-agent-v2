@@ -133,7 +133,7 @@ func TestGarbageIsSomethingTheCodecActuallyRejects(t *testing.T) {
 	}
 	parsed, err := protocol.ParseMessage(sc.Text())
 	if err == nil {
-		if _, _, err = parsed.Records(); err == nil {
+		if _, _, _, err = parsed.Records(); err == nil {
 			t.Errorf("the codec accepted %q as a valid Passing", msg)
 		}
 	}

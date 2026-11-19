@@ -304,6 +304,10 @@ footer a { color: var(--ink-2); }
         cada carrera. <a href="#time">Detalles.</a></li>
     <li><b>No dependa del orden.</b> Los eventos pueden llegar tarde, repetidos o en otro
         orden.</li>
+    <li><b>Un registro que el agente no puede leer no se envía.</b> Se queda en el PC de
+        cronometraje con su texto tal como llegó, y el contador <code>quarantined</code> del
+        informe de estado lo incluye. Los demás registros del mismo mensaje se envían como
+        siempre.</li>
     <li><b>Implemente también <code>GET …/ids</code>.</b> Después de la carrera, el operador lo usa
         para comprobar que no falta ningún evento. <a href="#reconcile">Detalles.</a></li>
   </ul>

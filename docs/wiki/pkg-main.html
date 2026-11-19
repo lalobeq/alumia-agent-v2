@@ -171,7 +171,7 @@
   <div class="api">
     <span class="sig">func <b>assemble</b>(cfg config.Config, log *slog.Logger) (*relay, error)</span>
     <span class="sig">func (r *relay) <b>Run</b>(ctx context.Context) error</span>
-    <span class="sig">func <b>sink</b>(st *store.Store, wake chan struct{}) listener.Sink</span>
+    <span class="sig">func <b>sink</b>(st *store.Store, h *health, wake chan struct{}) listener.Sink</span>
     <p class="role">Sockets on one side, the <a href="pkg-store.html">outbox</a> in the middle, the
       web server on the other. No new behaviour: every part was built and tested on its own, and
       this is only what joins them.</p>
@@ -179,15 +179,22 @@
 
   <div class="callout rule">
     <span class="label">One <code>return err</code> is the whole program</span>
-    <pre><code>if err := st.Append(ctx, b.Location, b.Function, b.Records); err != nil {
+    <pre><code>inserted, err := st.Append(ctx, b.Location, b.Function, b.Records, b.Unreadable)
+if err != nil {
 	return err
 }
+h.deduplicated(len(b.Records) + len(b.Unreadable) - inserted)
 upload.Wake(wake)</code></pre>
     <p>
       The <a href="pkg-listener.html">listener</a> acknowledges a Passing if and only if this
       returns nil. Swallow the error &mdash; write <code>_ = st.Append(...)</code> &mdash; and the
       code compiles, every other test still passes, and the agent acknowledges every passing while
       storing none. Timing &amp; Scoring then discards them, and they are gone.
+    </p>
+    <p>
+      The same is true of <code>b.Unreadable</code>, the records in the message that could not be
+      read. Pass <code>nil</code> there instead and it compiles, and the listener acknowledges a
+      message whose unreadable records were never stored. A test now fails if it does.
     </p>
     <p>
       It is a named function rather than a closure written inline at the <code>Bind</code> call for

@@ -328,8 +328,14 @@ CREATE INDEX events_undelivered
   <h2>Identity</h2>
   <div class="api">
     <span class="sig">func <b>EventID</b>(location, function string, r protocol.Record) string</span>
+    <span class="sig">func <b>UnreadableID</b>(location, function, raw string) string</span>
     <p class="role">An event is named by what it says, not by when it arrived. SHA-256 over the
       location, the function and the record&rsquo;s pairs, hex encoded.</p>
+    <p class="role"><code>UnreadableID</code> names a record that could not be read the same way,
+      from its raw text, so the sender&rsquo;s resend lands on the same row. It can never equal an
+      <code>EventID</code>: it hashes three fields and <code>EventID</code> always an even number,
+      and since every field is written with its length first, the bytes can be read back only one
+      way.</p>
   </div>
 
   <div class="callout rule">
@@ -396,7 +402,7 @@ CREATE INDEX events_undelivered
 <section>
   <h2>Append</h2>
   <div class="api">
-    <span class="sig">func (s *Store) <b>Append</b>(ctx context.Context, location, function string, recs []protocol.Record) (int, error)</span>
+    <span class="sig">func (s *Store) <b>Append</b>(ctx context.Context, location, function string, recs []protocol.Record, unreadable []protocol.Unreadable) (int, error)</span>
     <span class="sig">func (s *Store) <b>Count</b>(ctx context.Context) (int, error)</span>
     <p class="role">Writes a batch and returns nil only once every record in it is committed.
       The count is how many records were new. The rest were already held, which is not an error:
@@ -404,6 +410,14 @@ CREATE INDEX events_undelivered
       transaction, because one connection per source appends at once, and comparing
       <code>Count</code> before and after would credit another connection&rsquo;s records to this
       batch.</p>
+    <p class="role"><code>unreadable</code> are the records in the same message that could not be
+      read. They go in the same transaction, as events quarantined from the moment they arrive:
+      the raw text in <code>record</code>, and a reason beginning <code>unreadable when
+      received:</code>. So the message can be acknowledged with everything it carried on disk,
+      and they are never claimed, never sent and never pruned, and counted with the other
+      quarantined events. For these rows only, <code>record</code> is not
+      <code>key=value</code> pairs; the uploader quarantines anything it cannot parse, so a
+      <code>Release</code> would only see one quarantined again.</p>
     <p class="role">It takes the parts rather than a <code>listener.Batch</code> so this package
       does not import the listener: the dependency would run the wrong way, since sockets are
       built on storage and not the reverse. Both know <code>protocol</code>, and
@@ -533,7 +547,9 @@ CREATE INDEX events_undelivered
     <span class="sig">func (s *Store) <b>Quarantined</b>(ctx context.Context) (int, error)</span>
     <p class="role">Takes an event out of the queue without taking it out of the database, for an
       event that can never be delivered — a record that will not parse, or one the server refuses
-      on its own. The <a href="pkg-upload.html">uploader</a> decides when.</p>
+      on its own. The <a href="pkg-upload.html">uploader</a> decides when, except for a record
+      that could not be read when it arrived: <code>Append</code> stores that one already
+      quarantined.</p>
   </div>
 
   <div class="callout rule">

@@ -30,6 +30,16 @@ const Version2 = "Version2.1"
 // checked once for all three rather than quoted.
 const structural = fieldSep + pairSep + "$"
 
+// Unreadable is a record inside a Passing or Marker that ParseRecord refused.
+//
+// It is handed on rather than dropped. The message around it is still
+// acknowledged once everything in it is stored, so after that the sender has
+// forgotten it, and this is the only copy: the store keeps Raw as it arrived.
+type Unreadable struct {
+	Raw string // the record exactly as it arrived, between its two separators
+	Err error  // why ParseRecord refused it
+}
+
 // Records splits a Passing or Marker into its records and the message number
 // that acknowledges it. Those two functions share a shape the rest do not:
 //
@@ -38,36 +48,54 @@ const structural = fieldSep + pairSep + "$"
 // The number is returned as it arrived and is never converted. It identifies
 // the message to the sender, so "007" and "7" are not interchangeable, and
 // nothing here needs its value — only its bytes, to hand back.
-func (m Message) Records() ([]Record, string, error) {
+//
+// A record that cannot be read does not cost the message. It is returned in
+// unreadable, the rest in recs, in the order they arrived. Failing the whole
+// message instead meant the 99 good records beside one bad one were never
+// stored, and since the sender resends the same bytes, never would be: the
+// same refusal every 20 seconds, for ever. A Marker's name is typed by an
+// operator, and the format has no way to escape a "|" or an "=" in it.
+//
+// err is only for a message that cannot be acknowledged at all: the wrong
+// function, no records, or no usable message number. A last field containing
+// "=" is a record sitting where the number goes, because the sender left the
+// number off; taking it as the number acknowledged a message whose last record
+// was never stored.
+func (m Message) Records() (recs []Record, unreadable []Unreadable, number string, err error) {
 	// Unsupported rather than malformed: an AckPing is valid V2, perfectly
 	// readable, and simply not a thing records can be taken out of. Calling it
 	// malformed would put a well-formed message in the category that means the
 	// sender got it wrong.
 	if m.Function != FuncPassing && m.Function != FuncMarker {
-		return nil, "", fmt.Errorf("%w: %q carries no records and no message number",
+		return nil, nil, "", fmt.Errorf("%w: %q carries no records and no message number",
 			ErrUnsupported, m.Function)
 	}
 	if len(m.Data) < 2 {
-		return nil, "", fmt.Errorf("%w: %s needs at least one record and a message number, got %d data fields",
+		return nil, nil, "", fmt.Errorf("%w: %s needs at least one record and a message number, got %d data fields",
 			ErrMalformed, m.Function, len(m.Data))
 	}
 
-	number := m.Data[len(m.Data)-1]
+	number = m.Data[len(m.Data)-1]
 	if number == "" {
-		return nil, "", fmt.Errorf("%w: %s has an empty message number, so nothing could acknowledge it",
+		return nil, nil, "", fmt.Errorf("%w: %s has an empty message number, so nothing could acknowledge it",
 			ErrMalformed, m.Function)
+	}
+	if strings.Contains(number, kvSep) {
+		return nil, nil, "", fmt.Errorf("%w: %s ends with %q where its message number goes, which is a "+
+			"record, not a number", ErrMalformed, m.Function, excerpt(number))
 	}
 
 	fields := m.Data[:len(m.Data)-1]
-	recs := make([]Record, 0, len(fields))
-	for i, f := range fields {
+	recs = make([]Record, 0, len(fields))
+	for _, f := range fields {
 		r, err := ParseRecord(f)
 		if err != nil {
-			return nil, "", fmt.Errorf("record %d of %d: %w", i+1, len(fields), err)
+			unreadable = append(unreadable, Unreadable{Raw: f, Err: err})
+			continue
 		}
 		recs = append(recs, r)
 	}
-	return recs, number, nil
+	return recs, unreadable, number, nil
 }
 
 // Encoder writes the agent to Timing & Scoring direction. It holds the name

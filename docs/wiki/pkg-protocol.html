@@ -289,10 +289,22 @@
   </div>
 
   <div class="api">
-    <span class="sig">func (m Message) <b>Records</b>() ([]Record, string, error)</span>
+    <span class="sig">type <b>Unreadable</b> struct { Raw string; Err error }</span>
+    <span class="sig">func (m Message) <b>Records</b>() (recs []Record, unreadable []Unreadable, number string, err error)</span>
     <p class="role">Splits a <code>Passing</code> or <code>Marker</code> — the two functions shaped
       as records followed by a message number — into its records and that number. Called on any
       other function it returns an error rather than a plausible answer.</p>
+    <p class="role"><b>A record that cannot be read does not cost the message.</b> It comes back in
+      <code>unreadable</code>, with its text exactly as it arrived and the reason, and the rest in
+      <code>recs</code>. Failing the whole message instead meant the good records beside one bad
+      one were never stored: the sender resends the same bytes, so the same refusal came every
+      20 seconds, for ever. A Marker&rsquo;s name is typed by an operator, and the format has no
+      way to escape a <code>|</code> in it.</p>
+    <p class="role"><code>err</code> is only for a message that cannot be acknowledged at all: the
+      wrong function, no records, or no usable number. A last field containing <code>=</code> is
+      refused as the number: it is a record, sitting where the number goes because the sender left
+      the number off. Taken as the number, it was acknowledged, and that record was never
+      stored.</p>
   </div>
 
   <div class="callout trap">

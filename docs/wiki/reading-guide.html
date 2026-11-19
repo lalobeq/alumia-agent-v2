@@ -149,7 +149,7 @@
   </div>
 
   <div class="api">
-    <span class="sig">internal/store/append.go — func (s *Store) <b>Append</b>(ctx, location, function string, recs []protocol.Record) error</span>
+    <span class="sig">internal/store/append.go — func (s *Store) <b>Append</b>(ctx context.Context, location, function string, recs []protocol.Record, unreadable []protocol.Unreadable) (int, error)</span>
     <p class="role"><b>Where "durable" becomes true.</b> It uses one transaction for the whole
       batch, so a half-written batch cannot exist. When this function returns nil, that is the fact
       that the acknowledgement reports.</p>

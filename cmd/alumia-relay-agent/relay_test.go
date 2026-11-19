@@ -456,11 +456,11 @@ func TestPruneRunsAtStartupAndDeletesOnlyDeliveredEvents(t *testing.T) {
 
 	ctx := context.Background()
 	rec := protocol.Record{"c": "0000041", "t": "13:11:30.904"}
-	if _, err := r.store.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{rec}); err != nil {
+	if _, err := r.store.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{rec}, nil); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 	undelivered := protocol.Record{"c": "0000099", "t": "13:12:30.904"}
-	if _, err := r.store.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{undelivered}); err != nil {
+	if _, err := r.store.Append(ctx, "10KM", protocol.FuncPassing, []protocol.Record{undelivered}, nil); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 	if err := r.store.MarkDelivered(ctx, []string{store.EventID("10KM", protocol.FuncPassing, rec)}); err != nil {
@@ -750,6 +750,47 @@ func TestTheRotationSettingsAreCarried(t *testing.T) {
 	// the last race that mattered, and size and count already bound it.
 	if rotating.MaxAge != 0 {
 		t.Errorf("MaxAge is %d; logs would be deleted by age", rotating.MaxAge)
+	}
+}
+
+// The acknowledgement that follows a nil from the sink covers the whole
+// message, so the sink must store the records in it that could not be read as
+// well as the rest. Passing them nil instead compiles, and every other test
+// stays green, while the listener acknowledges records that are not on disk.
+func TestTheSinkStoresTheUnreadableRecordsToo(t *testing.T) {
+	web, _ := webServer(t, http.StatusOK)
+	cfg := testConfig(t, web.URL)
+	cfg.Status.Listen = "127.0.0.1:0"
+
+	r, err := assemble(cfg, quietLog())
+	if err != nil {
+		t.Fatalf("assemble: %v", err)
+	}
+	defer r.store.Close()
+
+	into := sink(r.store, newHealth(), upload.NewWake())
+	batch := listener.Batch{
+		Location:   "5KM",
+		Function:   protocol.FuncPassing,
+		Records:    []protocol.Record{{"c": "0000041", "t": "13:11:30.904"}},
+		Unreadable: []protocol.Unreadable{{Raw: "c=0000042|garbage"}},
+	}
+	ctx := context.Background()
+	if err := into(ctx, batch); err != nil {
+		t.Fatalf("sink: %v", err)
+	}
+
+	total, err := r.store.Count(ctx)
+	if err != nil {
+		t.Fatalf("Count: %v", err)
+	}
+	quarantined, err := r.store.Quarantined(ctx)
+	if err != nil {
+		t.Fatalf("Quarantined: %v", err)
+	}
+	if total != 2 || quarantined != 1 {
+		t.Errorf("stored %d with %d quarantined, want 2 with 1: the unreadable record "+
+			"was not kept, and the message would be acknowledged anyway", total, quarantined)
 	}
 }
 

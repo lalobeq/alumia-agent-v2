@@ -24,6 +24,17 @@ INSERT INTO events (id, location, function, record, received_at)
 VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(id) DO NOTHING`
 
+// insertUnreadable stores a record that could not be read, quarantined from
+// the moment it arrived: never claimed, never sent, never pruned, and counted
+// on the status page with the other quarantined events. Its record column holds
+// the raw text, which is the one place that column is not canonical key=value
+// pairs; the uploader already quarantines anything it cannot parse, so a
+// Release that put one back in the queue would only see it quarantined again.
+const insertUnreadable = `
+INSERT INTO events (id, location, function, record, received_at, quarantined_at, quarantine_reason)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO NOTHING`
+
 // Append writes a batch of records and returns nil only once every one of them
 // is committed.
 //
@@ -38,7 +49,15 @@ ON CONFLICT(id) DO NOTHING`
 // import the listener. The dependency would run the wrong way: sockets are
 // built on storage, not the other way about. Both packages know protocol, and
 // main writes the adapter between them.
-// The returned count is how many records were new. The rest were already held,
+//
+// unreadable are the records in the same message that could not be read. They
+// are written in the same transaction, quarantined, with their raw text, so
+// that the message can be acknowledged with everything it carried on disk.
+// Without them the choice was between refusing the whole message for one bad
+// record, which the sender then resent unchanged for ever, and acknowledging
+// records that were never stored.
+//
+// The returned count is how many records were new, of both kinds. The rest were already held,
 // which is not an error and not a loss: an event is named by its content, so
 // the same passing arriving twice is the same row, and "already there" is the
 // answer that makes a resend safe.
@@ -48,8 +67,8 @@ ON CONFLICT(id) DO NOTHING`
 // they append concurrently, so a before-and-after comparison would attribute
 // another connection's inserts to this batch — a number that is wrong only
 // under load, which is when it would be read.
-func (s *Store) Append(ctx context.Context, location, function string, recs []protocol.Record) (int, error) {
-	if len(recs) == 0 {
+func (s *Store) Append(ctx context.Context, location, function string, recs []protocol.Record, unreadable []protocol.Unreadable) (int, error) {
+	if len(recs)+len(unreadable) == 0 {
 		return 0, nil
 	}
 
@@ -88,8 +107,24 @@ func (s *Store) Append(ctx context.Context, location, function string, recs []pr
 		}
 	}
 
+	for i, u := range unreadable {
+		reason := "unreadable when received: "
+		if u.Err != nil {
+			reason += u.Err.Error()
+		}
+		res, err := tx.ExecContext(ctx, insertUnreadable,
+			UnreadableID(location, function, u.Raw), location, function, u.Raw,
+			received, received, truncate(reason, maxReason))
+		if err != nil {
+			return 0, fmt.Errorf("store: writing unreadable record %d of %d: %w", i+1, len(unreadable), err)
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			inserted += int(n)
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("store: committing %d records: %w", len(recs), err)
+		return 0, fmt.Errorf("store: committing %d records: %w", len(recs)+len(unreadable), err)
 	}
 	// Zero only after a successful commit, because a rollback returns above.
 	return inserted, nil

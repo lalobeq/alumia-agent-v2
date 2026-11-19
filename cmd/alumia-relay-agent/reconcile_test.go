@@ -103,8 +103,7 @@ func outboxWith(t *testing.T, n int, endpoint string) (config.Config, []string) 
 	ids := make([]string, n)
 	for i := range n {
 		rec := protocol.Record{"c": strings.Repeat("0", 6) + string(rune('1'+i)), "t": "13:11:30.904"}
-		if _, err := st.Append(context.Background(), "10KM", protocol.FuncPassing,
-			[]protocol.Record{rec}); err != nil {
+		if _, err := st.Append(context.Background(), "10KM", protocol.FuncPassing, []protocol.Record{rec}, nil); err != nil {
 			t.Fatalf("Append: %v", err)
 		}
 		ids[i] = store.EventID("10KM", protocol.FuncPassing, rec)

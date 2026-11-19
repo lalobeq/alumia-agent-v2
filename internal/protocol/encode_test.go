@@ -1,6 +1,8 @@
 package protocol
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -146,9 +148,12 @@ func TestMessageRecords(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseMessage: %v", err)
 	}
-	recs, number, err := m.Records()
+	recs, unreadable, number, err := m.Records()
 	if err != nil {
 		t.Fatalf("Records: %v", err)
+	}
+	if len(unreadable) != 0 {
+		t.Errorf("%d records came back unreadable, want none: %v", len(unreadable), unreadable)
 	}
 	if len(recs) != 2 {
 		t.Fatalf("got %d records, want 2", len(recs))
@@ -177,7 +182,9 @@ func TestMessageRecordsRejections(t *testing.T) {
 		{"a Passing with no data at all", "10KM@Passing", Malformed},
 		{"a Passing with a number but no record", "10KM@Passing@1016", Malformed},
 		{"a Passing with an empty message number", "10KM@Passing@c=1@", Malformed},
-		{"a Passing whose record is malformed", "10KM@Passing@c=1|garbage@1016", Malformed},
+		// The number left off, so the last record sits where it goes. Taken as
+		// the number, it was acknowledged and that record was never stored.
+		{"a Passing whose last field is a record, not a number", "10KM@Passing@c=0000041@c=0000039", Malformed},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -185,7 +192,7 @@ func TestMessageRecordsRejections(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParseMessage(%q): %v", tc.in, err)
 			}
-			_, _, err = m.Records()
+			_, _, _, err = m.Records()
 			if err == nil {
 				t.Fatalf("Records() = nil error, want %v", tc.want)
 			}
@@ -212,7 +219,7 @@ func TestAcknowledgeTheVendorsExamples(t *testing.T) {
 		if m.Function != FuncPassing && m.Function != FuncMarker {
 			continue
 		}
-		_, number, err := m.Records()
+		_, _, number, err := m.Records()
 		if err != nil {
 			t.Fatalf("Records(%q): %v", raw, err)
 		}
@@ -236,5 +243,63 @@ func TestAcknowledgeTheVendorsExamples(t *testing.T) {
 	}
 	if checked != 2 {
 		t.Fatalf("checked %d acknowledgements, want 2 (one Passing, one Marker)", checked)
+	}
+}
+
+// One record that cannot be read must not cost the records beside it. The
+// sender resends the same bytes, so a message refused for one bad record was
+// refused the same way every 20 seconds, and the good records in it were never
+// stored. The bad one comes back separately, with its text exactly as it
+// arrived, so that it can be stored too and the message acknowledged.
+//
+// The second case is a Marker an operator could type: the format has no way to
+// escape a "|" in a name, so "Wave 1|2" splits into "n=Wave 1" and "2".
+func TestAnUnreadableRecordDoesNotCostTheMessage(t *testing.T) {
+	tests := []struct {
+		name     string
+		in       string
+		readable []string // the c or n of each readable record, in order
+		raw      []string // each unreadable record, exactly as sent
+	}{
+		{"one bad record between good ones",
+			"10KM@Passing@c=0000041@c=0000042|garbage@c=0000043@1016",
+			[]string{"0000041", "0000043"}, []string{"c=0000042|garbage"}},
+		{"a Marker whose typed name has a separator in it",
+			"Start@Marker@n=Wave 1|2|t=09:00:00.000@1017",
+			nil, []string{"n=Wave 1|2|t=09:00:00.000"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := ParseMessage(tc.in)
+			if err != nil {
+				t.Fatalf("ParseMessage: %v", err)
+			}
+			recs, unreadable, number, err := m.Records()
+			if err != nil {
+				t.Fatalf("Records: %v — one bad record cost the whole message", err)
+			}
+			if number == "" {
+				t.Errorf("no message number, so nothing could acknowledge it")
+			}
+
+			var got []string
+			for _, r := range recs {
+				got = append(got, r["c"]+r["n"])
+			}
+			if !slices.Equal(got, tc.readable) {
+				t.Errorf("readable records %v, want %v", got, tc.readable)
+			}
+
+			var raws []string
+			for _, u := range unreadable {
+				raws = append(raws, u.Raw)
+				if !errors.Is(u.Err, ErrMalformed) {
+					t.Errorf("unreadable %q carries %v, want ErrMalformed", u.Raw, u.Err)
+				}
+			}
+			if !slices.Equal(raws, tc.raw) {
+				t.Errorf("unreadable records %q, want %q", raws, tc.raw)
+			}
+		})
 	}
 }

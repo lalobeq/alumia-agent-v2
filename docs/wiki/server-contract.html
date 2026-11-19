@@ -81,6 +81,9 @@
     <li><b>The crossing time has no timezone.</b> The server must know the timezone of each race.
         <a href="#time">Details.</a></li>
     <li><b>Do not rely on order.</b> Events can arrive late, repeated or out of order.</li>
+    <li><b>A record the agent cannot read is not sent.</b> It stays on the timing PC with its
+        text as it arrived, and the status report&rsquo;s <code>quarantined</code> count includes
+        it. The other records in the same message are sent as usual.</li>
     <li><b>Also implement <code>GET …/ids</code>.</b> After the race, the operator uses it to check
         that no event is missing. <a href="#reconcile">Details.</a></li>
   </ul>

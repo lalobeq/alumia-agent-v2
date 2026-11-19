@@ -1258,6 +1258,41 @@
       <span class="stamp">19 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>A record that cannot be read is stored, quarantined, with its message, and the message is acknowledged</h3>
+      <p>
+        One record that would not parse cost the whole Passing or Marker: not stored, not
+        acknowledged. Timing &amp; Scoring resends the same bytes, so the same refusal came every
+        20 seconds for ever, the 99 good records beside the bad one were never stored, and the
+        message held one of the ten slots the sender allows. The status page showed nothing.
+        Found by the verifier on the listener; a Marker name with a typed <code>|</code> was
+        enough.
+      </p>
+      <p>
+        <b>Kept, not skipped.</b> The reference skips the bad record, logs it, and acknowledges
+        the rest, so the record exists only in a log. Here <code>Records</code> returns it apart,
+        the listener hands it to the sink with the rest, and <code>Append</code> stores it in the
+        same transaction, so the acknowledgement still covers only what is on disk.
+      </p>
+      <p>
+        <b>In the quarantine columns, not a table of its own.</b> Stored already quarantined, it
+        is never claimed or sent, never pruned, left out of reconciliation, and counted on the
+        status page, all through machinery that already existed, with no migration. The cost is
+        that <code>record</code> holds raw text for these rows; the uploader already quarantines
+        anything it cannot parse. Its identity hashes the raw text, so a resend lands on the same
+        row, in three fields where <code>EventID</code> hashes an even number, so the two can
+        never be equal.
+      </p>
+      <p>
+        <b>And a record is never taken as the message number.</b> The number was the last field,
+        unchecked, so a message sent without one was acknowledged under its last record, which was
+        not stored. A last field containing <code>=</code> is now refused. Digits only was
+        considered and rejected: nothing available confirms numbers are always digits, and being
+        wrong would refuse every message.
+      </p>
+      <span class="stamp">19 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -3086,6 +3121,35 @@
           re-measured at 89.0%; &ldquo;nothing imports the store yet&rdquo; became what imports
           it; the note that the crash test runs only on a Mac is gone. The reading guide&rsquo;s
           line count for the store went from 809 to 979.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Ran the verifier on <code>internal/listener</code>. It found no acknowledgement sent
+          before the sink succeeded, after it failed, or to the wrong connection. It reported a
+          message lost for ever over one unreadable record, an acknowledgement for a record taken
+          as the message number, an ERROR per buffered passing on every stop, a byte-at-a-time
+          peer the idle watchdog never cuts, and two wiki claims stronger than the code.
+          <br><br>
+          Fixed the first two together (see Decisions). Each part was then removed in turn and a
+          test failed every time: <code>main</code>&rsquo;s adapter passing <code>nil</code>, the
+          one bad record failing the message again, a record taken as the number again, and the
+          store skipping the unreadable records. Two listener tests encoded the old rule and were
+          rewritten; a drill&rsquo;s list of nonsense lost two entries that are now kept and
+          acknowledged, and gained the number case. A first version of the new drill held its lock
+          into the final check, so the sink could not run and the check timed out; the test, not
+          the code.
+          <br><br>
+          <code>UnreadableID</code> first opened with a tag. Removed: three fields against
+          <code>EventID</code>&rsquo;s even number already keeps them apart, and the tag made four,
+          leaving only &ldquo;no location contains <code>@</code>&rdquo; between them.
+          <code>pkg-main.html</code> had been giving <code>sink</code> without its
+          <code>health</code> parameter, from before today; corrected with the rest.
+          <br><br>
+          Seen in passing, not fixed: <code>TestNetworkFailuresAreRetried</code> in
+          <code>upload</code> failed once while every package ran at once. It closes a server and
+          expects its port to stay silent, and another test can be given that port.
         </td>
       </tr>
     </tbody>
