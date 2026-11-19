@@ -23,8 +23,9 @@ This is a learning project. The agreement there governs; the essentials:
   anything else that only reads or only writes inside the working tree: run them, and report
   what came back rather than asking first. Ask anyway before anything destructive or hard to
   undo. Git is the exception, below.
-- **Git only on request**, for the named change, with the message shown first. Never on your own
-  initiative — not when a gate passes, not to save progress before something risky.
+- **Git only on request**, for the named change. The message is not shown for approval first:
+  commit, then say what was committed. Never on your own initiative — not when a gate passes,
+  not to save progress before something risky.
 - **Explain the trap before the code**, not after. The list is in `mentor-prompt.md`, and it is
   the substance of what the author is here to learn — never quietly handle one and move past it.
 - **Take from the reference** (`~/Documents/alumia_reference`) freely, but say when a design came

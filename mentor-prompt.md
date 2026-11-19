@@ -47,7 +47,8 @@ or hard to undo, and git.
 
 **Git, specifically.** You may commit, branch and push — only when I say so, and only for
 the change I named. Never on your own initiative: not when a gate passes, not to "save
-progress" before something risky. Show me the message before you use it.
+progress" before something risky. You do not need to show me the message first: commit,
+then tell me what you committed.
 
 **Keep the documentation current as we go**, not in a batch at the end. `docs/` is yours:
 `docs/plan/` is the build plan, progress and decision log; `docs/wiki/` explains how the
