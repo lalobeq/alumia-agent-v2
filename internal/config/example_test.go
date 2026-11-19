@@ -41,7 +41,13 @@ func TestExampleIsDeliberatelyIncomplete(t *testing.T) {
 }
 
 // A commented-out setting: "# retry_max = \"60s\"" but not a line of prose.
-var commentedSetting = regexp.MustCompile(`(?m)^# (\[\[source\]\]|[a-z_]+ = .*)$`)
+//
+// The optional \r before the end of the line is for Windows, where git checks
+// the example out with \r\n line endings. Without it "# [[source]]" did not
+// match, because the line ends "]]\r", so the table stayed commented out and
+// its settings landed under the one before. The \r is kept rather than
+// dropped, so on Windows the loader is also shown to read a \r\n file.
+var commentedSetting = regexp.MustCompile(`(?m)^# (\[\[source\]\]|[a-z_]+ = [^\r\n]*)(\r?)$`)
 
 func TestEveryCommentedSettingInTheExampleIsARealKey(t *testing.T) {
 	// Rename a key in this package and the example goes on naming the old one.
@@ -55,7 +61,7 @@ func TestEveryCommentedSettingInTheExampleIsARealKey(t *testing.T) {
 		t.Fatalf("reading the example: %v", err)
 	}
 
-	filled := commentedSetting.ReplaceAll(raw, []byte("${1}"))
+	filled := commentedSetting.ReplaceAll(raw, []byte("${1}${2}"))
 
 	// Without this the test would pass on a file whose format had changed
 	// enough that nothing was uncommented at all, which proves nothing.
