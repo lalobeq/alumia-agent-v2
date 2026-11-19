@@ -290,7 +290,7 @@
   <ol class="steps">
     <li><b>store.go</b> — start with the <code>pragmas</code> and <code>migrations</code> slices at
         the top. They are the durability argument, in about forty lines. Then read
-        <code>Open</code>, <code>dsn</code>, <code>migrate</code> and <code>climb</code>. The migration ladder uses
+        <code>Open</code>, <code>dsn</code>, <code>checkWritable</code>, <code>migrate</code> and <code>climb</code>. The migration ladder uses
         <code>PRAGMA user_version</code> as its key. The comments explain why
         <code>CREATE TABLE IF NOT EXISTS</code> is not a migration.</li>
     <li><b>identity.go</b> — <code>EventID</code>. It is short, and it is the decision in the

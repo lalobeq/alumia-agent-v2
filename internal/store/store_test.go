@@ -214,9 +214,17 @@ func TestOpenFailsOnAFileThatIsNotADatabase(t *testing.T) {
 		t.Fatalf("writing the impostor: %v", err)
 	}
 
-	if s, err := Open(path); err == nil {
+	s, err := Open(path)
+	if err == nil {
 		s.Close()
 		t.Fatal("Open succeeded on a file that is not a database")
+	}
+	// This fails where a read-only outbox does, at the start of the write
+	// check, so it also pins that the read-only hint is given only for
+	// SQLite's read-only code. Told to check permissions, the operator would
+	// look in the wrong place.
+	if strings.Contains(err.Error(), "can be read but not written") {
+		t.Errorf("a file that is not a database was reported as read-only: %v", err)
 	}
 }
 
@@ -294,6 +302,95 @@ func TestOpenUsesThePathExactlyAsWritten(t *testing.T) {
 				t.Errorf("the file at the path holds %d events, want the 1 just stored", n)
 			}
 		})
+	}
+}
+
+// Asked to open a file for reading and writing, SQLite opens it for reading
+// only, without an error, when the system forbids writing it. Open must find
+// that out itself: otherwise the agent starts, binds its ports, and refuses
+// every passing at the first Append.
+//
+// On Windows, os.Chmod sets or clears the read-only attribute, which is how a
+// file copied off a USB stick or restored from a backup can arrive, so this
+// covers that case there too.
+//
+// The second case is what an operator meets after following the first
+// message. The refused Open left -wal and -shm files beside the outbox, and
+// SQLite made them read-only like the outbox. Making only the outbox writable
+// again is not enough, and the message must still say what to check.
+func TestOpenRefusesAnOutboxItCannotWrite(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write a read-only file, so there is nothing to refuse")
+	}
+
+	t.Run("the outbox file", func(t *testing.T) {
+		path := readOnlyOutbox(t)
+		refusedSayingWhy(t, path)
+	})
+
+	t.Run("the -wal and -shm files a refused Open leaves", func(t *testing.T) {
+		path := readOnlyOutbox(t)
+		if s, err := Open(path); err == nil {
+			s.Close()
+			t.Fatal("Open succeeded on an outbox it cannot write")
+		}
+		for _, suffix := range []string{"-wal", "-shm"} {
+			if _, err := os.Stat(path + suffix); err != nil {
+				t.Skipf("the refused Open left no %s file on this system", suffix)
+			}
+			// Explicit, in case this system does not give them the outbox's
+			// permissions by itself.
+			if err := os.Chmod(path+suffix, 0o444); err != nil {
+				t.Fatalf("making %s read-only: %v", suffix, err)
+			}
+		}
+		// The operator fixes the file the first message named, and only that.
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatalf("making the outbox writable again: %v", err)
+		}
+		refusedSayingWhy(t, path)
+	})
+}
+
+// readOnlyOutbox creates an outbox, closes it, and makes the file read-only.
+// Every permission is restored before the folder is removed, because Windows
+// cannot delete a read-only file: the cleanup is registered after t.TempDir,
+// so it runs first.
+func readOnlyOutbox(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "alumia.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("creating the outbox: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			os.Chmod(path+suffix, 0o644)
+		}
+	})
+	if err := os.Chmod(path, 0o444); err != nil {
+		t.Fatalf("making the outbox read-only: %v", err)
+	}
+	return path
+}
+
+// refusedSayingWhy opens path, and fails the test unless Open refuses it with
+// a message that says the outbox cannot be written and names the files to
+// check.
+func refusedSayingWhy(t *testing.T, path string) {
+	t.Helper()
+	s, err := Open(path)
+	if err == nil {
+		s.Close()
+		t.Fatal("Open succeeded on an outbox it cannot write")
+	}
+	for _, want := range []string{"can be read but not written", "-wal and -shm"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error does not say %q: %v", want, err)
+		}
 	}
 }
 

@@ -106,9 +106,10 @@
     <p class="role">The directory is created first: <a href="pkg-config.html">config</a> resolves
       <code>store.path</code> to an absolute path but cannot know whether it exists, and SQLite
       will not make one.</p>
-    <p class="role"><code>sql.Open</code> does not connect, so applying the schema is what actually
-      opens the file — and therefore what reports a path that is a directory, unwritable, or an
-      ordinary file that is not a database at all.</p>
+    <p class="role"><code>sql.Open</code> does not connect, so the write check is what actually
+      opens the file — and therefore what reports a path that is a directory, a file that can be
+      read but not written, or an ordinary file that is not a database at all. It runs before
+      the schema is applied.</p>
     <p class="role">The path reaches SQLite exactly as written. A path containing <code>?</code> is
       refused before anything is created, because the driver cuts the connection string there;
       <a href="pkg-config.html">config</a> refuses it too, so that <code>validate</code> reports
@@ -116,8 +117,40 @@
   </div>
 
   <div class="api">
+    <span class="sig">func <b>checkWritable</b>(db *sql.DB) error</span>
+    <span class="sig">func <b>writeCheckFailed</b>(step string, err error) error</span>
+    <p class="role"><code>checkWritable</code> begins a transaction, writes the schema version
+      with the value already there, and always rolls back. Nothing is committed, so the file is
+      unchanged, a power cut included.</p>
+    <p class="role"><code>writeCheckFailed</code> adds what to check only when SQLite&rsquo;s
+      result code says read-only (code 8, with any detail SQLite adds above the low byte). Any
+      other failure, such as a file that is not a database, is reported as it is.</p>
+  </div>
+
+  <div class="api">
     <span class="sig">func (s *Store) <b>Path</b>() string</span>
     <span class="sig">func (s *Store) <b>Close</b>() error</span>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · opening a file for writing does not mean it can be written</span>
+    <p>
+      Asked to open a file for reading and writing, SQLite opens it for reading only, without
+      an error, when the system forbids writing it. On Windows, a file copied off a USB stick or
+      restored from a backup can carry the read-only attribute. <code>Open</code> used to
+      succeed on such a file; the agent then bound its ports and refused every passing at the
+      first <code>Append</code>. Beginning a transaction does not find it out, even with the
+      write lock taken at the begin. Only a write does, so <code>Open</code> makes one and rolls
+      it back.
+    </p>
+    <p>
+      A refused Open leaves <code>-wal</code> and <code>-shm</code> files beside the outbox, and
+      SQLite gives them the outbox&rsquo;s permissions, so they are read-only too. An operator
+      who makes only the outbox writable again is refused once more, at the begin this time. So
+      the message names all three files. Deleting the companions is not an option: the
+      <code>-wal</code> file can hold passings that were committed and not yet copied into the
+      outbox.
+    </p>
   </div>
 
   <div class="callout trap">
@@ -712,6 +745,17 @@ CREATE INDEX events_undelivered
         already present has the same window as a new file, but racing it passed 500 rounds three
         times on the broken <code>migrate</code>, so the case is not in the test. Nothing deployed
         is in that state.</li>
+    <li><b>The write check runs once, at Open.</b> A file made read-only while the agent runs is
+        still found only by the first <code>Append</code> that fails.</li>
+    <li><b>The read-only cases have run only on macOS.</b> On Windows, <code>os.Chmod</code> sets
+        the read-only attribute, so the test should mean the same thing there; whether SQLite
+        gives the companion files the outbox&rsquo;s attribute is unknown, and the second case
+        makes them read-only itself in case it does not. If no companion files are left behind,
+        that case skips.</li>
+    <li><b>A lock held longer than <code>busy_timeout</code> is not tested.</b> It would fail at
+        the begin of the write check without the read-only hint. That the hint depends on
+        SQLite&rsquo;s code is pinned by a file that is not a database instead, which fails at the
+        same place, quickly.</li>
     <li><b>The race tests use two pools in one process, not two processes.</b> SQLite&rsquo;s locks
         work on the file, so the two behave alike here; on Windows the lock calls are different
         code, and they have not been run.</li>

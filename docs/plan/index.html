@@ -1136,6 +1136,37 @@
       <span class="stamp">19 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>Open proves it can write the outbox, with a write it rolls back, before anything else</h3>
+      <p>
+        SQLite opens a file it may not write for reading only, without an error. Found by the
+        verifier: <code>Open</code> succeeded on a read-only outbox, the agent bound its ports,
+        and every <code>Append</code> then failed. That breaks the rule in
+        <code>assemble</code> that a configuration that cannot work never holds a port open.
+        Beginning a transaction does not find it out, even with the write lock taken at the
+        begin; a write does.
+      </p>
+      <p>
+        <b>The probe writes the schema version back with its own value, and rolls back.</b>
+        Asking SQLite, not checking the file&rsquo;s permissions with the operating system,
+        because the permissions are a stand-in: they miss a read-only <code>-wal</code> or
+        <code>-shm</code> file, and the rules differ by system. The version, not a delete that
+        matches nothing, because changing the version always means writing the file&rsquo;s first
+        page.
+      </p>
+      <p>
+        <b>It runs first, and its hint depends on SQLite&rsquo;s read-only code.</b> Found while
+        building it: a refused Open leaves read-only <code>-wal</code> and <code>-shm</code>
+        files, and once the operator has fixed only the outbox, the next Open fails at the begin
+        instead. With the check after <code>migrate</code>, that failure came from the migration
+        with no hint. With it first, every read-only case is reported in one place, and the
+        message names all three files. The hint is given only for code 8, so a lock held too
+        long, or a file that is not a database, is not sent to the permissions. The companion
+        files are never deleted: the <code>-wal</code> file can hold committed passings.
+      </p>
+      <span class="stamp">19 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -2853,6 +2884,24 @@
           the broken code and was dropped as proving nothing. The store&rsquo;s tests under
           <code>-race</code> now take about 22&nbsp;s instead of 13&nbsp;s, almost all of it the
           500 rounds.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Fixed the verifier&rsquo;s third finding: <code>Open</code> accepted an outbox file it
+          could not write (see Decisions). Checked against the current code first: still
+          accepted, and both candidate probes refused it. The test makes the outbox read-only
+          and was seen failing before the fix.
+          <br><br>
+          Running the fix showed a second case. The refused Open left read-only
+          <code>-wal</code> and <code>-shm</code> files, and with only the outbox made writable
+          again, Open failed at the migration with no hint. The check was moved before
+          <code>migrate</code>, and the case got its own test, seen failing with the check back
+          after <code>migrate</code>. The not-a-database test now also asserts that it is not
+          reported as read-only. Seen failing with the code condition removed, on the second
+          try: the first attempt left an import unused, so it did not compile and proved
+          nothing.
         </td>
       </tr>
     </tbody>

@@ -5,12 +5,14 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // pragmas are set through the connection string rather than by executing
@@ -201,15 +203,80 @@ func Open(path string) (*Store, error) {
 	}
 
 	// sql.Open does not connect, so a bad path would otherwise go unreported
-	// until the first append — which is to say, until the first passing. This
-	// is the call that opens the file, which is why there is no Ping before it:
-	// the Ping was redundant, and a test proved it by not noticing its removal.
+	// until the first append — which is to say, until the first passing. The
+	// write check is the call that opens the file, which is why there is no
+	// Ping before it: the Ping was redundant, and a test proved it by not
+	// noticing its removal.
+	//
+	// The write check comes before migrate so that it is the first thing to
+	// touch the file, and every way of being unable to write it is reported
+	// in one place, with one explanation.
+	if err := checkWritable(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store: %s: %w", path, err)
+	}
 	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store: %s: %w", path, err)
 	}
 
 	return &Store{db: db, path: path}, nil
+}
+
+// checkWritable makes sure SQLite can write the outbox, not only read it.
+//
+// Asked to open a file for reading and writing, SQLite opens it for reading
+// only, without an error, when the system forbids writing it: a file whose
+// permissions say so, or on Windows one with the read-only attribute, which a
+// file copied off a USB stick or restored from a backup can have. Open would
+// then succeed, the agent would bind its ports, and the first Append would
+// refuse the first passing. Beginning a transaction does not find this out,
+// even with the write lock taken at the begin; only a write does.
+//
+// So it writes the schema version with the value already there, and rolls
+// back. Changing the version means writing the file's first page, so SQLite
+// has to ask for write access. Nothing is committed, so the file is unchanged
+// whatever happens, a power cut included.
+//
+// The begin can fail for the same reason. A refused Open leaves the -wal and
+// -shm files beside the outbox, and SQLite creates them with the outbox's own
+// permissions, so they are read-only too. Once the operator has made the
+// outbox writable again, the begin is where the read-only -shm file is found.
+func checkWritable(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return writeCheckFailed("starting the write check", err)
+	}
+	defer tx.Rollback()
+
+	var v int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		return fmt.Errorf("reading the schema version: %w", err)
+	}
+	// Formatted rather than bound, as in climb: PRAGMA takes no host
+	// parameters, and v was scanned into an int.
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", v)); err != nil {
+		return writeCheckFailed("writing the schema version back", err)
+	}
+	return nil
+}
+
+// writeCheckFailed reports a failed step of checkWritable, and says what to do
+// when the cause is that SQLite cannot write.
+//
+// The cause is recognised by SQLite's result code, not assumed. The begin also
+// fails when another process holds the write lock for longer than busy_timeout,
+// and "check the permissions" would send the operator the wrong way. The low
+// byte is the main code: SQLite adds detail above it, as in
+// SQLITE_READONLY_RECOVERY, which is still a read-only refusal.
+func writeCheckFailed(step string, err error) error {
+	var se *sqlite.Error
+	if errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_READONLY {
+		return fmt.Errorf("the outbox can be read but not written; check the permissions "+
+			"of the file and of the -wal and -shm files beside it, or on Windows their "+
+			"read-only attribute (%s: %w)", step, err)
+	}
+	return fmt.Errorf("%s: %w", step, err)
 }
 
 // dsn builds the connection string, pragmas and all.
