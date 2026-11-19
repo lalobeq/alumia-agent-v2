@@ -816,8 +816,6 @@ CREATE INDEX events_undelivered
         treats any name beginning that way as one. Config always passes an absolute path, which
         cannot start with it, so only a caller building its own relative path could reach this,
         and nothing refuses it.</li>
-    <li><b>The path test has run only on macOS.</b> No store test runs on Windows yet. SQLite
-        reads the name with the same code there, which is reasoning, not evidence.</li>
     <li><b>Two first Opens of a brand-new file can still fail.</b> Switching a new file to WAL
         does not wait for the lock, so one of two Opens racing on a file that does not exist yet
         can fail with <code>database is locked</code>: about 230 of 1000 when measured. The
@@ -835,26 +833,24 @@ CREATE INDEX events_undelivered
         <code>rowid</code> is not fixed, and a <code>VACUUM</code> may change it. Only the order of
         events with the same <code>received_at</code> depends on it, and nothing here runs
         <code>VACUUM</code>.</li>
-    <li><b>Two tests still rely on the clock moving within a few milliseconds.</b>
-        <code>appendN</code> sleeps 1&nbsp;ms between events, and
-        <code>TestPruneLeavesQuarantinedEvents</code> sleeps 5&nbsp;ms; neither is enough on a
-        15.6&nbsp;ms Windows clock. <code>TestClaimReturnsOldestFirst</code> no longer depends on
-        it; <code>TestIDsSinceCoversTheWindowAndNothingElse</code> and
-        <code>TestPruneLeavesQuarantinedEvents</code> still may. Not yet run on Windows.</li>
+    <li><b>On Windows the crash test&rsquo;s rounds are thin.</b> Each commit waits for the disk,
+        which is much slower there: rounds added 10 to 200 events, against thousands on macOS,
+        and one added a single batch. A round whose wait ends before its first commit fails the
+        &ldquo;every round adds&rdquo; check without any defect, so on Windows that check is
+        close to its margin.</li>
     <li><b>The write check runs once, at Open.</b> A file made read-only while the agent runs is
         still found only by the first <code>Append</code> that fails.</li>
-    <li><b>The read-only cases have run only on macOS.</b> On Windows, <code>os.Chmod</code> sets
-        the read-only attribute, so the test should mean the same thing there; whether SQLite
-        gives the companion files the outbox&rsquo;s attribute is unknown, and the second case
-        makes them read-only itself in case it does not. If no companion files are left behind,
-        that case skips.</li>
+    <li><b>On Windows, the read-only cases use the read-only attribute set by
+        <code>os.Chmod</code>.</b> Both ran and passed there, the second without skipping, so a
+        refused Open does leave companion files. Whether SQLite gives them the outbox&rsquo;s
+        attribute by itself is still unknown: the test sets it on them either way.</li>
     <li><b>A lock held longer than <code>busy_timeout</code> is not tested.</b> It would fail at
         the begin of the write check without the read-only hint. That the hint depends on
         SQLite&rsquo;s code is pinned by a file that is not a database instead, which fails at the
         same place, quickly.</li>
     <li><b>The race tests use two pools in one process, not two processes.</b> SQLite&rsquo;s locks
-        work on the file, so the two behave alike here; on Windows the lock calls are different
-        code, and they have not been run.</li>
+        work on the file, so the two should behave alike. They pass on Windows too, where the lock
+        calls are different code, but two separate processes have not been raced.</li>
   </ul>
 </section>
 

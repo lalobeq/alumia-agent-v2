@@ -1234,6 +1234,30 @@
       <span class="stamp">19 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>Every package's tests are built and run on Windows in CI</h3>
+      <p>
+        No test had ever run on Windows: the Windows jobs ran the shipped <code>.exe</code>, and
+        the tests ran on Ubuntu only. Found by the verifier, for the store. A new job,
+        <code>windows-tests</code>, runs <code>make test-windows</code> on
+        <code>windows-latest</code>, then the crash canary.
+      </p>
+      <p>
+        <b>Every package, not only the store.</b> The first run showed the store already passing
+        there, and twelve failures elsewhere from three causes, all in tests or their data: the
+        protocol&rsquo;s corpus checked out with <code>\r\n</code>, a pattern in the config
+        example test that did not allow a <code>\r</code>, and a Windows path written in double
+        quotes in a test&rsquo;s TOML. Each fix was small, so the job covers everything.
+      </p>
+      <p>
+        <b>Built on Windows, unlike the other jobs.</b> They run the binary that ships, built on
+        Linux. These are test binaries, and what they test is behaviour on Windows. No
+        <code>-race</code>: there it needs a C compiler, and the checks job already runs it.
+        <code>-v</code>, so the log shows what was skipped as well as what failed.
+      </p>
+      <span class="stamp">19 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -3021,6 +3045,34 @@
           start at 0 again, the new check failed at round 4, on the second try: the first left a
           variable unused and did not compile, the same mistake as in the read-only fix.
           <code>make crash-canary</code> still fails as it must.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Fixed the verifier&rsquo;s seventh finding: the tests now run on Windows (see
+          Decisions), on the branch <code>windows-tests</code>, draft pull request #1.
+          <br><br>
+          First run, before any fix: the store passed, including the two tests the verifier
+          predicted would fail on the 15.6&nbsp;ms clock. The likely reason, not measured: a
+          1&nbsp;ms sleep on Windows lasts until the clock&rsquo;s next step, so the clock did
+          move. The crash canary failed as it must there. Twelve tests in three other packages
+          failed, from three causes.
+          <br><br>
+          The clock fixes went in anyway. <code>appendN</code> no longer sleeps, so ties are
+          tested on macOS as on Windows, and that showed <code>IDsSince</code> listing events
+          from one message in hash order, five runs in five; it now breaks ties by
+          <code>rowid</code>, correcting the finding-5 note that its order did not matter. Two
+          tests set old delivery times directly instead of sleeping. The config test&rsquo;s
+          failure was reproduced here by converting the example to <code>\r\n</code> for one
+          run; the reconcile test&rsquo;s quoting could not be, as macOS paths have no
+          backslashes.
+          <br><br>
+          Second run: every job green. The only skips were five <code>cmd</code> tests about
+          behaviour off Windows, skipping by design; both read-only store cases ran. Seen there:
+          crash-test rounds of only 10 to 200 events, against thousands on macOS, so its
+          &ldquo;every round adds&rdquo; check is close to its margin on Windows. The store&rsquo;s
+          tests took 47&nbsp;s, most of it the two race tests.
         </td>
       </tr>
     </tbody>

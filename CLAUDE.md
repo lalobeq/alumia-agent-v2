@@ -65,7 +65,7 @@ internal/config/                 types, Defaults, Load, Validate, Secret, Redact
 internal/protocol/               the MYLAPS V2 wire format, both directions, no I/O
 internal/listener/               sockets, the read loop, the idle watchdog, the acks
 internal/store/                  the durable outbox — SQLite, WAL, synchronous FULL
-.github/workflows/ci.yml         two jobs: make check, and the .exe executed on Windows
+.github/workflows/ci.yml         make check; the .exe run on Windows; the service; the tests on Windows
 Makefile                         the checks, and exactly what CI runs
 alumia.example.toml              example config — deliberately incomplete
 docs/plan/ docs/wiki/            the two documents above
@@ -84,6 +84,7 @@ make check                        fmt, vet, tidy, test -race, windows cross-comp
 make fmt vet tidy test cross      one check at a time
 make build                        bin/alumia-relay-agent, for this machine
 make cross                        bin/alumia-relay-agent.exe — proves it builds, nothing more
+make test-windows                 every package's tests, no -race — what CI runs on Windows
 make cover                        coverage, per package
 make help                         the list
 ```

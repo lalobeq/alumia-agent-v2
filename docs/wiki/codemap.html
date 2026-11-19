@@ -182,7 +182,7 @@
 │   ├── <b>wiki/</b>               <i>this document</i>
 │   └── <b>mylaps-docs/</b>        <i>vendor PDFs — not committed</i>
 ├── <b>bin/</b>                    <i>build output — not committed</i>
-├── <b>.github/workflows/</b>     <i>ci.yml — the three CI jobs</i>
+├── <b>.github/workflows/</b>     <i>ci.yml — the four CI jobs</i>
 ├── Makefile                <i>the checks, and what CI runs</i>
 ├── alumia.example.toml     <i>example config, deliberately incomplete</i>
 ├── dev.toml                <i>config for a local debug session</i>
@@ -419,7 +419,13 @@
       </tr>
       <tr>
         <td class="k">.github/workflows/ci.yml</td><td class="nowrap">yes</td>
-        <td>Three jobs. <code>checks</code> runs <code>make check</code> on Linux and uploads the
+        <td>Four jobs. <code>windows-tests</code> builds every package&rsquo;s tests on a
+            <code>windows-latest</code> runner and runs them there with <code>make
+            test-windows</code>, then the crash canary: the one job that tests behaviour on
+            Windows rather than the binary that ships. It runs alongside <code>checks</code>, not
+            after it, and without <code>-race</code>, which needs a C compiler on Windows.
+            <br><br>
+            <code>checks</code> runs <code>make check</code> on Linux and uploads the
             cross-compiled <code>.exe</code>; <code>windows</code> downloads that exact artifact
             and executes it on a <code>windows-latest</code> runner — the binary that ships, not
             one built there for the occasion. It asserts on exit codes, on the error messages, on
