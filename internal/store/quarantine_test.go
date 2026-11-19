@@ -97,11 +97,13 @@ func TestPruneLeavesQuarantinedEvents(t *testing.T) {
 		t.Fatalf("MarkDelivered: %v", err)
 	}
 
-	// delivered_at has millisecond resolution, so the cutoff has to be on the
-	// far side of a tick or nothing is older than it.
-	time.Sleep(5 * time.Millisecond)
+	// Delivered two days ago, set directly rather than waited for. A sleep of a
+	// few milliseconds is no guarantee the clock has moved: on Windows it moves
+	// in 15.6 ms steps, so the delivery could still be "now" and nothing would
+	// be old enough to prune.
+	deliveredAt(t, s, ids[1], time.Now().Add(-48*time.Hour))
 
-	n, err := s.Prune(ctx, time.Millisecond)
+	n, err := s.Prune(ctx, time.Hour)
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}

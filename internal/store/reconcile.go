@@ -18,10 +18,15 @@ import (
 // month ago will honestly report almost nothing and the server will still have
 // it all. Comparing sets only says something inside the window both sides still
 // remember.
+//
+// Ties in received_at are broken by rowid, the order rows were stored in, for
+// the same reason as in Claim: every record in a message shares a received_at,
+// and on Windows so do messages within one 15.6 ms clock step. Broken by id, a
+// hash, a report listed them shuffled.
 const selectIDsSince = `
 SELECT id FROM events
 WHERE received_at >= ? AND quarantined_at IS NULL
-ORDER BY received_at, id`
+ORDER BY received_at, rowid`
 
 func (s *Store) IDsSince(ctx context.Context, since time.Time) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, selectIDsSince, since.UnixMilli())

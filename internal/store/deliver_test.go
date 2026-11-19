@@ -9,8 +9,13 @@ import (
 	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 )
 
-// appendN stores n events, each in its own batch so their received_at values
-// differ and the ordering is observable.
+// appendN stores n events, each in its own batch, as fast as it can.
+//
+// There is deliberately no pause between them. It used to sleep 1 ms so that
+// every event had its own received_at, which is true on macOS and not on
+// Windows, whose clock moves in 15.6 ms steps. Without the pause the events
+// usually share a received_at here too, so the tests see the ties a Windows
+// machine sees, and anything that orders by time alone shows up on this one.
 func appendN(t *testing.T, s *Store, n int) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -21,7 +26,6 @@ func appendN(t *testing.T, s *Store, n int) []string {
 			t.Fatalf("Append %d: %v", i, err)
 		}
 		ids = append(ids, EventID("10KM", protocol.FuncPassing, rec))
-		time.Sleep(time.Millisecond) // so received_at is distinguishable
 	}
 	return ids
 }
@@ -265,13 +269,18 @@ func TestMarkDeliveredIsIdempotent(t *testing.T) {
 	if err := s.MarkDelivered(ctx, ids); err != nil {
 		t.Fatalf("MarkDelivered: %v", err)
 	}
+
+	// Move the first delivery an hour back, rather than sleeping until the
+	// clock moves. If the repeat overwrote it, the two values would then differ
+	// on any clock; after a sleep of a few milliseconds, on Windows's 15.6 ms
+	// clock they would often be equal anyway, and the test would prove nothing.
+	deliveredAt(t, s, ids[0], time.Now().Add(-time.Hour))
 	var firstAt int64
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT delivered_at FROM events WHERE id = ?`, ids[0]).Scan(&firstAt); err != nil {
 		t.Fatalf("reading delivered_at: %v", err)
 	}
 
-	time.Sleep(5 * time.Millisecond)
 	if err := s.MarkDelivered(ctx, ids); err != nil {
 		t.Fatalf("second MarkDelivered: %v", err)
 	}
