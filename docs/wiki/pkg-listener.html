@@ -111,8 +111,11 @@
   <div class="api">
     <span class="sig">func (s *Server) <b>Close</b>()</span>
     <p class="role">Releases the sockets without serving, for a caller that binds and then decides
-      not to run. Calling it <em>during</em> <code>Serve</code> also stops it, which is tested
-      because it is the one path where the listener is shut while the context is still live.</p>
+      not to run. Called <em>during</em> <code>Serve</code> it stops the accepting, and
+      <code>Serve</code> returns once no connection is open; it does not end connections already
+      open, which only cancelling the context does. Tested with none open, because it is the one
+      path where the listener is shut while the context is still live. Nothing in the program
+      calls it during <code>Serve</code>.</p>
   </div>
 </section>
 
@@ -301,15 +304,24 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
   </div>
 
   <div class="callout trap">
-    <span class="label">Trap · a half-open socket looks perfectly healthy</span>
+    <span class="label">Trap · a hung peer on a live machine looks perfectly healthy</span>
     <p>
-      Pull a cable, or let the timing PC sleep, and TCP says nothing at all. <code>Read</code>
-      blocks for ever on a connection whose far end no longer exists, and that connection holds one
-      of sixty-four slots until the process restarts. A timeout is the only thing that can see it.
+      Pull a cable, or let the timing PC sleep, and TCP keepalive notices. Go turns it on for every
+      accepted connection: it probes after 15&nbsp;s of silence and every 15&nbsp;s after that, and
+      gives up after nine unanswered probes, so a vanished peer is found in about two and a half
+      minutes. (Windows may use its own number of probes.)
+    </p>
+    <p>
+      What keepalive cannot see is a timing PC that is up while Timing &amp; Scoring has hung. The
+      operating system answers the probes on its behalf, so <code>Read</code> blocks for ever on a
+      connection that holds one of sixty-four slots until the process restarts. A timeout on
+      silence is the only thing that sees that, and it does not depend on how the operating system
+      is set up. This box used to say TCP noticed nothing at all; the verifier measured Go&rsquo;s
+      keepalive on an accepted connection, and that was too strong.
     </p>
     <p>
       Which is why <code>feed.idle_timeout</code> defaults to <b>minutes</b>. What it reclaims is a
-      slot from a peer already gone; it is not a fast warning, because that exporter&rsquo;s passings
+      slot from a peer that has stopped; it is not a fast warning, because that exporter&rsquo;s passings
       are not arriving either way. The vendor keepalive that would make a short timeout safe is
       opt-in and its interval undocumented — see
       <a href="pkg-config.html"><code>Feed</code></a>.

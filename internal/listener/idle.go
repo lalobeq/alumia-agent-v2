@@ -25,8 +25,16 @@ const messageLimitFactor = 4
 // sending and never finishing.
 var errNoMessage = errors.New("completed no message")
 
-// idleConn closes the gap between "this connection is quiet" and "this
-// connection is gone", which TCP does not close on its own.
+// idleConn closes the gap between "this connection is open" and "this
+// connection is working", which TCP does not close on its own.
+//
+// TCP keepalive closes part of it. Go turns it on for every accepted
+// connection: after 15 s of silence it probes every 15 s and gives up after
+// nine unanswered probes, so a peer whose machine has vanished is found in
+// about two and a half minutes. What it cannot see is a peer whose machine is
+// up and whose program has hung: the operating system answers the probes on
+// its behalf, and the connection looks healthy for ever. That is what this
+// is for, and it does not depend on how the operating system is set up.
 //
 // The deadline is refreshed before every Read, so what it bounds is the pause
 // between one arrival and the next. A deadline set once per message would bound

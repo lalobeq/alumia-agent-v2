@@ -42,8 +42,9 @@ func mustReturn(t *testing.T, done <-chan struct{}, what string) {
 	}
 }
 
-// A peer that says nothing holds a connection slot, and nothing in TCP reports
-// a far end that has gone away. A timeout is the only thing that can see it.
+// A peer that says nothing holds a connection slot. TCP keepalive finds one
+// whose machine has gone, in about two and a half minutes, but not one whose
+// program has hung while the machine answers the probes. A timeout sees both.
 func TestWatchdogClosesASilentConnection(t *testing.T) {
 	client, logs, done := watch(t, 80*time.Millisecond, noSink)
 	defer client.Close()

@@ -108,8 +108,9 @@ listen = ":5000"    # every interface on this machine, port 5000
 [feed]
 
 # How long an accepted connection may stay silent before it is closed. This is
-# measured against silence, not against message size: a socket whose far end
-# has gone away looks perfectly healthy from this end, forever.
+# measured against silence, not against message size: a connection to a program
+# that has hung, on a machine that is still up, looks perfectly healthy from
+# this end, forever, because the machine still answers TCP's own checks.
 #
 # Minutes rather than seconds on purpose. What this reclaims is a connection
 # slot from a peer that is already gone — not a fast warning, since a dead

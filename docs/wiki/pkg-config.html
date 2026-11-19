@@ -287,7 +287,8 @@ listen = ":5000"</code></pre>
     <span class="sig">type <b>Feed</b> struct { IdleTimeout Duration }</span>
     <p class="role"><code>idle_timeout</code>, default <code>3m</code>. How long an accepted
       connection may stay silent before it is closed. This is measured against <em>silence</em>,
-      not against message length — a half-open socket looks perfectly healthy from the accept side
+      not against message length — a connection to a program that has hung, on a machine that
+      still answers TCP&rsquo;s keepalive probes, looks perfectly healthy from the accept side
       forever, and silence is the only thing that distinguishes it from a quiet race.</p>
     <p class="role">It also sets the <a href="pkg-listener.html">listener</a>&rsquo;s looser
       message limit: a connection that completes no message for four times this, 12 minutes by

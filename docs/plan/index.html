@@ -3193,6 +3193,20 @@
       <tr>
         <td>19 Nov 2026</td>
         <td>
+          Corrected the two claims the listener verifier found stronger than the code. The wiki
+          said <code>Server.Close</code> stops a running <code>Serve</code>; it stops the accepting,
+          and <code>Serve</code> still waits for connections already open, which its test, with
+          none open, could not show. And six places, two of them code comments, said TCP notices
+          nothing when a peer vanishes. Go turns keepalive on for every accepted connection, with
+          defaults read from <code>net/dial.go</code>: a probe after 15&nbsp;s, every 15&nbsp;s,
+          nine unanswered, about two and a half minutes. The watchdog is still needed, for a peer
+          whose machine is up and whose program has hung, and the text now says that instead.
+          No code changed.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
           Fixed the listener verifier&rsquo;s third finding: every stop during traffic logged an
           ERROR for each buffered passing and set the status page to FAILING. Three changes: the
           read loop returns once the stop is asked for; a write that fails because of the stop is

@@ -351,6 +351,10 @@ func TestAcceptRetriesInsteadOfDying(t *testing.T) {
 // Close while Serve is running is the case where the context is still live, so
 // the listener is shut but nothing has been cancelled. Treating that as a
 // retryable error would spin against a closed socket for ever.
+//
+// No connection is open here, and that matters to what it shows. Close only
+// closes the listening sockets: with a connection open, Serve still waits for
+// it, because nothing has cancelled it.
 func TestCloseDuringServeStopsIt(t *testing.T) {
 	s, err := Bind(sources("127.0.0.1:0"), func(context.Context, net.Conn) {}, nil)
 	if err != nil {
