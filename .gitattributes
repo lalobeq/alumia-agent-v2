@@ -6,3 +6,9 @@
 # The demonstration bundle is read in Notepad on a machine that has never seen
 # this repository. Same reasoning as the batch files above.
 demo/windows/*.txt text eol=crlf
+
+# The protocol's test data is read line by line and compared byte for byte.
+# Checked out on Windows with \r\n, every line gained a \r and nine tests failed
+# on the first Windows run. The wire format's own \r\n is tested from string
+# literals, not from these files (see framing_test.go), so LF everywhere.
+internal/protocol/testdata/** text eol=lf
