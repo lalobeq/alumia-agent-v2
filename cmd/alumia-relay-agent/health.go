@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"runtime"
 	"sync"
@@ -299,7 +300,14 @@ func since(t, now time.Time) string {
 func watchSink(inner listener.Sink, h *health) listener.Sink {
 	return func(ctx context.Context, b listener.Batch) error {
 		if err := inner(ctx, b); err != nil {
-			h.storeFailed(err)
+			// A write cancelled by the stop is not a disk that failed. Marked
+			// as one, the page said FAILING, "Check the disk", on every stop
+			// during traffic. The same test as the listener's: the stop was
+			// asked for and the error carries it, so a real failure that
+			// happens to arrive during a stop is still reported.
+			if !(ctx.Err() != nil && errors.Is(err, ctx.Err())) {
+				h.storeFailed(err)
+			}
 			return err
 		}
 		h.stored(len(b.Records))

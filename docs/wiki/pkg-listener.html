@@ -326,6 +326,16 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
       that as a failure and every normal stop logs one — which is how an error log becomes
       something people scroll past, including on the day it says something true.
     </p>
+    <p>
+      The same happened one level down. A stop during traffic left messages in a
+      connection&rsquo;s buffer, and each went to the sink after the stop, failed there because the
+      stop had cancelled the write, and logged an ERROR: ten lines for the sender&rsquo;s whole
+      window, and a status page saying FAILING, &ldquo;Check the disk&rdquo;. Now the read loop
+      stops at the top once the stop is asked for, and a write cancelled by the stop is logged at
+      Info and ends the connection. Nothing is acknowledged either way, so the sender keeps every
+      message. A write that fails for its own reason while the stop arrives is still an error:
+      the test is that the stop was asked for <em>and</em> the error carries it.
+    </p>
   </div>
 
   <div class="callout trap">

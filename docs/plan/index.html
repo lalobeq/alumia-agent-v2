@@ -3152,6 +3152,25 @@
           expects its port to stay silent, and another test can be given that port.
         </td>
       </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Fixed the listener verifier&rsquo;s third finding: every stop during traffic logged an
+          ERROR for each buffered passing and set the status page to FAILING. Three changes: the
+          read loop returns once the stop is asked for; a write that fails because of the stop is
+          logged at Info and ends the connection; and the status page does not count it as a disk
+          failure. A stop is recognised as the stop being asked for <em>and</em> the error carrying
+          it, so a real failure that arrives during a stop is still reported.
+          <br><br>
+          Each part was removed in turn. Two tests caught theirs at once. The loop check was
+          caught by neither: the message in the sink at the stop already ended the connection, so
+          the buffered ones never came up. A test for the other moment, a stop arriving just as a
+          write succeeds, was added, and through <code>Serve</code> it failed only two runs in
+          three without the check, because <code>Serve</code> closing the connection at the stop
+          raced the first acknowledgement. Driven through <code>Handle</code> directly, it fails
+          five in five without the check and passes five in five with it.
+        </td>
+      </tr>
     </tbody>
   </table>
   </div>

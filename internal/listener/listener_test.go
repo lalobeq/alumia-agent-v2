@@ -3,6 +3,7 @@ package listener
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -456,4 +457,127 @@ func TestConnectionsAreCappedAtTheLimit(t *testing.T) {
 	close(release)
 	cancel()
 	mustFinish(t, done, "Serve")
+}
+
+// A stop asked for while messages are still buffered must be quiet, and must
+// leave them with the sender. Every buffered message used to go to the sink
+// after the stop, fail there because the stop had already cancelled the write,
+// and log an ERROR each: ten lines saying passings were not stored, in the log
+// somebody reads to see whether the agent stopped cleanly, and a status page
+// telling them to check the disk.
+//
+// Nothing may be acknowledged: the sender still holds every message and sends
+// them again to whoever starts next. The one in the sink when the stop arrives
+// is logged at Info, not as a failure to store.
+func TestAStopLeavesBufferedMessagesUnansweredAndQuiet(t *testing.T) {
+	logs := &syncBuf{}
+	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	entered := make(chan struct{})
+	var calls atomic.Int32
+	// Fails the way the store does once the stop has cancelled the write, and
+	// holds the first message until then: the disk is slow, the stop arrives.
+	sink := func(ctx context.Context, b Batch) error {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-ctx.Done()
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("store: beginning a write: %w", err)
+		}
+		return nil
+	}
+
+	srv, err := Bind([]config.Source{{Name: "test", Listen: "127.0.0.1:0"}},
+		Handle(sink, testEncoder(t), time.Minute, log), log)
+	if err != nil {
+		t.Fatalf("Bind: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := serveInBackground(srv, ctx)
+
+	c, err := net.Dial("tcp", srv.Addrs()[0])
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.Close()
+
+	// Ten messages, the whole of the sender's window, in one write, so the
+	// other nine are in the buffer when the stop comes.
+	var msgs strings.Builder
+	for i := range 10 {
+		fmt.Fprintf(&msgs, "10KM@Passing@c=%07d|t=13:11:30.904@%d@$\r\n", i, 100+i)
+	}
+	io.WriteString(c, msgs.String())
+
+	select {
+	case <-entered:
+	case <-time.After(settle):
+		t.Fatal("the sink was never called")
+	}
+	cancel()
+	mustFinish(t, done, "Serve")
+
+	c.SetReadDeadline(time.Now().Add(settle))
+	replies, _ := io.ReadAll(c)
+	if len(replies) != 0 {
+		t.Errorf("replied %q during a stop, want nothing acknowledged", replies)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("the sink was called %d times, want only the message already in it", n)
+	}
+	if strings.Contains(logs.String(), "level=ERROR") {
+		t.Errorf("an orderly stop logged errors:\n%s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "stopping") {
+		t.Errorf("the message in hand was not mentioned at the stop:\n%s", logs.String())
+	}
+}
+
+// The other moment a stop can arrive: just as a write succeeds, with more
+// messages still buffered behind it. The one that succeeded is stored, so its
+// acknowledgement is true; but nothing after it may reach the sink, because
+// the stop has been asked for. Without the check at the top of the read loop
+// the next one went to the sink anyway, to fail there.
+//
+// Handle is driven directly, not through Serve, because Serve closes the
+// connection at the stop, and whether that lands before or after the first
+// acknowledgement is a race that decides the outcome on its own: through Serve
+// this test failed only two runs in three with the check removed.
+func TestNothingReachesTheSinkAfterTheStop(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	sink := func(ctx context.Context, b Batch) error {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-release // stored, but only after the stop has been asked for
+			return nil
+		}
+		return fmt.Errorf("store: beginning a write: %w", ctx.Err())
+	}
+
+	client, server := connPair(t)
+	go io.Copy(io.Discard, client) // take the acknowledgement, so it cannot block
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Handle(sink, testEncoder(t), time.Minute, log)(ctx, server)
+	}()
+
+	io.WriteString(client, "10KM@Passing@c=1@101@$10KM@Passing@c=2@102@$10KM@Passing@c=3@103@$")
+	select {
+	case <-entered:
+	case <-time.After(settle):
+		t.Fatal("the sink was never called")
+	}
+	cancel()
+	close(release)
+	mustFinish(t, done, "the handler")
+
+	if n := calls.Load(); n != 1 {
+		t.Errorf("the sink was called %d times, want once: nothing after the stop", n)
+	}
 }

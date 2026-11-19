@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -206,6 +207,35 @@ func TestWatchingDoesNotChangeBehaviour(t *testing.T) {
 	}
 	if got := h.view("v", time.Now()).Passings; got != 4 {
 		t.Errorf("counted %d passings, want 4", got)
+	}
+}
+
+// A write that failed because the agent is stopping is not a disk that failed.
+// Marked as one, the status page said FAILING, "Check the disk", on every stop
+// during traffic. A real failure while the agent is running still says so.
+func TestAStopIsNotAStoreFailure(t *testing.T) {
+	h := newHealth()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	stopped := watchSink(func(ctx context.Context, _ listener.Batch) error {
+		return fmt.Errorf("store: beginning a write: %w", ctx.Err())
+	}, h)
+	if err := stopped(ctx, listener.Batch{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("the wrapped sink returned %v, want the cancellation it was given", err)
+	}
+	if got := h.view("v", time.Now()).State; got == stateFailing {
+		t.Errorf("a write cancelled by the stop set the page to %s", got)
+	}
+
+	// The same error with the agent still running is a real failure: nothing
+	// it was given asked it to stop.
+	failing := watchSink(func(context.Context, listener.Batch) error {
+		return fmt.Errorf("store: beginning a write: %w", context.Canceled)
+	}, h)
+	failing(context.Background(), listener.Batch{})
+	if got := h.view("v", time.Now()).State; got != stateFailing {
+		t.Errorf("a failure while running set the page to %s, want %s", got, stateFailing)
 	}
 }
 

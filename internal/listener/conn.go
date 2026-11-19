@@ -70,6 +70,16 @@ func Handle(sink Sink, enc *protocol.Encoder, idle time.Duration, log *slog.Logg
 		sc := protocol.NewScanner(&idleConn{Conn: conn, idle: idle})
 
 		for sc.Scan() {
+			// A stop has been asked for. Whatever is still in the buffer is
+			// left unanswered: none of it is acknowledged, so the sender still
+			// holds it and sends it again to whoever starts next. Handing it to
+			// the sink after the stop only produced a write that failed because
+			// the stop had cancelled it, and an ERROR line apiece, in the log
+			// somebody reads to see whether the agent stopped cleanly.
+			if ctx.Err() != nil {
+				return
+			}
+
 			// The exact bytes, before anything tries to understand them.
 			//
 			// Before ParseMessage on purpose. A message the parser rejects is
@@ -166,6 +176,16 @@ func (s *session) store(ctx context.Context, m protocol.Message) bool {
 
 	b := Batch{Location: m.Source, Function: m.Function, Records: recs, Unreadable: unreadable}
 	if err := s.sink(ctx, b); err != nil {
+		// The write failed because the agent is stopping, not because the
+		// disk did. Still no acknowledgement, and the sender keeps the message;
+		// but it is the stop working as it should, so it is not an error, and
+		// the connection is not kept for more.
+		if stopping(ctx, err) {
+			s.log.Info("stopping: the message in hand is not acknowledged, and the sender keeps it",
+				"peer", s.peer, "location", m.Source, "function", m.Function, "number", number)
+			return false
+		}
+
 		// No acknowledgement, deliberately. An acknowledgement says the data is
 		// on disk, and it is not. Silence is not a loss: the sender holds ten
 		// unacknowledged messages and then waits, so the passings stay with it
@@ -187,6 +207,13 @@ func (s *session) store(ctx context.Context, m protocol.Message) bool {
 		return true
 	}
 	return s.reply(ack)
+}
+
+// stopping reports whether err is the stop itself: ctx has been cancelled and
+// err carries that cancellation. Both, because a write that fails for its own
+// reason while the stop is arriving is still a real failure worth an error.
+func stopping(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && errors.Is(err, ctx.Err())
 }
 
 func (s *session) acknowledgement(function, number string) (string, error) {
