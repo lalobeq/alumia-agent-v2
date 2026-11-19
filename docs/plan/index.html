@@ -3075,6 +3075,19 @@
           tests took 47&nbsp;s, most of it the two race tests.
         </td>
       </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Brought <code>pkg-store.html</code> back in line with the code, the last item of the
+          verifier&rsquo;s report. Every signature on the page was compared with the source:
+          only <code>Append</code> differed, shown returning <code>error</code> where it returns
+          <code>(int, error)</code>, and <code>dsn</code> was added. The file list gained
+          <code>quarantine.go</code> and <code>reconcile.go</code>; the coverage figure is
+          re-measured at 89.0%; &ldquo;nothing imports the store yet&rdquo; became what imports
+          it; the note that the crash test runs only on a Mac is gone. The reading guide&rsquo;s
+          line count for the store went from 809 to 979.
+        </td>
+      </tr>
     </tbody>
   </table>
   </div>

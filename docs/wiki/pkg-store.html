@@ -60,8 +60,8 @@
   <div class="meta">
     <span><b>Status</b> complete — Phase 3 and its gate are done</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/store</span>
-    <span><b>Files</b> store.go, identity.go, append.go, deliver.go, retention.go</span>
-    <span><b>Coverage</b> 91.0% of statements</span>
+    <span><b>Files</b> store.go, identity.go, append.go, deliver.go, quarantine.go, reconcile.go, retention.go</span>
+    <span><b>Coverage</b> 89.0% of statements, measured 19 Nov 2026</span>
   </div>
 </header>
 
@@ -82,8 +82,9 @@
     <thead><tr><th>What it costs</th><th></th></tr></thead>
     <tbody>
       <tr><td>Direct dependencies</td><td>1 &rarr; 2, about twenty modules once theirs are counted</td></tr>
-      <tr><td>Windows binary</td><td>3.4M today, roughly 9.4M once <code>main</code> links it —
-          measured on a probe, and <b>not yet paid</b>: nothing imports the store yet</td></tr>
+      <tr><td>Windows binary</td><td>about 6M of it, measured on a probe before the store was
+          linked (3.4M without it, 9.4M with). The whole agent is 16M today, imported by
+          <code>main</code> and <a href="pkg-upload.html">upload</a></td></tr>
       <tr><td>Cross-compilation</td><td>unchanged, still one command — verified before choosing</td></tr>
     </tbody>
   </table>
@@ -91,7 +92,8 @@
   <p class="note">
     The caveat worth keeping in view: this is a machine translation of the C source, so its crash
     behaviour on Windows is less proven than the original&rsquo;s — and Windows is where this ships.
-    The crash test in part&nbsp;6 runs on a Mac, so it will not exercise that difference.
+    The crash test now runs on Windows too, in CI, and the crash canary fails there as it must.
+    That covers a killed process, not a power cut, on either system.
   </p>
 </section>
 
@@ -125,6 +127,15 @@
     <p class="role"><code>writeCheckFailed</code> adds what to check only when SQLite&rsquo;s
       result code says read-only (code 8, with any detail SQLite adds above the low byte). Any
       other failure, such as a file that is not a database, is reported as it is.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>dsn</b>(path string) string</span>
+    <p class="role">The connection string: the path, bare, then the three pragmas and
+      <code>_txlock=immediate</code>. Bare because a <code>file:</code> prefix makes SQLite read
+      the path as a web address (the trap below); <code>_txlock=immediate</code> because
+      <code>migrate</code> reads the schema version inside a transaction and must hold the write
+      lock while it does (see the schema section).</p>
   </div>
 
   <div class="api">
@@ -385,9 +396,14 @@ CREATE INDEX events_undelivered
 <section>
   <h2>Append</h2>
   <div class="api">
-    <span class="sig">func (s *Store) <b>Append</b>(ctx context.Context, location, function string, recs []protocol.Record) error</span>
+    <span class="sig">func (s *Store) <b>Append</b>(ctx context.Context, location, function string, recs []protocol.Record) (int, error)</span>
     <span class="sig">func (s *Store) <b>Count</b>(ctx context.Context) (int, error)</span>
-    <p class="role">Writes a batch and returns nil only once every record in it is committed.</p>
+    <p class="role">Writes a batch and returns nil only once every record in it is committed.
+      The count is how many records were new. The rest were already held, which is not an error:
+      an event is named by its content, so a resend is the same row. It is counted inside the
+      transaction, because one connection per source appends at once, and comparing
+      <code>Count</code> before and after would credit another connection&rsquo;s records to this
+      batch.</p>
     <p class="role">It takes the parts rather than a <code>listener.Batch</code> so this package
       does not import the listener: the dependency would run the wrong way, since sockets are
       built on storage and not the reverse. Both know <code>protocol</code>, and
