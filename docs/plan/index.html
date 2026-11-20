@@ -3331,6 +3331,22 @@
         </td>
       </tr>
       <tr>
+        <td>20 Nov 2026</td>
+        <td>
+          Settled the uploader verifier&rsquo;s fourth finding, before the server is written:
+          <code>received_at</code> always goes out with three digits of milliseconds, as the
+          contract promised and its example showed. Go&rsquo;s encoding dropped trailing zeros, so
+          a time on a whole second went out as <code>…52Z</code> and about one passing in a
+          thousand had no fraction, which a strict server would refuse and the agent would then
+          quarantine. The shape test itself had pinned the form without milliseconds. Now
+          <code>Event.MarshalJSON</code> writes RFC 3339 in UTC with <code>.000</code>; the field
+          stays a <code>time.Time</code>. Seen failing first on <code>…52Z</code>,
+          <code>…52.3Z</code> and <code>…52.32Z</code>, and with the method removed, the layout
+          ending <code>.999</code>, or the conversion to UTC dropped, each was caught. Both
+          contract pages now say &ldquo;always three digits&rdquo;.
+        </td>
+      </tr>
+      <tr>
         <td>19 Nov 2026</td>
         <td>
           Fixed the listener verifier&rsquo;s third finding: every stop during traffic logged an

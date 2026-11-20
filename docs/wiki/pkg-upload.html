@@ -78,7 +78,7 @@
   "location":"10KM",
   "type":"Passing",
   "record":{"c":"0000041","ct":"UH","t":"13:11:30.904","d":"120606", … },
-  "received_at":"2026-09-08T13:11:31Z"}]}</code></pre>
+  "received_at":"2026-09-08T13:11:31.000Z"}]}</code></pre>
 
   <div class="callout rule">
     <span class="label">No race identity, because the relay is a dumb pipe</span>
@@ -129,7 +129,11 @@
     </p>
     <p>
       <code>received_at</code> is a different thing and is honest about it: when the agent took
-      responsibility, in UTC, not when the runner crossed.
+      responsibility, in UTC, not when the runner crossed. Always with three digits of
+      milliseconds, as <code>2026-09-25T19:42:52.378Z</code>: <code>Event.MarshalJSON</code> writes
+      it so, because Go&rsquo;s own encoding drops trailing zeros, and a time on a whole second
+      went out as <code>…52Z</code>, which a server parsing the documented shape strictly would
+      refuse.
     </p>
   </div>
 

@@ -3,6 +3,7 @@
 package upload
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
@@ -51,8 +52,33 @@ type Event struct {
 	// not know and a century it cannot guess, so it does not try.
 	Record map[string]string `json:"record"`
 
-	// When the agent took responsibility for it. Not when it happened.
+	// When the agent took responsibility for it. Not when it happened. On the
+	// wire as receivedAtLayout; see MarshalJSON.
 	Received time.Time `json:"received_at"`
+}
+
+// receivedAtLayout is RFC 3339 in UTC with exactly three digits of fraction,
+// which is what the server contract promises and shows: 2026-09-25T19:42:52.378Z.
+//
+// time.Time's own JSON encoding drops trailing zeros, so a time on a whole
+// second went out as …52Z and one on a tenth as …52.3Z. About one passing in a
+// thousand had no fraction at all, and a server that parses the documented
+// shape strictly answers 400, after which the agent quarantines a perfectly
+// good passing. The outbox holds milliseconds, so three digits lose nothing.
+const receivedAtLayout = "2006-01-02T15:04:05.000Z07:00"
+
+// MarshalJSON writes the event with received_at in receivedAtLayout and the
+// other fields as their tags say.
+//
+// plain is Event without this method, so encoding it does not come back here;
+// the outer received_at is shallower than plain's, and encoding/json lets the
+// shallower one win, so it replaces the field rather than repeating it.
+func (e Event) MarshalJSON() ([]byte, error) {
+	type plain Event
+	return json.Marshal(struct {
+		plain
+		Received string `json:"received_at"`
+	}{plain(e), e.Received.UTC().Format(receivedAtLayout)})
 }
 
 // Bad is a stored event that cannot be turned into anything sendable, and why.

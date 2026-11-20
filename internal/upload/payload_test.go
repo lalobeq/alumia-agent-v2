@@ -2,6 +2,7 @@ package upload
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ func TestPayloadJSONShape(t *testing.T) {
 		`"type":"Passing",` +
 		`"record":{"an":"00001111","b":"41","c":"0000041","ct":"UH","d":"120606",` +
 		`"dv":"4","g":"0","l":"13","n":"41","re":"0","t":"13:11:30.904"},` +
-		`"received_at":"2026-09-08T13:11:31Z"}]}`
+		`"received_at":"2026-09-08T13:11:31.000Z"}]}`
 
 	if string(got) != want {
 		t.Errorf("payload JSON changed:\n got %s\nwant %s", got, want)
@@ -157,5 +158,46 @@ func TestEmptyPayload(t *testing.T) {
 	}
 	if want := `{"agent_id":"venue-42","events":[]}`; string(got) != want {
 		t.Errorf("empty payload = %s, want %s — null would make the server check for it", got, want)
+	}
+}
+
+// The contract says received_at is in UTC with milliseconds, and its example
+// ends .378Z. Go's own encoding drops trailing zeros, so a time on a whole
+// second went out as …52Z and one on a tenth as …52.3Z: about one passing in a
+// thousand had no fraction at all, and a server parsing the documented shape
+// strictly would refuse it, after which the agent quarantines it. So three
+// digits, always, and UTC whatever zone the time was held in.
+func TestReceivedAtAlwaysHasThreeDigitsOfMilliseconds(t *testing.T) {
+	east := time.FixedZone("UTC+2", 2*60*60)
+	for _, tc := range []struct {
+		at   time.Time
+		want string
+	}{
+		{time.Date(2026, 9, 25, 19, 42, 52, 0, time.UTC), "2026-09-25T19:42:52.000Z"},
+		{time.Date(2026, 9, 25, 19, 42, 52, 300e6, time.UTC), "2026-09-25T19:42:52.300Z"},
+		{time.Date(2026, 9, 25, 19, 42, 52, 320e6, time.UTC), "2026-09-25T19:42:52.320Z"},
+		{time.Date(2026, 9, 25, 19, 42, 52, 378e6, time.UTC), "2026-09-25T19:42:52.378Z"},
+		{time.Date(2026, 9, 25, 21, 42, 52, 378e6, east), "2026-09-25T19:42:52.378Z"},
+	} {
+		e := storedEvent()
+		e.Received = tc.at
+		p, _ := NewPayload("venue-42", []store.Event{e})
+		got, err := json.Marshal(p)
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		if want := `"received_at":"` + tc.want + `"`; !strings.Contains(string(got), want) {
+			t.Errorf("%v went out as %s, want %s", tc.at, got[strings.Index(string(got), `"received_at"`):], want)
+		}
+	}
+
+	// An Event built directly, not through NewPayload, which converts to UTC
+	// on its way: the encoding must not depend on that.
+	got, err := json.Marshal(Event{Received: time.Date(2026, 9, 25, 21, 42, 52, 0, east)})
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if !strings.Contains(string(got), `"received_at":"2026-09-25T19:42:52.000Z"`) {
+		t.Errorf("an event held in UTC+2 went out as %s", got)
 	}
 }
