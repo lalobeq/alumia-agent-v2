@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
 
@@ -197,6 +198,24 @@ func Load(path string) (Config, error) {
 		}
 		return cfg, fmt.Errorf("unknown config keys in %s: %s", abs, strings.Join(keys, ", "))
 	}
+	// Every key is lower case, and any other spelling is refused. The reader
+	// matches keys to settings ignoring case, so a file setting retention_days
+	// = 30 and then Retention_Days = 1 loaded with 1, and nothing said the
+	// first had been replaced. A true duplicate the reader refuses itself.
+	var shouted []string
+	for _, k := range md.Keys() {
+		for _, part := range k {
+			if part != strings.ToLower(part) {
+				shouted = append(shouted, k.String())
+				break
+			}
+		}
+	}
+	if len(shouted) > 0 {
+		return cfg, fmt.Errorf("config keys in %s are written in lower case, and these are not: %s. "+
+			"Keys are matched ignoring case, so a second spelling of a setting would replace the first "+
+			"without a word", abs, strings.Join(shouted, ", "))
+	}
 	// Read the file's key before the environment overwrites it, so the dump can
 	// tell "the environment supplied it" from "the environment replaced the one
 	// in the file" — the second means the file's key is dead weight, and its
@@ -258,7 +277,8 @@ func resolve(base, path string) string {
 //
 // The endpoints are shown as scheme, host and path, because a password, a
 // query string or a fragment can carry a credential, and this is the text that
-// gets pasted into an email to support.
+// gets pasted into an email to support. A value with a character that does not
+// print, a tab in a path say, is shown quoted, so that it can be seen.
 //
 // The layout deliberately mirrors the TOML file, section headers included, so
 // the dump and the file can be read side by side.
@@ -334,9 +354,16 @@ func (c Config) apiKeyOrigin() string {
 // orNone makes an empty value visible. A blank space in a dump reads as a
 // field nobody thought about; "(none)" reads as a field that is deliberately
 // unset, which for status.endpoint and log.file is a legitimate choice.
+//
+// A value with a character that does not print is quoted, so the character
+// shows as \t or \r. Printed raw, a carriage return sent the cursor back and
+// the rest of the line overwrote the start of it.
 func orNone(s string) string {
 	if s == "" {
 		return "(none)"
+	}
+	if strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return strconv.Quote(s)
 	}
 	return s
 }
@@ -384,6 +411,8 @@ func (c Config) Validate() error {
 		// Refused here, where somebody is standing at a keyboard, rather than
 		// at a race.
 		problems = append(problems, fmt.Errorf("agent_id %w", err))
+	} else if hasControl(c.AgentID) {
+		problems = append(problems, fmt.Errorf("agent_id %q contains a control character", c.AgentID))
 	}
 
 	if len(c.Sources) == 0 {
@@ -392,7 +421,7 @@ func (c Config) Validate() error {
 	}
 
 	seenName := map[string]int{}
-	seenListen := map[string]int{}
+	var listening []listenAt // the sources whose address passed, in order
 
 	for i, s := range c.Sources {
 		where := fmt.Sprintf("source[%d]", i)
@@ -405,16 +434,31 @@ func (c Config) Validate() error {
 			problems = append(problems, fmt.Errorf("%s: name is required", where))
 		case dup:
 			problems = append(problems, fmt.Errorf("%s: duplicate name, already used by source[%d]", where, prev))
+		case hasControl(s.Name):
+			problems = append(problems, fmt.Errorf("%s: name contains a control character", where))
 		default:
 			seenName[s.Name] = i
 		}
 
 		if err := checkListenAddr(s.Listen); err != nil {
 			problems = append(problems, fmt.Errorf("%s: listen %w", where, err))
-		} else if prev, dup := seenListen[s.Listen]; dup {
-			problems = append(problems, fmt.Errorf("%s: listen %q is already used by source[%d]", where, s.Listen, prev))
+		} else if prev, dup := socketTaken(listening, s.Listen); dup {
+			problems = append(problems, fmt.Errorf("%s: listen %q is already used by source[%d] (%q)",
+				where, s.Listen, prev, c.Sources[prev].Listen))
 		} else {
-			seenListen[s.Listen] = i
+			listening = append(listening, listenAt{source: i, addr: s.Listen})
+		}
+	}
+
+	// The status page is a socket like the sources, and was never compared
+	// with them. With a source on ":5000" and the page on "127.0.0.1:5000",
+	// both bound, and Timing & Scoring on the same PC reached the page: its
+	// passings went to an HTTP server and were never acknowledged.
+	if c.Status.Listen != "" && checkListenAddr(c.Status.Listen) == nil {
+		if prev, dup := socketTaken(listening, c.Status.Listen); dup {
+			problems = append(problems, fmt.Errorf(
+				"status.listen %q is already used by source[%d] (%q): an exporter connecting "+
+					"there could reach the status page instead", c.Status.Listen, prev, c.Sources[prev].Listen))
 		}
 	}
 
@@ -423,13 +467,135 @@ func (c Config) Validate() error {
 	problems = append(problems, c.Feed.validate()...)
 	problems = append(problems, c.Status.validate()...)
 	problems = append(problems, c.Log.validate()...)
+	problems = append(problems, c.checkFiles()...)
 
 	return errors.Join(problems...)
 }
 
+// listenAt is a source whose address passed checkListenAddr.
+type listenAt struct {
+	source int
+	addr   string
+}
+
+// hasControl reports whether s contains a control character: a tab, a line
+// break, a backspace. None belongs in any setting here, and the commonest way
+// to get one is a Windows path in double quotes.
+func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) >= 0 }
+
+// socketTaken reports which of the addresses already accepted, if any, is the
+// socket addr would bind. Two addresses are one socket when they share a port
+// and one of them is every address, or they are the same address. Compared as
+// text, ":5000" and "0.0.0.0:5000" passed, and the second then failed to bind.
+// Two different addresses on one port, 127.0.0.1 and 192.168.1.10, the system
+// allows, and so does this.
+func socketTaken(accepted []listenAt, addr string) (int, bool) {
+	host, port := socket(addr)
+	for _, a := range accepted {
+		h, p := socket(a.addr)
+		if p == port && (h == "" || host == "" || h == host) {
+			return a.source, true
+		}
+	}
+	return 0, false
+}
+
+// socket reads an address checkListenAddr accepted into what it binds: a port
+// as a number, so "05000" is 5000, and a host that is "" for every address.
+// localhost is read as 127.0.0.1, which is what Go binds for it.
+func socket(addr string) (host string, port int) {
+	host, p, _ := net.SplitHostPort(addr)
+	port, _ = strconv.Atoi(p)
+	if host == "localhost" {
+		return "127.0.0.1", port
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsUnspecified() {
+			return "", port
+		}
+		return ip.String(), port
+	}
+	return strings.ToLower(host), port
+}
+
+// checkFiles refuses two settings that name one file. Every file the agent
+// reads or writes has to be its own: a log file that is the outbox was renamed
+// away when the log rotated, and with it every passing not yet uploaded; the
+// next start found a text file where the outbox was. Found by the verifier on
+// 20 Nov 2026.
+func (c Config) checkFiles() []error {
+	var p []error
+	if c.Log.File != "" {
+		// SQLite keeps up to three more files beside the outbox.
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			if sameFile(c.Log.File, c.Store.Path+suffix) {
+				p = append(p, fmt.Errorf("log.file %q is the outbox's own file (store.path %q): "+
+					"rotating the log renames it, and with it every passing not yet sent",
+					c.Log.File, c.Store.Path))
+				break
+			}
+		}
+		if sameFile(c.Log.File, c.path) {
+			p = append(p, fmt.Errorf("log.file %q is the config file: rotating the log renames it", c.Log.File))
+		}
+	}
+	if sameFile(c.Store.Path, c.path) {
+		p = append(p, fmt.Errorf("store.path %q is the config file", c.Store.Path))
+	}
+	return p
+}
+
+// sameFile reports whether two paths name one file, as far as the text can
+// tell. Case is ignored, because Windows ignores it in file names, and so does
+// the Mac this is developed on.
+func sameFile(a, b string) bool {
+	return a != "" && b != "" && strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+// checkPath refuses a path that cannot mean on Windows what it appears to. The
+// rules are on the text rather than left to path/filepath, so that they hold,
+// and can be tested, on the Mac this is developed on too. key is the setting's
+// name inside its table, for the example in the message.
+//
+// A colon is allowed only in a drive letter at the very start, followed by \
+// or /. "D:outbox.db" names whatever folder was last current on drive D, and
+// Load, seeing a path that is not absolute, joins it to the config file's
+// folder as C:\Alumia\D:outbox.db, which is not a legal name. On a Mac, Load
+// joins C:\Alumia\outbox.db the same way, so that is refused there too.
+func checkPath(field, key, p string) error {
+	if hasControl(p) {
+		return fmt.Errorf("%s %q contains a control character. In double quotes, TOML reads "+
+			`\t, \r, \b and \n in a Windows path as a tab, a carriage return, a backspace and a `+
+			`line break: write the path in single quotes instead, as in %s = 'C:\Alumia\%s'`,
+			field, p, key, exampleFile[key])
+	}
+	rest := p
+	if len(p) >= 2 && p[1] == ':' && ('a' <= p[0]|0x20 && p[0]|0x20 <= 'z') {
+		if len(p) < 3 || (p[2] != '\\' && p[2] != '/') {
+			return fmt.Errorf(`%s %q names drive %s with no \ after it, which on Windows means `+
+				`whichever folder was last current on that drive. Write the whole path, as in `+
+				`%s = '%s\Alumia\%s'`, field, p, p[:2], key, p[:2], exampleFile[key])
+		}
+		rest = p[2:]
+	}
+	if strings.Contains(rest, ":") {
+		return fmt.Errorf(`%s %q has a ":" that is not a drive letter at the start. On Windows `+
+			`a path is written whole and in single quotes, as in %s = 'C:\Alumia\%s'`,
+			field, p, key, exampleFile[key])
+	}
+	return nil
+}
+
+var exampleFile = map[string]string{"path": "outbox.db", "file": "relay.log"}
+
 func checkListenAddr(addr string) error {
 	if addr == "" {
 		return errors.New(`is required, e.g. ":5000" for every interface`)
+	}
+	// A space is not part of any host, and " :5000" otherwise passed here
+	// and failed only when the socket was opened.
+	if strings.IndexFunc(addr, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Errorf("%q contains a space or a control character", addr)
 	}
 	_, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -473,13 +639,52 @@ func (s Store) validate() []error {
 	if strings.ContainsRune(s.Path, '?') {
 		p = append(p, fmt.Errorf("store.path %q cannot contain '?'", s.Path))
 	}
+	// A share rather than a disk in this PC. SQLite's write-ahead log, which
+	// the outbox uses, does not work over a network file system. A mapped
+	// drive letter is a share too and is not caught: telling one from a disk
+	// needs a Windows call that nothing here can test.
+	if strings.HasPrefix(s.Path, `\\`) || strings.HasPrefix(s.Path, "//") {
+		p = append(p, fmt.Errorf(`store.path %q is a network path: the outbox has to be on a disk `+
+			`in this PC, because SQLite's write-ahead log does not work over a network`, s.Path))
+	} else if err := checkPath("store.path", "path", s.Path); err != nil {
+		p = append(p, err)
+	}
 	// Pruning only ever removes events already delivered, so it cannot lose
-	// anything — but a typo'd 0 should not silently mean "keep nothing".
-	if s.RetentionDays < 1 {
+	// anything — but a typo'd 0 should not silently mean "keep nothing". The
+	// ceiling is a hundred years: the agent turns days into a time.Duration,
+	// and 213504 days wrapped round to 25 minutes.
+	if s.RetentionDays < 1 || s.RetentionDays > maxRetentionDays {
 		p = append(p, fmt.Errorf(
-			"store.retention_days must be at least 1, got %d", s.RetentionDays))
+			"store.retention_days must be from 1 to %d, got %d", maxRetentionDays, s.RetentionDays))
 	}
 	return p
+}
+
+// The limits on numbers. A floor stops a value that keeps a processor busy on
+// the timing PC or a server hammered; a ceiling stops one that overflows a
+// time.Duration further on, or breaks a promise the server contract makes.
+// The drills harness runs inside them, at 50ms, 250ms, 2s and 10s.
+const (
+	minWait          = Duration(10 * time.Millisecond) // retry_min, retry_max, batch_max_wait
+	minTimeout       = Duration(time.Second)
+	maxTimeout       = Duration(15 * time.Second) // the contract: "a maximum of 15 seconds"
+	maxBatchEvents   = 200                        // the contract: "a maximum of 200"
+	minIdleTimeout   = Duration(time.Second)
+	maxIdleTimeout   = Duration(24 * time.Hour)
+	minInterval      = Duration(time.Second)
+	maxRetentionDays = 36500
+	maxLogSizeMB     = 10240
+)
+
+// checkRange refuses a duration below min or, when max is not zero, above it.
+func checkRange(name string, d, min, max Duration) error {
+	if d < min || (max != 0 && d > max) {
+		if max == 0 {
+			return fmt.Errorf("%s must be at least %s, got %s", name, min, d)
+		}
+		return fmt.Errorf("%s must be from %s to %s, got %s", name, min, max, d)
+	}
+	return nil
 }
 
 func (u Upload) validate() []error {
@@ -492,24 +697,32 @@ func (u Upload) validate() []error {
 		p = append(p, fmt.Errorf(
 			"upload.api_key is required: set %s in the environment", EnvAPIKey))
 	}
-	if u.BatchMaxEvents < 1 {
+	// The ceiling is the server contract's: the server is built to expect at
+	// most 200 events in one request.
+	if u.BatchMaxEvents < 1 || u.BatchMaxEvents > maxBatchEvents {
 		p = append(p, fmt.Errorf(
-			"upload.batch_max_events must be at least 1, got %d", u.BatchMaxEvents))
+			"upload.batch_max_events must be from 1 to %d, got %d", maxBatchEvents, u.BatchMaxEvents))
 	}
 
 	// A slice, not a map: Go randomises map iteration order, which would shuffle
 	// the error output between runs and make any test on it flaky.
+	//
+	// A wait of 1ns passed when only zero was refused, and kept a processor
+	// busy: the drain went round its loop as fast as it could. The timeout's
+	// ceiling is the contract's again, which promises the server an answer is
+	// waited for 15 seconds at most.
 	for _, d := range []struct {
-		name string
-		val  Duration
+		name     string
+		val      Duration
+		min, max Duration
 	}{
-		{"upload.batch_max_wait", u.BatchMaxWait},
-		{"upload.timeout", u.Timeout},
-		{"upload.retry_min", u.RetryMin},
-		{"upload.retry_max", u.RetryMax},
+		{"upload.batch_max_wait", u.BatchMaxWait, minWait, 0},
+		{"upload.timeout", u.Timeout, minTimeout, maxTimeout},
+		{"upload.retry_min", u.RetryMin, minWait, 0},
+		{"upload.retry_max", u.RetryMax, minWait, 0},
 	} {
-		if d.val <= 0 {
-			p = append(p, fmt.Errorf("%s must be positive, got %s", d.name, d.val))
+		if err := checkRange(d.name, d.val, d.min, d.max); err != nil {
+			p = append(p, err)
 		}
 	}
 
@@ -528,9 +741,12 @@ func (f Feed) validate() []error {
 	// connection is instantly dead. There is no sensible "disabled" value here:
 	// a half-open socket that is never dropped costs passings that no longer
 	// exist anywhere.
-	if f.IdleTimeout <= 0 {
-		p = append(p, fmt.Errorf(
-			"feed.idle_timeout must be positive, got %s", f.IdleTimeout))
+	//
+	// The ceiling is because the listener's message limit is four times this,
+	// and 999999h, typed to mean "never", made that negative: every connection
+	// was dropped the moment it opened.
+	if err := checkRange("feed.idle_timeout", f.IdleTimeout, minIdleTimeout, maxIdleTimeout); err != nil {
+		p = append(p, err)
 	}
 	return p
 }
@@ -566,10 +782,10 @@ func (s Status) validate() []error {
 		if err := checkHTTPURL(s.Endpoint); err != nil {
 			p = append(p, fmt.Errorf("status.endpoint %w", err))
 		}
-		if s.Interval <= 0 {
+		if s.Interval < minInterval {
 			p = append(p, fmt.Errorf(
-				"status.interval must be positive when status.endpoint is set, got %s",
-				s.Interval))
+				"status.interval must be at least %s when status.endpoint is set, got %s",
+				minInterval, s.Interval))
 		}
 	}
 	return p
@@ -591,13 +807,24 @@ func (l Log) validate() []error {
 		p = append(p, fmt.Errorf("log.format %q is not one of: %s",
 			l.Format, strings.Join(logFormats, ", ")))
 	}
-	// Rotation bounds the log at roughly MaxSizeMB*(Keep+1). Zero would mean
-	// rotating on every line.
-	if l.MaxSizeMB < 1 {
-		p = append(p, fmt.Errorf("log.max_size_mb must be at least 1, got %d", l.MaxSizeMB))
+	if l.File != "" {
+		if err := checkPath("log.file", "file", l.File); err != nil {
+			p = append(p, err)
+		}
 	}
-	if l.Keep < 0 {
-		p = append(p, fmt.Errorf("log.keep must not be negative, got %d", l.Keep))
+	// Rotation bounds the log at roughly MaxSizeMB*(Keep+1). Zero would mean
+	// rotating on every line; the ceiling is 10GB, which no timing PC should
+	// give to a log.
+	if l.MaxSizeMB < 1 || l.MaxSizeMB > maxLogSizeMB {
+		p = append(p, fmt.Errorf("log.max_size_mb must be from 1 to %d, got %d", maxLogSizeMB, l.MaxSizeMB))
+	}
+	// At least one. The rotation library reads 0 as "keep every old file",
+	// not "keep none", so 0 passed and the bound above did not hold: the log
+	// grew until the disk was full and the outbox could not write. There is
+	// no way to ask it to keep none.
+	if l.Keep < 1 {
+		p = append(p, fmt.Errorf("log.keep must be at least 1, got %d: the log rotation reads 0 as "+
+			"keep every old file", l.Keep))
 	}
 	return p
 }

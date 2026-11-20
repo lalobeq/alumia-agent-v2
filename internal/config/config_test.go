@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1141,6 +1142,20 @@ func valid() Config {
 	return cfg
 }
 
+func refuses(t *testing.T, what string, cfg Config, field string) {
+	t.Helper()
+	if errs := problems(t, cfg.Validate()); !mentions(errs, field) {
+		t.Errorf("%s: Validate = %v, want a problem naming %s", what, errs, field)
+	}
+}
+
+func accepts(t *testing.T, what string, cfg Config) {
+	t.Helper()
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("%s: Validate refused it: %v", what, err)
+	}
+}
+
 // String covers %v and %s, and MarshalText covers the encoders, but not every
 // verb. For a verb that does not suit a string, %d say, fmt reports the
 // mistake by printing the value while it is already handling an error, and
@@ -1226,6 +1241,249 @@ func TestEndpointsAreShownWithoutWhatTheyCanCarry(t *testing.T) {
 	for _, s := range secrets {
 		if mentions(errs, s) {
 			t.Errorf("Validate's errors show %q: %v", s, errs)
+		}
+	}
+}
+
+// Every file the agent writes or reads has to be its own. A log file that is
+// the outbox is renamed away by rotation, and with it every passing not yet
+// uploaded; the two differing only in case is no protection, because Windows
+// and macOS both ignore case in file names. SQLite keeps three more files
+// beside the outbox, with these suffixes.
+func TestValidateRefusesALogFileThatIsAnotherFile(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "relay.db")
+	for _, log := range []string{db, filepath.Join(dir, "RELAY.db"), filepath.Join(dir, ".", "relay.db"),
+		db + "-wal", db + "-shm", db + "-journal"} {
+		cfg := valid()
+		cfg.Store.Path, cfg.Log.File = db, log
+		refuses(t, "log.file "+log, cfg, "log.file")
+	}
+	cfg := valid()
+	cfg.Store.Path, cfg.Log.File = db, filepath.Join(dir, "relay.log")
+	accepts(t, "a log file beside the outbox", cfg)
+
+	// The config file itself, which only Load knows the path of. The file
+	// written here is called alumia.toml.
+	t.Setenv(EnvAPIKey, "")
+	for _, tc := range []struct{ table, field string }{
+		{"[log]\nfile = 'ALUMIA.toml'", "log.file"},
+		{"[store]\npath = 'alumia.toml'", "store.path"},
+	} {
+		cfg, err := Load(writeConfig(t, minimalConfig+"\n"+tc.table+"\n"))
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		refuses(t, tc.field+" naming the config file", cfg, tc.field)
+	}
+}
+
+// A Windows path in double quotes is not a Windows path. TOML reads \t, \r, \b
+// and \n in it as a tab, a carriage return, a backspace and a line break, and
+// the file loaded and validated, and then could not be opened. The error has
+// to name the fix, because the mistake looks correct.
+const windowsPathsInDoubleQuotes = minimalConfig + `
+[store]
+path = "C:\timing\relay.db"
+
+[log]
+file = "D:\backup\relay.log"
+`
+
+func TestValidateRefusesWindowsPathsWrittenInDoubleQuotes(t *testing.T) {
+	t.Setenv(EnvAPIKey, "")
+	cfg, err := Load(writeConfig(t, windowsPathsInDoubleQuotes))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !strings.ContainsAny(cfg.Store.Path, "\t\r") {
+		t.Fatalf("store.path is %q, with no control character in it, so this proves nothing", cfg.Store.Path)
+	}
+	errs := problems(t, cfg.Validate())
+	for _, want := range []string{"store.path", "log.file", "single quotes"} {
+		if !mentions(errs, want) {
+			t.Errorf("Validate = %v, want a problem naming %s", errs, want)
+		}
+	}
+	// The dump is printed before Validate runs. Raw, the carriage return sent
+	// the cursor back and the rest of the line overwrote the start of it.
+	if dump := cfg.Redacted(); strings.ContainsAny(dump, "\t\r\b") || !strings.Contains(dump, `\t`) {
+		t.Errorf("Redacted() does not show the control characters as \\t and \\r:\n%s", dump)
+	}
+
+	// The fix the error names has to work. Only on Windows, because only
+	// there is C:\ the start of an absolute path.
+	if runtime.GOOS == "windows" {
+		fixed := strings.NewReplacer(`"C:\timing\relay.db"`, `'C:\timing\relay.db'`,
+			`"D:\backup\relay.log"`, `'D:\backup\relay.log'`).Replace(windowsPathsInDoubleQuotes)
+		cfg, err := Load(writeConfig(t, fixed))
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		accepts(t, "the same paths in single quotes", cfg)
+	}
+
+	// Every other string that matters, with a control character in it.
+	for _, tc := range []struct {
+		field  string
+		change func(*Config)
+	}{
+		{"agent_id", func(c *Config) { c.AgentID = "venue\t01" }},
+		{"name", func(c *Config) { c.Sources[0].Name = "start\tfinish" }},
+		{"store.path", func(c *Config) { c.Store.Path = "outbox\b.db" }},
+		{"log.file", func(c *Config) { c.Log.File = "relay\r.log" }},
+	} {
+		cfg := valid()
+		tc.change(&cfg)
+		refuses(t, tc.field+" with a control character", cfg, tc.field)
+	}
+}
+
+// Paths that pass for a path and mean something else on Windows. A share is
+// refused for the outbox because SQLite's write-ahead log, which the outbox
+// uses, does not work over a network file system. "D:outbox.db" is relative to
+// whatever folder was last current on drive D, and is joined to the config
+// file's folder as `C:\Alumia\D:outbox.db`, which is not a legal name. Load
+// does the same to C:\ on a Mac, so the colon is refused wherever it is.
+func TestValidateRefusesPathsThatMeanSomethingElseOnWindows(t *testing.T) {
+	for _, tc := range []struct{ field, path string }{
+		{"store.path", `\\nas\share\outbox.db`},
+		{"store.path", `//nas/share/outbox.db`},
+		{"store.path", `D:outbox.db`},
+		{"store.path", `C:\Alumia\D:outbox.db`},
+		{"store.path", `/Users/timing/C:\Alumia\outbox.db`},
+		{"log.file", `D:relay.log`},
+	} {
+		cfg := valid()
+		if tc.field == "store.path" {
+			cfg.Store.Path = tc.path
+		} else {
+			cfg.Log.File = tc.path
+		}
+		refuses(t, tc.path, cfg, tc.field)
+	}
+	for _, path := range []string{`C:\Alumia\outbox.db`, `C:/Alumia/outbox.db`, `outbox.db`, "/var/lib/alumia/outbox.db"} {
+		cfg := valid()
+		cfg.Store.Path = path
+		accepts(t, path, cfg)
+	}
+}
+
+// The rotation library reads keep = 0 as "keep every old file", not as "keep
+// none", so the documented bound of max_size_mb * (keep + 1) did not hold and
+// the log grew until the disk was full. It cannot be asked to keep none.
+func TestValidateRequiresAtLeastOneOldLogFile(t *testing.T) {
+	cfg := valid()
+	cfg.Log.Keep = 0
+	refuses(t, "keep = 0", cfg, "log.keep")
+	cfg.Log.Keep = 1
+	accepts(t, "keep = 1", cfg)
+}
+
+// Every number has a floor and a ceiling. Without them a value typed to mean
+// "never" overflowed: an idle timeout of 999999h made the listener's message
+// limit, four times it, negative, and every connection was dropped at once.
+// 213504 days of retention became 25 minutes. A wait of 1ns kept a processor
+// busy on the timing PC. The ceilings on batch size and timeout are the ones
+// the server contract promises.
+func TestValidateBoundsEveryNumber(t *testing.T) {
+	withHealth := func(c *Config, d time.Duration) {
+		c.Status.Endpoint = "https://api.alumia.example/v1/health"
+		c.Status.Interval = Duration(d)
+	}
+	for _, tc := range []struct {
+		field   string
+		bad, ok func(*Config)
+	}{
+		{"feed.idle_timeout",
+			func(c *Config) { c.Feed.IdleTimeout = Duration(999999 * time.Hour) },
+			func(c *Config) { c.Feed.IdleTimeout = Duration(24 * time.Hour) }},
+		{"feed.idle_timeout",
+			func(c *Config) { c.Feed.IdleTimeout = Duration(999 * time.Millisecond) },
+			func(c *Config) { c.Feed.IdleTimeout = Duration(time.Second) }},
+		{"upload.timeout",
+			func(c *Config) { c.Upload.Timeout = Duration(16 * time.Second) },
+			func(c *Config) { c.Upload.Timeout = Duration(15 * time.Second) }},
+		{"upload.timeout",
+			func(c *Config) { c.Upload.Timeout = Duration(999 * time.Millisecond) },
+			func(c *Config) { c.Upload.Timeout = Duration(time.Second) }},
+		{"upload.retry_min",
+			func(c *Config) { c.Upload.RetryMin = Duration(time.Nanosecond) },
+			func(c *Config) { c.Upload.RetryMin = Duration(10 * time.Millisecond) }},
+		{"upload.batch_max_wait",
+			func(c *Config) { c.Upload.BatchMaxWait = Duration(time.Nanosecond) },
+			func(c *Config) { c.Upload.BatchMaxWait = Duration(10 * time.Millisecond) }},
+		{"upload.batch_max_events",
+			func(c *Config) { c.Upload.BatchMaxEvents = 201 },
+			func(c *Config) { c.Upload.BatchMaxEvents = 200 }},
+		{"store.retention_days",
+			func(c *Config) { c.Store.RetentionDays = 36501 },
+			func(c *Config) { c.Store.RetentionDays = 36500 }},
+		{"log.max_size_mb",
+			func(c *Config) { c.Log.MaxSizeMB = 10241 },
+			func(c *Config) { c.Log.MaxSizeMB = 10240 }},
+		{"status.interval",
+			func(c *Config) { withHealth(c, 999*time.Millisecond) },
+			func(c *Config) { withHealth(c, time.Second) }},
+	} {
+		cfg := valid()
+		tc.bad(&cfg)
+		refuses(t, tc.field+" out of range", cfg, tc.field)
+		cfg = valid()
+		tc.ok(&cfg)
+		accepts(t, tc.field+" at its limit", cfg)
+	}
+}
+
+// Two listen addresses are the same socket when they share a port and one of
+// them is every address, or both are the same one. Compared as text, ":5000"
+// and "0.0.0.0:5000" passed and then failed to bind. The status page was never
+// compared with the sources at all, and with a source on ":5000" and the page
+// on "127.0.0.1:5000" both bound: Timing & Scoring on the same PC reached the
+// status page, and its passings were never acknowledged.
+func TestValidateRefusesTwoListenersOnOnePort(t *testing.T) {
+	for _, tc := range []struct{ a, b string }{
+		{":5000", ":05000"},
+		{":5000", "0.0.0.0:5000"},
+		{"127.0.0.1:5000", ":5000"},
+		{"[::]:5000", "127.0.0.1:5000"},
+		{"localhost:5000", "127.0.0.1:5000"},
+		{"127.0.0.1:5000", "127.0.0.1:5000"},
+	} {
+		cfg := valid()
+		cfg.Sources = []Source{{Name: "a", Listen: tc.a}, {Name: "b", Listen: tc.b}}
+		refuses(t, tc.a+" and "+tc.b, cfg, "listen")
+	}
+
+	cfg := valid()
+	cfg.Status.Listen = "127.0.0.1:5000"
+	refuses(t, "the status page on a source's port", cfg, "status.listen")
+
+	cfg = valid()
+	cfg.Sources = []Source{{Name: "a", Listen: "127.0.0.1:5000"}, {Name: "b", Listen: "192.168.1.10:5000"}}
+	accepts(t, "two different addresses on one port", cfg)
+	cfg.Sources[1].Listen = ":5001"
+	accepts(t, "two ports", cfg)
+
+	cfg = valid()
+	cfg.Sources[0].Listen = " :5000"
+	refuses(t, "a space where the host goes", cfg, "listen")
+}
+
+// The TOML reader matches keys to settings ignoring case, so a file setting
+// retention_days = 30 and then Retention_Days = 1 loaded with 1, and nothing
+// said the first had been replaced. Every key is lower case, so any other
+// spelling is refused.
+func TestLoadRefusesAKeyNotWrittenInLowerCase(t *testing.T) {
+	t.Setenv(EnvAPIKey, "")
+	for _, tc := range []struct{ body, key string }{
+		{minimalConfig + "\n[store]\nretention_days = 30\nRetention_Days = 1\n", "Retention_Days"},
+		{strings.Replace(minimalConfig, "[upload]", "[Upload]", 1), "Upload"},
+		{strings.Replace(minimalConfig, "api_key", "API_KEY", 1), "API_KEY"},
+	} {
+		_, err := Load(writeConfig(t, tc.body))
+		if err == nil || !strings.Contains(err.Error(), tc.key) {
+			t.Errorf("Load = %v, want an error naming %s", err, tc.key)
 		}
 	}
 }
