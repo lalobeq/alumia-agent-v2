@@ -407,7 +407,10 @@ footer a { color: var(--ink-2); }
       <tr><td class="k">400, 413, 422</td>
           <td>Lo trata como un error permanente en los datos. Divide el lote en partes para
               encontrar el evento que el servidor rechaza. Aparta ese evento y no lo envía nunca
-              más. Recuperarlo requiere trabajo manual en la PC de cronometraje.</td></tr>
+              más. Recuperarlo requiere trabajo manual en la PC de cronometraje. Si rechaza tres
+              seguidos sin aceptar ninguno entre ellos, el agente deja de apartar eventos y los
+              retiene todos, preguntando más o menos una vez por minuto, hasta que acepte uno de
+              nuevo o alguien lo reinicie.</td></tr>
       <tr><td class="k">3xx (una redirección)</td>
           <td>No la sigue, y la trata como un error de su propia configuración, igual que en la
               fila siguiente. Conserva todos los eventos y no envía nada hasta que alguien pone la

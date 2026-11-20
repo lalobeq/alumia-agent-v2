@@ -3,7 +3,9 @@ package upload
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,10 +63,9 @@ func storeN(t *testing.T, s *store.Store, n int) []string {
 			t.Fatalf("Append %d: %v", i, err)
 		}
 		ids[i] = store.EventID("10KM", protocol.FuncPassing, rec)
-		// received_at has millisecond resolution and Claim breaks a tie on id,
-		// which is a hash — so without this the claim order is arbitrary and
-		// "the poison is ninth" means nothing.
-		time.Sleep(time.Millisecond)
+		// No pause between them: Claim breaks a tie in received_at by rowid,
+		// the order rows were stored in, so "the poison is ninth" holds even
+		// when they share a millisecond.
 	}
 	return ids
 }
@@ -491,5 +492,133 @@ func TestAFailedQuarantineDoesNotSpendTheInterval(t *testing.T) {
 	}
 	if !u.mayQuarantine(time.Now()) {
 		t.Errorf("the next quarantine is blocked by one that never happened")
+	}
+}
+
+// refusing answers every payload the way a server whose validator has broken
+// would, or one that refuses a location nobody has mapped yet: 400, about the
+// data, so the drain splits the batch and quarantines what is left alone.
+func refusing(accept *atomic.Bool) *scriptedSender {
+	return &scriptedSender{result: func(context.Context) error {
+		if accept != nil && accept.Load() {
+			return nil
+		}
+		return fmt.Errorf("%w: 400 Bad Request", ErrRejected)
+	}}
+}
+
+// A server that refuses everything used to empty the race into quarantine,
+// one passing every 30 seconds with no ceiling, each one needing a person on
+// the timing PC to get back. After three refused in a row with nothing
+// accepted between, the agent cannot tell a broken server from bad data, so it
+// stops deciding: it holds the queue instead.
+func TestAServerRefusingEverythingQuarantinesThreeThenHolds(t *testing.T) {
+	s := openStore(t)
+	storeN(t, s, 10)
+	u := mustNew(t, s, refusing(nil), "venue-42", 4, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u.quarantineEvery = 0 // the clock is not what is under test
+
+	var err error
+	for range 8 {
+		_, err = u.drain(context.Background())
+	}
+	pending, quarantined := counts(t, s)
+	if quarantined != 3 {
+		t.Errorf("quarantined %d, want 3 and then a hold", quarantined)
+	}
+	if pending != 7 {
+		t.Errorf("%d still queued, want the other 7", pending)
+	}
+	if !errors.Is(err, errHolding) {
+		t.Errorf("the drain reported %v, want the hold", err)
+	}
+}
+
+// The count is of refusals with nothing accepted between them. One delivery,
+// even half of a split batch, says the server takes what it is given, so the
+// count starts again.
+func TestADeliveryResetsTheRefusalCount(t *testing.T) {
+	s := openStore(t)
+	storeN(t, s, 20)
+	var accept atomic.Bool
+	u := mustNew(t, s, refusing(&accept), "venue-42", 4, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u.quarantineEvery = 0
+	ctx := context.Background()
+
+	u.drain(ctx)
+	u.drain(ctx)
+	if _, q := counts(t, s); q != 2 {
+		t.Fatalf("quarantined %d after two refused passes, want 2", q)
+	}
+
+	accept.Store(true)
+	if n, err := u.drain(ctx); err != nil || n == 0 {
+		t.Fatalf("the accepting pass sent %d and returned %v", n, err)
+	}
+	accept.Store(false)
+	more := make([]protocol.Record, 10)
+	for i := range more {
+		more[i] = protocol.Record{"c": fmt.Sprintf("9%06d", i), "t": "13:20:00.000"}
+	}
+	if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, more, nil); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	for range 8 {
+		u.drain(ctx)
+	}
+	if _, q := counts(t, s); q != 2+3 {
+		t.Errorf("quarantined %d in all, want 5: the 2 before the delivery and 3 after it", q)
+	}
+}
+
+// Holding means asking once a pass, not splitting the batch again to find an
+// event the agent has already decided not to quarantine: one request, against
+// a server already refusing.
+func TestWhileHoldingEachPassSendsOnce(t *testing.T) {
+	s := openStore(t)
+	storeN(t, s, 10)
+	send := refusing(nil)
+	u := mustNew(t, s, send, "venue-42", 4, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u.quarantineEvery = 0
+	ctx := context.Background()
+
+	for range 4 { // three quarantines, and the pass that holds
+		u.drain(ctx)
+	}
+	before := send.calls.Load()
+	_, err := u.drain(ctx)
+	if n := send.calls.Load() - before; n != 1 {
+		t.Errorf("a pass while holding sent %d requests, want 1", n)
+	}
+	if !errors.Is(err, errHolding) {
+		t.Errorf("the pass reported %v, want the hold", err)
+	}
+	if _, q := counts(t, s); q != 3 {
+		t.Errorf("quarantined %d, want still 3", q)
+	}
+}
+
+// And the hold ends by itself once the server takes the batch again, which is
+// how a fixed server or a newly mapped location gets the race back without
+// anybody touching the timing PC.
+func TestAHoldClearsWhenTheServerAccepts(t *testing.T) {
+	s := openStore(t)
+	storeN(t, s, 10)
+	var accept atomic.Bool
+	u := mustNew(t, s, refusing(&accept), "venue-42", 4, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u.quarantineEvery = 0
+	ctx := context.Background()
+
+	for range 5 {
+		u.drain(ctx)
+	}
+	accept.Store(true)
+	n, err := u.drain(ctx)
+	if err != nil {
+		t.Fatalf("the first pass after the server came back returned %v", err)
+	}
+	if pending, quarantined := counts(t, s); n != 7 || pending != 0 || quarantined != 3 {
+		t.Errorf("sent %d, %d still queued, %d quarantined; want 7, 0 and 3", n, pending, quarantined)
 	}
 }

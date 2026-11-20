@@ -1363,6 +1363,31 @@
       <span class="stamp">19 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>Three refused in a row, with nothing accepted between, and the uploader holds instead of quarantining</h3>
+      <p>
+        The 30-second interval paced quarantines and did not bound them. A server refusing
+        everything, from a bad deploy or a location nobody has mapped yet, took one passing every
+        30 seconds into quarantine for as long as the race lasted, each needing a person on the
+        timing PC to get back. The verifier reasoned it; the tests here showed eight quarantined
+        in eight passes.
+      </p>
+      <p>
+        <b>Three, then hold.</b> Each refused event the drain quarantines counts, and any delivery,
+        even half of a split batch, starts the count again. At three the drain stops quarantining,
+        backs off as after any failure, and asks once a pass, without splitting, whether the server
+        takes the head batch; when it does, the hold ends by itself. Three rather than one, so that
+        a short run of genuinely bad events does not stop the feed; one would bound the damage to
+        a single passing but halt the race on two bad ones in a row. A restart releases a hold,
+        which is how a person tells the agent the events really are bad; the count is not saved.
+      </p>
+      <p>
+        This bounds the agent&rsquo;s side of the open question about an unrecognised location, and
+        does not settle it: what the server does with one is still the server&rsquo;s decision.
+      </p>
+      <span class="stamp">20 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -3344,6 +3369,22 @@
           <code>…52.3Z</code> and <code>…52.32Z</code>, and with the method removed, the layout
           ending <code>.999</code>, or the conversion to UTC dropped, each was caught. Both
           contract pages now say &ldquo;always three digits&rdquo;.
+        </td>
+      </tr>
+      <tr>
+        <td>20 Nov 2026</td>
+        <td>
+          Bounded the uploader verifier&rsquo;s main reasoned risk, a server refusing everything
+          slowly emptying the race into quarantine (see Decisions). Four tests, all seen failing
+          first: eight quarantined in eight passes against a ceiling of three; ten in all where a
+          delivery should have reset the count; three requests a pass where holding should send
+          one. Each of four wrong versions was then made real and caught: no reset, no counting,
+          splitting while holding, and the ceiling one too high. The wiki&rsquo;s claim that a bad
+          deploy could not empty a race is now true, and says why.
+          <br><br>
+          In passing, <code>storeN</code>&rsquo;s comment in the quarantine tests still said
+          <code>Claim</code> breaks ties by id; it is by <code>rowid</code> since 19 Nov, so the
+          millisecond pause it explained is gone too.
         </td>
       </tr>
       <tr>

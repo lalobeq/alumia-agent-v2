@@ -45,6 +45,26 @@ var errWaiting = errors.New("upload: refused, and not yet eligible to quarantine
 // seconds — waits, and is not lost, because the outbox is holding it.
 const quarantineEvery = 30 * time.Second
 
+// refusalsBeforeHolding is how many events the server may refuse, and the
+// agent quarantine, in a row with nothing accepted between them, before the
+// agent stops quarantining and holds the queue.
+//
+// quarantineEvery paces quarantines; it does not bound them. A server that
+// refuses everything, from a bad deploy or a location nobody has mapped yet,
+// took one passing every 30 seconds into quarantine, for as long as the race
+// lasted, and each needed a person on the timing PC to get back. After three
+// in a row the agent cannot tell a broken server from bad data, so it stops
+// deciding. Three rather than one, so that a short run of genuinely bad events
+// does not stop the feed: any delivery between them starts the count again.
+const refusalsBeforeHolding = 3
+
+// errHolding says the server has refused event after event and accepted none,
+// so the drain has stopped quarantining and is holding the queue: everything
+// stays on disk, the drain backs off as after any failure, and each pass asks
+// once whether the server takes the head batch again. Released by a delivery,
+// or by restarting the agent, which a person does once they have looked.
+var errHolding = errors.New("upload: holding the queue")
+
 // Uploader drains the outbox into the server.
 type Uploader struct {
 	store   *store.Store
@@ -57,6 +77,12 @@ type Uploader struct {
 	// lastQuarantine is touched only by the drain goroutine, which is the only
 	// thing that quarantines.
 	lastQuarantine time.Time
+
+	// refusedInARow counts the events quarantined after a refusal by the
+	// server since anything was last delivered; see refusalsBeforeHolding.
+	// Only the drain goroutine touches it, and it is not saved: a restart
+	// starts it again, which is how a person releases a hold.
+	refusedInARow int
 
 	// blocked says the head of the queue is something the drain cannot get past
 	// until the clock allows another quarantine.
@@ -340,6 +366,9 @@ func (u *Uploader) sendBatch(ctx context.Context, p Payload) (sent, stuck int, e
 		if err := u.store.MarkDelivered(ctx, p.IDs()); err != nil {
 			return 0, 0, fmt.Errorf("upload: marking %d delivered: %w", len(p.Events), err)
 		}
+		// Accepted, so the server takes what it is given: the refusals before
+		// this were about those events, and the count starts again.
+		u.refusedInARow = 0
 		return len(p.Events), 0, nil
 
 	case !errors.Is(err, ErrRejected):
@@ -347,6 +376,14 @@ func (u *Uploader) sendBatch(ctx context.Context, p Payload) (sent, stuck int, e
 		// Nothing is marked, so every one of these is still queued and the next
 		// drain returns them. Not marking is the whole of "requeue".
 		return 0, 0, fmt.Errorf("upload: sending %d events: %w", len(p.Events), err)
+
+	case u.refusedInARow >= refusalsBeforeHolding:
+		// Holding. Not split, because the event it would find is one the agent
+		// has decided not to quarantine: one request a pass, not the eight or
+		// so a split costs, against a server already refusing.
+		return 0, 0, fmt.Errorf("%w: the server has refused %d events in a row and accepted none, "+
+			"so the rest stay queued until it accepts one or the agent is restarted: %w",
+			errHolding, u.refusedInARow, err)
 
 	case len(p.Events) == 1:
 		// Refused on its own, so it is the cause and not a passenger — but not
@@ -359,6 +396,7 @@ func (u *Uploader) sendBatch(ctx context.Context, p Payload) (sent, stuck int, e
 		if qerr := u.quarantine(ctx, p.Events[0].ID, err.Error()); qerr != nil {
 			return 0, 0, qerr
 		}
+		u.refusedInARow++
 		return 0, 1, nil
 	}
 

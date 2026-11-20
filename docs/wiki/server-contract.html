@@ -182,7 +182,10 @@
       <tr><td class="k">400, 413, 422</td>
           <td>Treats it as a permanent error in the data. It splits the batch into parts to find
               the event that the server refuses. It sets that event aside and never sends it
-              again. To get it back needs manual work on the timing PC.</td></tr>
+              again. To get it back needs manual work on the timing PC. If you refuse three in a
+              row and accept nothing between them, the agent stops setting events aside and holds
+              all of them, asking about once a minute, until you accept one again or somebody
+              restarts it.</td></tr>
       <tr><td class="k">3xx (a redirect)</td>
           <td>Does not follow it, and treats it as its own configuration being wrong, as in the row
               below. It keeps all events and sends nothing until somebody sets the URL to where the

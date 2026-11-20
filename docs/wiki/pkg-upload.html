@@ -349,6 +349,33 @@
       waits rather than being lost, because the outbox is holding it &mdash; a slower recovery from
       one bad passing, in exchange for a bad deploy at the far end being unable to empty a race.
     </p>
+    <p>
+      That last claim was not true of the interval alone. It paced the quarantines and did not
+      bound them: a server refusing everything still took one passing every 30 seconds into
+      quarantine, about 120 an hour, for as long as the race lasted, each needing a person on the
+      timing PC to get back. Found by the verifier. Now three in a row with nothing accepted
+      between them is the ceiling: then the drain holds instead, as below.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · a server refusing everything looks like bad data, one event at a time</span>
+    <p>
+      Every refusal on its own looks exactly like a poisoned event, because the server&rsquo;s answer
+      says nothing about why. A broken validator at the far end, or a location nobody has mapped
+      yet at a moment only that location is sending, refuses every passing in turn, and splitting
+      finds each one guilty.
+    </p>
+    <p>
+      So <code>refusedInARow</code> counts the events quarantined after a refusal since anything was
+      delivered, and at <code>refusalsBeforeHolding</code>, three, the drain stops quarantining:
+      <code>errHolding</code>, the backoff after a failed pass, and one request a pass, without
+      splitting, to see whether the server takes the head batch again. A delivery, even half of a
+      split batch, starts the count again; so does restarting the agent, which is how a person
+      releases a hold once they have looked. The count is not saved, and nothing restarts the agent
+      by itself. Three rather than one, so a short run of genuinely bad events does not stop the
+      feed. Records unreadable in the outbox are not counted: those are not the server&rsquo;s doing.
+    </p>
   </div>
 
   <div class="callout trap">
@@ -516,6 +543,11 @@
         growing backlog rather than an emptied race, short enough that one genuinely poisoned
         passing is out of the way inside a minute. Nothing has measured which end of that it should
         be nearer, and it is not configurable.</li>
+    <li><b>Three refusals is a judgement too, and a hold over genuinely bad events needs a
+        person.</b> The agent cannot tell a broken server from three bad passings in a row, and a
+        restart is the only way to tell it which. A restart releases three more before it holds
+        again, and there is still no screen for <code>Release</code>, so what was quarantined
+        comes back only through a SQL client.</li>
     <li><b>The content/configuration split is a judgement, not a fact.</b> 413 is treated as
         content and 404 as configuration. The allowlist is deliberately conservative — an
         unrecognised status is never quarantined — and writing
