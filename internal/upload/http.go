@@ -92,6 +92,14 @@ type HTTPSender struct {
 	cfg    HTTPConfig
 	client *http.Client
 	log    *slog.Logger
+
+	// sleep is how pause waits: for d, or until ctx ends, whichever is first.
+	// It is a field so a test can record the waits instead of timing them.
+	// Timing them is what made the old test flaky: the waits are random, from
+	// a millisecond down to almost nothing, so "the send took at least 1 ms"
+	// failed about one run in twenty, and on Windows, where connecting to a
+	// closed port is slow, it passed whether or not anything paused.
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
 func NewHTTPSender(cfg HTTPConfig, log *slog.Logger) (*HTTPSender, error) {
@@ -105,7 +113,8 @@ func NewHTTPSender(cfg HTTPConfig, log *slog.Logger) (*HTTPSender, error) {
 		log = slog.Default()
 	}
 	return &HTTPSender{
-		cfg: cfg,
+		sleep: sleepUntil,
+		cfg:   cfg,
 		client: &http.Client{
 			// A timeout per attempt rather than one shared across all of them,
 			// or the first slow attempt eats the whole budget and the retries
@@ -232,7 +241,11 @@ func redirectTarget(resp *http.Response) string {
 
 // pause waits before the next attempt, and stops early if the context ends.
 func (h *HTTPSender) pause(ctx context.Context, attempt int) error {
-	d := backoff(h.cfg.RetryMin, h.cfg.RetryMax, attempt)
+	return h.sleep(ctx, backoff(h.cfg.RetryMin, h.cfg.RetryMax, attempt))
+}
+
+// sleepUntil waits for d, or until ctx ends, whichever comes first.
+func sleepUntil(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {

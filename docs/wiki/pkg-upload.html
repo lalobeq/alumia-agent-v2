@@ -415,6 +415,14 @@
       decorrelates them completely. Half the delay in expectation is a price worth paying for
       that.
     </p>
+    <p>
+      It also means a pause cannot be checked with a clock. The sender waits through its
+      <code>sleep</code> field, which the tests replace with a recorder: one pause between each
+      pair of attempts and none after the last, each within its attempt&rsquo;s limit, and over
+      fifty sends the second pause going past the first one&rsquo;s limit. The old check, that a
+      send took at least 1&nbsp;ms, failed about one run in twenty with waits that random, and on
+      Windows a slow connection to a closed port met it with no pause at all.
+    </p>
   </div>
 
   <div class="callout trap">

@@ -3246,6 +3246,21 @@
       <tr>
         <td>19 Nov 2026</td>
         <td>
+          Fixed the uploader verifier&rsquo;s seventh finding, that flaky test.
+          <code>HTTPSender</code> now waits through a <code>sleep</code> field, the real wait in
+          production, and the test records the waits instead of timing the send: one between each
+          pair of attempts, none after the last, each within its limit. It passed 500 runs in 500,
+          against about one failure in twenty before, and caught a sender that never paused, one
+          that paused after its last attempt and one that paused ten times too long, twenty runs in
+          twenty each. A pause that never grew would still have passed it, since a random wait has
+          no floor, so a second test sends fifty times and requires the second pause to go past the
+          first one&rsquo;s limit at least once; it caught a pause stuck at attempt one twenty runs
+          in twenty, and drawn correctly fails about once in 10<sup>15</sup>.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
           Fixed the listener verifier&rsquo;s third finding: every stop during traffic logged an
           ERROR for each buffered passing and set the status page to FAILING. Three changes: the
           read loop returns once the stop is asked for; a write that fails because of the stop is

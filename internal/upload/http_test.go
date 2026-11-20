@@ -213,8 +213,19 @@ func TestNetworkFailuresAreRetried(t *testing.T) {
 	url := srv.URL
 	srv.Close() // nothing is listening now
 
-	h, _ := NewHTTPSender(testConfig(url), quietLog())
-	start := time.Now()
+	cfg := testConfig(url)
+	h, _ := NewHTTPSender(cfg, quietLog())
+
+	// The waits are recorded rather than timed. Timing them asked whether the
+	// whole send took 1 ms, which random waits from (0, 1 ms] and (0, 2 ms]
+	// often do not add up to: it failed about one run in twenty here, and on
+	// Windows a slow connection attempt met it with no pause at all.
+	var waits []time.Duration
+	h.sleep = func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		return nil
+	}
+
 	err := h.Send(context.Background(), onePayload())
 	if err == nil {
 		t.Fatal("Send succeeded with nothing listening")
@@ -222,8 +233,50 @@ func TestNetworkFailuresAreRetried(t *testing.T) {
 	if errors.Is(err, ErrRejected) {
 		t.Error("an unreachable server was reported as a refusal")
 	}
-	if time.Since(start) < time.Millisecond {
-		t.Error("it did not pause between attempts")
+
+	// One pause between each pair of attempts, and none after the last.
+	if len(waits) != cfg.Attempts-1 {
+		t.Fatalf("paused %d times in %d attempts, want %d", len(waits), cfg.Attempts, cfg.Attempts-1)
+	}
+	// Each within its attempt's limit, which doubles from RetryMin up to
+	// RetryMax; drawn at random below it, so above zero is all that is fixed.
+	limit := cfg.RetryMin
+	for i, d := range waits {
+		if d <= 0 || d > limit {
+			t.Errorf("pause %d was %v, want in (0, %v]", i+1, d, limit)
+		}
+		limit = min(2*limit, cfg.RetryMax)
+	}
+}
+
+// The test above bounds each pause from above, which a pause that never grew
+// would also pass: a random wait has no floor. So over many sends the second
+// pause, drawn from (0, 2 ms], must sometimes go past the first one's 1 ms
+// limit. Drawn correctly it does half the time; that fifty sends never would
+// is about one chance in 10^15. A server that answers, rather than a closed
+// port, because Windows is slow to refuse a connection to one.
+func TestThePauseGrowsWithEachAttempt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	cfg := testConfig(srv.URL)
+	h, _ := NewHTTPSender(cfg, quietLog())
+	var longest time.Duration
+	var n int
+	h.sleep = func(_ context.Context, d time.Duration) error {
+		if n++; n%2 == 0 && d > longest { // every second pause of each send
+			longest = d
+		}
+		return nil
+	}
+
+	for range 50 {
+		h.Send(context.Background(), onePayload())
+	}
+	if longest <= cfg.RetryMin {
+		t.Errorf("the second pause never went past %v in 50 sends: the wait is not growing", cfg.RetryMin)
 	}
 }
 
