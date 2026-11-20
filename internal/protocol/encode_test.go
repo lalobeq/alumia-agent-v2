@@ -16,8 +16,14 @@ func mustEncoder(t *testing.T, name string) *Encoder {
 	return e
 }
 
+// A line break is refused as well as the three structural characters. Framing
+// skips line breaks in front of a message, because Timing & Scoring writes
+// "\r\n" after every one, so a name beginning with one reads back as a shorter
+// name, or as none. Refused anywhere in the name rather than only at the front:
+// a name is one line, and one rule is easier to state than two.
 func TestNewEncoderRejectsNamesTheFormatCannotCarry(t *testing.T) {
-	for _, name := range []string{"", "a@b", "a|b", "a$b", "@", "Test$"} {
+	for _, name := range []string{"", "a@b", "a|b", "a$b", "@", "Test$",
+		"\n", "\r", "\r\nTest", "\nTest", "Test\r\n", "Te\nst"} {
 		if e, err := NewEncoder(name); err == nil {
 			t.Errorf("NewEncoder(%q) = %q, want an error", name, e.Name())
 		}
@@ -166,6 +172,51 @@ func TestMessageRecords(t *testing.T) {
 	}
 }
 
+// Records refuses a last field only when it cannot be a number at all: empty,
+// or a record. It does not check that the number can be written back out, and
+// that is deliberate. A "|" or "$" in it passes here and is refused by the
+// acknowledgement, so the records are stored first and the message is then
+// left unacknowledged, which the sender resends. Refusing here would leave the
+// passings with the sender instead, resent the same way and never on disk.
+// The listener's half, stored and then not answered, is pinned in its tests.
+func TestRecordsLeavesAnUnechoableNumberToTheAcknowledgement(t *testing.T) {
+	e := mustEncoder(t, "Test")
+	for _, tc := range []struct{ in, number string }{
+		{"10KM@Passing@c=1@10|16", "10|16"},
+		{"10KM@Passing@c=1@1$6", "1$6"},
+		{"10KM@Passing@c=1@1$", "1$"},
+		{"Finish@Marker@n=A@4|", "4|"},
+	} {
+		// Through the framer, so that each of these is known to be something
+		// that can arrive, and not only something Records can be handed.
+		s := NewScanner(strings.NewReader(tc.in + "@$"))
+		if !s.Scan() {
+			t.Fatalf("%q did not frame: %v", tc.in, s.Err())
+		}
+		m, err := ParseMessage(s.Text())
+		if err != nil {
+			t.Fatalf("ParseMessage(%q): %v", tc.in, err)
+		}
+		recs, unreadable, number, err := m.Records()
+		if err != nil {
+			t.Errorf("Records(%q): %v, want the records and the number", tc.in, err)
+			continue
+		}
+		if len(recs) != 1 || len(unreadable) != 0 || number != tc.number {
+			t.Errorf("Records(%q) = %v, %v, %q; want one record and number %q",
+				tc.in, recs, unreadable, number, tc.number)
+		}
+
+		ack := e.AckPassing
+		if m.Function == FuncMarker {
+			ack = e.AckMarker
+		}
+		if got, err := ack(number); err == nil {
+			t.Errorf("acknowledging %q produced %q, want a refusal", number, got)
+		}
+	}
+}
+
 func TestMessageRecordsRejections(t *testing.T) {
 	tests := []struct {
 		name string
@@ -254,6 +305,12 @@ func TestAcknowledgeTheVendorsExamples(t *testing.T) {
 //
 // The second case is a Marker an operator could type: the format has no way to
 // escape a "|" in a name, so "Wave 1|2" splits into "n=Wave 1" and "2".
+//
+// The last three are an empty field, which is unreadable too. A name typed as
+// "Lap@" arrives as "n=Lap@@4": the name comes back as "Lap", and the empty
+// field after it is the only sign it was cut. Read as an empty record, it was
+// stored as a passing with nothing in it, sent to the server, and logged
+// nowhere; "Lap@B" was reported, because its leftover "B" cannot be read.
 func TestAnUnreadableRecordDoesNotCostTheMessage(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -267,6 +324,15 @@ func TestAnUnreadableRecordDoesNotCostTheMessage(t *testing.T) {
 		{"a Marker whose typed name has a separator in it",
 			"Start@Marker@n=Wave 1|2|t=09:00:00.000@1017",
 			nil, []string{"n=Wave 1|2|t=09:00:00.000"}},
+		{"a Marker whose typed name ends in the separator",
+			"Finish@Marker@t=11:03:40.347|mt=Marker|n=Lap@@4",
+			[]string{"Lap"}, []string{""}},
+		{"an empty field between good records",
+			"10KM@Passing@c=0000041@@c=0000043@1016",
+			[]string{"0000041", "0000043"}, []string{""}},
+		{"a Passing whose only record is empty",
+			"10KM@Passing@@1016",
+			nil, []string{""}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

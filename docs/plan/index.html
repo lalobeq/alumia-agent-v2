@@ -1388,6 +1388,32 @@
       <span class="stamp">20 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>An empty field in a Passing or Marker is an unreadable record, not an empty one and not a refusal</h3>
+      <p>
+        The format has no escaping, so a Marker an operator names <code>Lap@</code> arrives as
+        <code>n=Lap@@4</code>. The name reads as <code>Lap</code>, and the empty field after it is
+        the only sign it was cut. That field was read as a record with no keys: stored as a passing
+        with nothing in it, sent to the server, and logged nowhere. <code>Lap@B</code>, by
+        contrast, was reported, because its leftover <code>B</code> cannot be read.
+      </p>
+      <p>
+        <b>Now it is unreadable</b>, like any record that cannot be read: quarantined with its
+        text, which is empty, a warning in the log with the message number, and the message still
+        acknowledged. Refusing the whole message instead was the other choice, and it is the one
+        already rejected for a bad record: the sender resends the same bytes, so the refusal comes
+        back every 20 seconds and the good records beside it are never stored. Every empty field at
+        one location and function shares one quarantined row, because the row is named by its
+        content; nothing is lost by that, since they carry nothing.
+      </p>
+      <p>
+        The rule is in <code>Message.Records</code>, not <code>ParseRecord</code>, because the
+        uploader reads stored records back with <code>ParseRecord</code>. The reference refuses an
+        empty record in its record parser; same rule, different place.
+      </p>
+      <span class="stamp">20 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -1414,6 +1440,9 @@
       Not speed: the 25 Sep race produced 1,034 passings, far inside what the soak gate proved. Any large change it produces stays out of the week of an event. Added 2 Oct 2026.</li>
     <li><b>A cap on connections per peer address</b>, beside the cap of 64 overall. Today one machine on the venue network can take every slot, with junk messages that restart the watchdog&rsquo;s message limit; a cap per address would leave room for Timing &amp; Scoring. Needs a decision on how many one address may hold, since one timing PC can run several exporters. Added 19 Nov 2026.</li>
     <li><b>A version number in the binary</b>, which the program can report — a subcommand, the status page. The client gets an executable and no source, so the first question about any reported fault is which build is installed, and today nothing answers it. Small, and worth doing before the first delivery. Added 3 Oct 2026.</li>
+    <li><b>A short fuzz run in CI.</b> <code>FuzzEncodeThenParse</code> went two months failing because nobody ran it after the 26 Sep framing change; <code>make check</code> runs only the saved inputs. A few seconds per target would have caught it. Needs a decision on how long, since a check that sometimes fails for want of time is one people learn to ignore. Added 20 Nov 2026.</li>
+    <li><b>Framing that does not slow down on a slow sender.</b> Each new read makes <code>ScanMessages</code> search the whole buffer again, so a 256KB message arriving a byte at a time costs 13 seconds of processor time. Real reads are about 1.4KB, so only a hostile device on the venue network could cause it. The fix is to remember how far the search has got. Added 20 Nov 2026.</li>
+    <li><b>Capture an accented location or bib text from the real exporter</b> at the next session with Timing &amp; Scoring, before deciding where text encoding is handled. Today bytes pass through untouched, and the uploader&rsquo;s JSON turns every byte that is not valid UTF-8 into the same character, so two different names can arrive at the server looking identical. The 25 Sep capture is all plain ASCII. Added 20 Nov 2026.</li>
   </ul>
 </section>
 
@@ -3404,6 +3433,41 @@
           three without the check, because <code>Serve</code> closing the connection at the stop
           raced the first acknowledgement. Driven through <code>Handle</code> directly, it fails
           five in five without the check and passes five in five with it.
+        </td>
+      </tr>
+      <tr>
+        <td>20 Nov 2026</td>
+        <td>
+          Ran the verifier on <code>internal/protocol</code>. No crash, and no case where a passing
+          sent correctly is lost, merged or acknowledged unread. Six findings; four fixed today.
+          <br><br>
+          An empty field is now an unreadable record (see Decisions). <code>CheckName</code> now
+          refuses a line break anywhere in a name: since the 26 Sep framing fix,
+          <code>agent_id = "\nTest"</code> passed validation and every reply read back as coming
+          from <code>Test</code>. <code>FuzzEncodeThenParse</code> found that in under a second, and
+          had not been run since that fix; its minimised input is now a saved seed. The reference
+          refuses line breaks in its server name too. The comment on <code>Records</code> claimed
+          it refuses any number that cannot be acknowledged; it does not, on purpose, since the
+          passings are then stored before the acknowledgement is refused. The comment now says so,
+          and a test pins the order. The wiki&rsquo;s fuzz description, its no-escaping trap and
+          the listener page&rsquo;s description of what is refused were wrong and are corrected.
+          <br><br>
+          Each new test was seen failing first, and each fix was then broken on purpose and
+          caught: the empty-field branch removed, the line-break check removed, the check narrowed
+          to the front of the name, and <code>Records</code> made to refuse a number like
+          <code>10|16</code>. The round-trip fuzz then ran 18 million inputs in a minute and passed.
+          <br><br>
+          One of the verifier&rsquo;s tests was kept, as
+          <code>FuzzScanMessagesDropsOnlyLineBreaks</code>: every byte framing consumes is either
+          part of a message or a line break in front of one. It closes a gap the protocol page had
+          listed since 26 Sep. Four broken versions of the skip were each caught by it alone, and
+          its saved inputs catch them without a fuzzing run. The rest of the verifier&rsquo;s copy
+          was deleted.
+          <br><br>
+          Not fixed, and on Possible work: framing slows with the square of the message size when
+          bytes arrive singly, and nothing decides what text encoding values are in. One limit of
+          the format is now written down on the protocol page: an <code>@$</code> typed into a bib
+          text can acknowledge a different message, whose passings are then never resent.
         </td>
       </tr>
     </tbody>

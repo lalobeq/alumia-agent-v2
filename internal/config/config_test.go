@@ -1048,7 +1048,7 @@ api_key = "k"
 // acknowledgement for the life of the process. Refused at validate time, where
 // somebody is standing at a keyboard, rather than at a race.
 func TestAgentIDIsRefusedIfItCannotGoOnTheWire(t *testing.T) {
-	for _, id := range []string{"venue@42", "venue|42", "venue$42", "@", "a$b"} {
+	for _, id := range []string{"venue@42", "venue|42", "venue$42", "@", "a$b", "\nvenue-42", "venue-42\r\n"} {
 		cfg := Defaults()
 		cfg.AgentID = id
 		cfg.Sources = []Source{{Name: "s", Listen: "127.0.0.1:5000"}}

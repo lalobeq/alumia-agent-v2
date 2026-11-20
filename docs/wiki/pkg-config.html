@@ -624,7 +624,9 @@ api_key           [not set]</code></pre>
     <p>
       It is the name this agent puts at the front of every reply it sends Timing &amp; Scoring, and
       the format has no escaping &mdash; so an <code>@</code>, <code>|</code> or <code>$</code> in
-      it would corrupt every acknowledgement for the life of the process.
+      it would corrupt every acknowledgement for the life of the process. A line break is refused
+      too, since 20 Nov 2026: a name beginning with one read back as a shorter name, because
+      framing skips line breaks in front of a message.
     </p>
     <p>
       The rule lives in <code>protocol.CheckName</code> and is called from here and from

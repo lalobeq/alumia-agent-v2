@@ -140,8 +140,11 @@
     <p class="role"><b>The promise includes the records that could not be read.</b> They are in
       <code>Unreadable</code>, with their text as it arrived, and the acknowledgement covers the
       whole message, so a sink must keep them too. Each one is logged as a warning with the
-      message number. A message is refused whole, without an acknowledgement, only when it cannot
-      be acknowledged at all: no records, or no usable message number.</p>
+      message number. A message is refused whole, neither stored nor acknowledged, only when its
+      records cannot be told from its number: no records, or a last field that cannot be a number.
+      A number that can be read but not written back, such as <code>10|16</code>, is the other
+      way round: the batch is stored, the reply is refused, and the error log says so. The sender
+      resends it every 20 seconds.</p>
     <p class="role">It takes a built <code>*protocol.Encoder</code> rather than a name, so a server
       name the wire format cannot carry is refused at startup rather than on the first reply.</p>
   </div>

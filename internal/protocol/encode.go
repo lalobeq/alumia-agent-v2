@@ -56,11 +56,26 @@ type Unreadable struct {
 // same refusal every 20 seconds, for ever. A Marker's name is typed by an
 // operator, and the format has no way to escape a "|" or an "=" in it.
 //
-// err is only for a message that cannot be acknowledged at all: the wrong
-// function, no records, or no usable message number. A last field containing
-// "=" is a record sitting where the number goes, because the sender left the
-// number off; taking it as the number acknowledged a message whose last record
-// was never stored.
+// An empty field is unreadable too, not an empty record. It is what a value
+// ending in "@" leaves behind: a Marker named "Lap@" arrives as "n=Lap@@4", the
+// name reads as "Lap", and the empty field after it is the only sign it was
+// cut. Read as a record, it was stored as a passing with nothing in it and
+// reported nowhere. ParseRecord still reads "" as an empty record, because the
+// uploader parses stored records with it; the rule is here, where fields come
+// off the wire.
+//
+// err is only for a message whose records cannot be told from its number: the
+// wrong function, no records, or a last field that cannot be a number at all.
+// That is an empty one, or one containing "=", which is a record sitting where
+// the number goes because the sender left the number off; taking it as the
+// number acknowledged a message whose last record was never stored.
+//
+// The number is not checked for being something the acknowledgement can write
+// back out. A "|" or "$" in it comes back here with no error, and AckPassing or
+// AckMarker refuses it. That order is deliberate: the records are stored first
+// and the message is left unacknowledged, which the sender resends. Refusing
+// here would leave the passings with the sender instead, resent the same way
+// and never on disk.
 func (m Message) Records() (recs []Record, unreadable []Unreadable, number string, err error) {
 	// Unsupported rather than malformed: an AckPing is valid V2, perfectly
 	// readable, and simply not a thing records can be taken out of. Calling it
@@ -88,6 +103,12 @@ func (m Message) Records() (recs []Record, unreadable []Unreadable, number strin
 	fields := m.Data[:len(m.Data)-1]
 	recs = make([]Record, 0, len(fields))
 	for _, f := range fields {
+		if f == "" {
+			unreadable = append(unreadable, Unreadable{Raw: f, Err: fmt.Errorf(
+				"%w: an empty record, which is what a value ending in %q looks like from here",
+				ErrMalformed, fieldSep)})
+			continue
+		}
 		r, err := ParseRecord(f)
 		if err != nil {
 			unreadable = append(unreadable, Unreadable{Raw: f, Err: err})
@@ -118,6 +139,14 @@ func NewEncoder(serverName string) (*Encoder, error) {
 
 // CheckName reports whether a string of ours may be put on the wire as it is.
 //
+// A line break is refused as well as the structural characters, anywhere in
+// the name. Framing skips line breaks in front of a message, because Timing &
+// Scoring writes "\r\n" after every one, so a name beginning with one read back
+// as a shorter name, or as none. Only the front is affected, but a name is one
+// line, and one rule is easier to state than two. They are not added to
+// structural, which also governs message numbers, where a line break harms
+// nothing.
+//
 // It is exported so that config can refuse a bad agent_id at validate time
 // rather than leaving NewEncoder to refuse it at run time, at a venue, with
 // somebody standing there. Two copies of this rule would be worse than one:
@@ -130,6 +159,10 @@ func CheckName(name string) error {
 	if i := strings.IndexAny(name, structural); i >= 0 {
 		return fmt.Errorf("%q contains %q at %d, which the format gives meaning to "+
 			"and offers no way to escape", name, name[i:i+1], i)
+	}
+	if i := strings.IndexAny(name, "\r\n"); i >= 0 {
+		return fmt.Errorf("%q contains a line break at %d, and a name is one line: "+
+			"line breaks in front of a message are skipped as the space between messages", name, i)
 	}
 	return nil
 }

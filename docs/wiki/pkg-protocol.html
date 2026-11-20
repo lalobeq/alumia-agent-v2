@@ -248,6 +248,23 @@
       Nothing closes it. No test asserts a behaviour here because there is no correct behaviour to
       assert — the information needed to recover is not on the wire.
     </p>
+    <p>
+      <b>When it breaks, it can lose a passing</b>, and not only the one with the odd bib. A bib
+      text of <code>A@7@$X</code> ends the message early, as
+      <code>Start@Passing@c=0000041|n=A@7</code>: one record, and <code>7</code> where the number
+      goes. That is stored and acknowledged as message 7. If a different message 7 is still waiting
+      for its acknowledgement, Timing &amp; Scoring takes it as delivered and never sends it again,
+      and its passings are lost. The rest, <code>X@1016</code>, is read as a function nobody
+      implements and ignored. The verifier reproduced this on 20 Nov 2026. It needs an
+      <code>@$</code> typed into a bib text, which is very unlikely, and nothing here can prevent
+      it.
+    </p>
+    <p>
+      An <code>@</code> on its own in a value is reported rather than lost. <code>n=A@B</code>
+      leaves a fragment, <code>B</code>, that cannot be read, and a name ending in <code>@</code>
+      leaves an empty field; both come back as unreadable records (see <code>Records</code>
+      below). The value itself is still cut short.
+    </p>
   </div>
 </section>
 
@@ -300,11 +317,29 @@
       one were never stored: the sender resends the same bytes, so the same refusal came every
       20 seconds, for ever. A Marker&rsquo;s name is typed by an operator, and the format has no
       way to escape a <code>|</code> in it.</p>
-    <p class="role"><code>err</code> is only for a message that cannot be acknowledged at all: the
-      wrong function, no records, or no usable number. A last field containing <code>=</code> is
-      refused as the number: it is a record, sitting where the number goes because the sender left
-      the number off. Taken as the number, it was acknowledged, and that record was never
-      stored.</p>
+    <p class="role"><b>An empty field is unreadable too</b>, not an empty record. It is what a value
+      ending in <code>@</code> leaves behind: a Marker named <code>Lap@</code> arrives as
+      <code>n=Lap@@4</code>, the name reads as <code>Lap</code>, and the empty field after it is the
+      only sign it was cut. Until 20 Nov 2026 it was read as a record with no keys, stored as a
+      passing with nothing in it, sent to the server, and logged nowhere. Now it is quarantined with
+      the other unreadable records and the listener logs a warning with the message number.
+      <code>ParseRecord("")</code> still returns an empty record and no error, because the uploader
+      reads stored records back with it; the rule is in <code>Records</code>, where fields come off
+      the wire. The reference refuses an empty record too, in its record parser.</p>
+    <p class="role"><code>err</code> is only for a message whose records cannot be told from its
+      number: the wrong function, no records, or a last field that cannot be a number at all.
+      That is an empty one, or one containing <code>=</code>, which is a record sitting where the
+      number goes because the sender left the number off. Taken as the number, it was acknowledged,
+      and that record was never stored.</p>
+    <p class="role"><b>The number is not checked for being something the acknowledgement can write
+      back.</b> A <code>|</code> or <code>$</code> in it, as in <code>10|16</code>, comes back with
+      no error, and <code>AckPassing</code> or <code>AckMarker</code> then refuses it. That order is
+      deliberate: the records are stored, and the message is left unacknowledged, which the sender
+      resends every 20 seconds and which holds one of its ten unacknowledged slots. Refusing here
+      instead would leave the passings with the sender, resent the same way and never on disk.
+      This differs from the reference on purpose: its decoder refuses a number it could not echo
+      back, so that everything it accepts can be acknowledged, and the passings in that message are
+      then never stored. No real cause of such a number is known.</p>
   </div>
 
   <div class="callout trap">
@@ -352,6 +387,23 @@
       there is no escaping to fall back on, so a name carrying <code>@</code>, <code>|</code> or
       <code>$</code> would corrupt not one message but every message for the life of the process.
       Refusing to start is the cheaper failure.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>CheckName</b>(name string) error</span>
+    <p class="role">The rule <code>NewEncoder</code> applies, exported so that
+      <a href="pkg-config.html"><code>config.Validate</code></a> refuses a bad
+      <code>agent_id</code> at a keyboard rather than at a venue. One copy of the rule, used by
+      both. It refuses an empty name, the three structural characters, and, since 20 Nov 2026, a
+      line break anywhere in the name.</p>
+    <p class="role">The line break is there because framing skips <code>\r</code> and
+      <code>\n</code> in front of a message. A name of <code>"\nTest"</code> passed until then, and
+      every reply read back as coming from <code>Test</code>; a name of <code>"\n"</code> read back
+      as no name at all. Only the front of a name is affected, but a name is one line, and one
+      rule is easier to state than two. Line breaks are not added to <code>structural</code>,
+      which also governs message numbers, where they harm nothing. The reference refuses
+      <code>\r</code> and <code>\n</code> in its server name too, with
+      <code>@</code> and <code>$</code>.</p>
   </div>
 
   <div class="api">
@@ -533,21 +585,32 @@
     names a page rather than a line of Go.
   </p>
   <p>
-    <code>fuzz_test.go</code> holds four targets, seeded from both corpus files. They assert more
-    than the absence of a panic, because "did not crash" is satisfied by a parser that silently
-    drops half its input:
+    <code>fuzz_test.go</code> holds five targets. The three over framing and the envelope are
+    seeded from both corpus files; <code>FuzzParseRecord</code> and
+    <code>FuzzEncodeThenParse</code> from inputs written by hand, plus the minimised inputs under
+    <code>testdata/fuzz/</code>. They assert more than the absence of a panic, because "did not
+    crash" is satisfied by a parser that silently drops half its input:
   </p>
   <ul class="plain">
     <li><b><code>FuzzScanMessages</code></b> — no framed token may contain the terminator, which
         would mean the cut landed in the wrong place, and the scanner may not return more bytes
         than it was given.</li>
+    <li><b><code>FuzzScanMessagesDropsOnlyLineBreaks</code></b> — every byte is accounted for.
+        Each message must be exactly the bytes in front of its terminator, the only bytes allowed
+        to vanish are <code>\r</code> and <code>\n</code> in front of a message, and no message may
+        begin with one. It calls <code>ScanMessages</code> directly, because a
+        <code>Scanner</code> hides the bytes it consumes without a message. Written by the
+        verifier on 20 Nov 2026; four broken versions of the skip were each caught by it alone:
+        no skip, a skip widened to spaces and tabs, an advance that forgot the skipped bytes, and
+        a message that kept them.</li>
     <li><b><code>FuzzParseMessage</code></b> — a round trip: rejoining the three parts on the
         separator must reproduce the input exactly.</li>
     <li><b><code>FuzzParseRecord</code></b> — nothing is silently lost. Every pair that went in
         comes back under its own key, and the key count equals the pair count.</li>
     <li><b><code>FuzzEncodeThenParse</code></b> — over arbitrary names and message numbers,
         anything the encoder agrees to produce must frame as exactly one message and decode back
-        to what went in.</li>
+        to what went in. It has two saved inputs, each a bug it found: a number of
+        <code>$</code>, on 7 Sep, and a name of <code>"\n"</code>, on 20 Nov.</li>
   </ul>
   <p class="note">
     Run them with <code>make fuzz</code>, or <code>make fuzz FUZZTIME=5m</code>. Plain
@@ -566,6 +629,22 @@
       immediately: it produced <code>AckPassing("$")</code> within a second and showed that the
       result frames as two messages, in code that had already been reviewed and whose safety had
       been argued for in writing.
+    </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap · a fuzz test nobody ran after the change it guards</span>
+    <p>
+      The 26 Sep line-break fix changed what framing does with the start of a message.
+      <code>FuzzEncodeThenParse</code> exists to catch exactly that kind of change, and would have
+      found the result in under a second: a name beginning with a line break, accepted by
+      <code>NewEncoder</code> and read back shorter. Nobody ran it. Plain <code>go test</code> runs
+      only the saved inputs, and none of them had a line break, so <code>make check</code> stayed
+      green for two months while the property on this page was false. The verifier found it on
+      20 Nov 2026.
+    </p>
+    <p>
+      Run <code>make fuzz</code> after any change to framing, parsing or encoding.
     </p>
   </div>
 
@@ -623,11 +702,6 @@
 <section>
   <h2>What this package still lacks</h2>
   <ul class="plain">
-    <li><b>A fuzz property for the line-break rule.</b> <code>FuzzScanMessages</code> checks that
-        no token contains the terminator. It does not check that no token begins with
-        <code>\r</code> or <code>\n</code>, which is the property the 26 Sep fix established. The
-        table and <code>TestRealExporterStream</code> pin it, but only for the inputs they
-        name.</li>
     <li><b>Only the first real exporter's bytes.</b> <code>\r\n</code> is what one Timing &amp;
         Scoring installation sent on one laptop. Another version or another exporter could separate
         messages differently. A space or tab would arrive as part of the location, visibly and
@@ -640,7 +714,21 @@
     <li><b>Fuzzing runs on demand, not in CI.</b> <code>make check</code> executes the seed corpus
         — including every input a fuzzer has crashed on — but does not search. Whether a bounded
         campaign belongs in CI is open; fuzzing is unbounded, so its duration is a choice, and a
-        check that sometimes fails for want of time is one people learn to ignore.</li>
+        check that sometimes fails for want of time is one people learn to ignore. The cost of
+        not having it is now known: <code>FuzzEncodeThenParse</code> went two months failing
+        without anyone running it (see the trap above).</li>
+    <li><b>Framing slows badly when a message arrives a few bytes at a time.</b> Each call to
+        <code>ScanMessages</code> searches the whole buffer again, so the work grows with the
+        square of the message size: at one byte per read, a 256KB message cost the verifier
+        13 seconds of processor time on the development Mac. Real reads are around 1.4KB, where
+        this does not show; it matters only for a hostile device on the venue network sending
+        slowly on purpose. The fix is to remember how far the search has got.</li>
+    <li><b>Nothing decides what text encoding the values are in.</b> Bytes pass through exactly as
+        they arrived, which is right for this layer, but no decision about it is written down.
+        The next step, the uploader&rsquo;s JSON encoding, replaces every byte that is not valid
+        UTF-8 with the same character, so <code>Caf\xe9</code> and <code>Caf\xe8</code> arrive at
+        the server looking identical. What Timing &amp; Scoring sends for an accented name is not
+        known: the 25 Sep bytes are all plain ASCII.</li>
     <li><b>Nothing enforces that a caller consults <code>SeverityOf</code>.</b> The taxonomy says
         what a failure costs; it cannot make the connection handler act on it. The rule that a
         malformed message must go <em>unacknowledged</em> lives in Phase&nbsp;2's handler, where

@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -42,6 +43,63 @@ func FuzzScanMessages(f *testing.F) {
 		}
 		if consumed > len(data) {
 			t.Fatalf("scanner returned %d bytes from a %d byte input", consumed, len(data))
+		}
+	})
+}
+
+// FuzzScanMessagesDropsOnlyLineBreaks is stricter than FuzzScanMessages about
+// where every byte goes. Each step either returns a message, which must be
+// exactly the bytes in front of its terminator, or returns none, and then
+// everything it consumed must be line breaks. So the only bytes that may vanish
+// are "\r" and "\n" in front of a message, and no message may begin with one.
+// That is the rule the 26 Sep fix established; the table and
+// TestRealExporterStream pin it only for the inputs they name.
+//
+// It calls ScanMessages directly, as bufio does at the end of a stream, rather
+// than going through a Scanner, because a Scanner hides the bytes it consumes
+// without returning a message, and those are what this checks.
+//
+// Written by the verifier on 20 Nov 2026.
+func FuzzScanMessagesDropsOnlyLineBreaks(f *testing.F) {
+	seedFromCorpus(f, func(m string) { f.Add([]byte(m)) })
+	f.Add([]byte(realExporterStream))
+	// A space after a line break is data. Skipping whitespace in general, as
+	// the reference does, would drop it; this seed makes plain go test catch
+	// that, with no fuzzing run.
+	f.Add([]byte("Start@Pong@$\r\n Meta@Ping@$"))
+	f.Add([]byte("\r\n\r\n"))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		rest := data
+		for len(rest) > 0 {
+			advance, tok, err := ScanMessages(rest, true)
+			if err != nil {
+				if !errors.Is(err, ErrTruncated) || advance != 0 {
+					t.Fatalf("ScanMessages(%q) = advance %d, %v; want ErrTruncated and no advance",
+						rest, advance, err)
+				}
+				return
+			}
+			if advance <= 0 || advance > len(rest) {
+				t.Fatalf("ScanMessages(%q) advanced %d of %d bytes", rest, advance, len(rest))
+			}
+
+			consumed := rest[:advance]
+			skipped := consumed
+			if tok != nil {
+				if len(tok) > 0 && (tok[0] == '\r' || tok[0] == '\n') {
+					t.Fatalf("message begins with a line break: %q", tok)
+				}
+				msg := append(append([]byte{}, tok...), terminator...)
+				if !bytes.HasSuffix(consumed, msg) {
+					t.Fatalf("message %q is not the bytes in front of the terminator in %q", tok, consumed)
+				}
+				skipped = consumed[:len(consumed)-len(msg)]
+			}
+			if len(bytes.Trim(skipped, "\r\n")) != 0 {
+				t.Fatalf("dropped %q, which is not only line breaks, from %q", skipped, consumed)
+			}
+			rest = rest[advance:]
 		}
 	})
 }

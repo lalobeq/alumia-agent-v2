@@ -133,6 +133,20 @@ func packageErrorPaths(t *testing.T) []errorPath {
 		_, err = e.AckPassing(number)
 		return err
 	}
+	// The error carried by the first record Records could not read. It is not
+	// returned as an error, because it does not cost the message, but it is
+	// stored with the record and it still has to say what kind of fault it is.
+	unreadableErr := func(raw string) error {
+		m, err := ParseMessage(raw)
+		if err != nil {
+			t.Fatalf("ParseMessage(%q): %v", raw, err)
+		}
+		_, unreadable, _, err := m.Records()
+		if err != nil || len(unreadable) == 0 {
+			t.Fatalf("Records(%q) = %d unreadable, %v; want one unreadable record", raw, len(unreadable), err)
+		}
+		return unreadable[0].Err
+	}
 	second := func(_ any, err error) error { return err }
 
 	return []errorPath{
@@ -154,6 +168,7 @@ func packageErrorPaths(t *testing.T) []errorPath {
 		{"passing, no record", recordsErr("10KM@Passing@1016"), Malformed},
 		{"passing, empty number", recordsErr("10KM@Passing@c=1@"), Malformed},
 		{"passing, a record where the number goes", recordsErr("10KM@Passing@c=1@c=2"), Malformed},
+		{"passing, an empty record", unreadableErr("10KM@Passing@c=1@@1016"), Malformed},
 
 		// A well-formed message this agent has nothing to do with.
 		{"records asked of the wrong function", recordsErr("Test@AckPing"), Unsupported},
@@ -162,6 +177,7 @@ func packageErrorPaths(t *testing.T) []errorPath {
 		// carrying on would mean silently failing to acknowledge.
 		{"encoder, name the wire cannot carry", second(NewEncoder("a@b")), Fatal},
 		{"encoder, empty name", second(NewEncoder("")), Fatal},
+		{"encoder, name with a line break", second(NewEncoder("\r\nTest")), Fatal},
 		{"encoder, empty message number", ackErr(""), Fatal},
 		{"encoder, number that never came off the wire", ackErr("1@2"), Fatal},
 	}
