@@ -145,12 +145,16 @@
   <h2>The drain loop</h2>
   <div class="api">
     <span class="sig">type <b>Sender</b> interface { Send(ctx context.Context, p Payload) error }</span>
-    <span class="sig">func <b>New</b>(st *store.Store, send Sender, agentID string, batch int, wait, retryMin, retryMax time.Duration, log *slog.Logger) *Uploader</span>
+    <span class="sig">func <b>New</b>(st *store.Store, send Sender, agentID string, batch int, wait, retryMin, retryMax time.Duration, log *slog.Logger) (*Uploader, error)</span>
     <span class="sig">func (u *Uploader) <b>Run</b>(ctx context.Context, wake &lt;-chan struct{})</span>
     <span class="sig">func <b>NewWake</b>() chan struct{}   ·   func <b>Wake</b>(ch chan&lt;- struct{})</span>
     <p class="role">Claim, quarantine what cannot go, send, mark — in that order, repeatedly,
       until the outbox is empty. Then wait for a wake or the batch interval, whichever comes
-      first.</p>
+      first. After a pass that failed, wait out a growing backoff instead, without listening for
+      wakes; see the trap below.</p>
+    <p class="role"><code>New</code> refuses a batch below one, which would claim nothing and send
+      nothing without a word, and a wait of zero or less, which would spin.
+      <code>config.Validate</code> refuses both first; this is for any other caller.</p>
   </div>
 
   <div class="callout rule">
@@ -393,7 +397,11 @@
     <span class="sig">func <b>ServerAskedToWait</b>(err error) (time.Duration, bool)</span>
     <span class="sig">func <b>NewHTTPSender</b>(cfg HTTPConfig, log *slog.Logger) (*HTTPSender, error)</span>
     <p class="role">POSTs the payload with the API key as a bearer token, and retries what is
-      worth retrying. It follows no redirect: the client&rsquo;s <code>CheckRedirect</code> returns
+      worth retrying. An error from the HTTP client is returned without the address in it: the
+      client quotes the whole endpoint, and Go masks a password there but not a query string, so
+      an endpoint ending <code>?token=…</code> put the token in an error that becomes the status
+      page&rsquo;s <code>upload_error</code>. The cancellation inside it is kept, so the drain still
+      tells a stop from a failure. It follows no redirect: the client&rsquo;s <code>CheckRedirect</code> returns
       <code>http.ErrUseLastResponse</code>, so a 3xx comes back as it is.</p>
   </div>
 

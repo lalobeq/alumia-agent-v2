@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -237,17 +238,14 @@ func (h *HTTPSender) Send(ctx context.Context, p Payload) error {
 func (h *HTTPSender) attempt(ctx context.Context, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.cfg.Endpoint, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("upload: building the request: %w", err)
+		return fmt.Errorf("upload: building the request: %w", withoutURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+h.cfg.APIKey)
 
 	resp, err := h.client.Do(req)
 	if err != nil {
-		// Deliberately not wrapped with the request: a URL can carry a query
-		// string, and an error that quotes it is an error that could quote a
-		// credential into a log file.
-		return fmt.Errorf("upload: sending: %w", err)
+		return fmt.Errorf("upload: sending: %w", withoutURL(err))
 	}
 	// Drained before closing so the connection can be reused. Without this
 	// every batch pays a new TCP handshake and a new TLS handshake, which on a
@@ -283,6 +281,23 @@ func (h *HTTPSender) attempt(ctx context.Context, body []byte) error {
 	default:
 		return fmt.Errorf("%w: %s", ErrMisconfigured, resp.Status)
 	}
+}
+
+// withoutURL drops the address from an error the HTTP client returns.
+//
+// The client's *url.Error quotes the whole endpoint. Go masks a password in it
+// but not the query string, so an endpoint ending ?token=… put the token in
+// the error, and the error becomes the status page's upload_error, which can
+// be posted to another host. A comment here said the request was deliberately
+// left out of the error, and it was not: the client had put it in. What went
+// wrong stays, as the operation and its reason; the endpoint is in the
+// configuration anyway.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+	}
+	return err
 }
 
 // redirectTarget says where a redirect pointed, for the error a person reads.

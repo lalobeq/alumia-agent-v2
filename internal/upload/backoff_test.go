@@ -79,7 +79,7 @@ func TestAFailedPassWaitsAndIgnoresWakes(t *testing.T) {
 		return errors.New("upload: server returned 503 Service Unavailable")
 	}}
 	const lo, hi = time.Millisecond, 10 * time.Millisecond
-	u := New(s, send, "venue-42", 200, time.Hour, lo, hi, quietLog())
+	u := mustNew(t, s, send, "venue-42", 200, time.Hour, lo, hi, quietLog())
 
 	var mu sync.Mutex
 	var waits []time.Duration
@@ -148,7 +148,7 @@ func TestAPassThatWorksResetsTheWait(t *testing.T) {
 		return nil
 	}}
 	logs := &logBuf{}
-	u := New(s, send, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond,
+	u := mustNew(t, s, send, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond,
 		slog.New(slog.NewTextHandler(logs, nil)))
 
 	var waits atomic.Int32
@@ -224,7 +224,7 @@ func TestAServerThatAsksToWaitIsLeftAlone(t *testing.T) {
 
 			s := openStore(t)
 			appendEvents(t, s, 1)
-			u := New(s, h, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+			u := mustNew(t, s, h, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
 			first := make(chan time.Duration, 1)
 			u.sleep = func(ctx context.Context, d time.Duration) error {
 				select {
@@ -268,7 +268,7 @@ func TestAStopDuringAnOutageLogsNothing(t *testing.T) {
 		return fmt.Errorf("upload: 5 attempts: %w", ctx.Err())
 	}}
 	logs := &logBuf{}
-	u := New(s, send, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond,
+	u := mustNew(t, s, send, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond,
 		slog.New(slog.NewTextHandler(logs, nil)))
 
 	stop := runUntil(t, u, NewWake())

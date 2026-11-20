@@ -95,13 +95,25 @@ type Uploader struct {
 // New builds an uploader. batch and wait are upload.batch_max_events and
 // batch_max_wait; retryMin and retryMax are retry_min and retry_max, which
 // bound the wait after a failed pass.
-func New(st *store.Store, send Sender, agentID string, batch int, wait, retryMin, retryMax time.Duration, log *slog.Logger) *Uploader {
+//
+// It refuses what cannot work, as NewHTTPSender does, rather than run it. A
+// batch below one claims nothing, so the drain takes the outbox for empty and
+// sends nothing, without a word; a wait of zero or less makes the loop spin.
+// config.Validate refuses both first, so this is for any caller that does not
+// come through it.
+func New(st *store.Store, send Sender, agentID string, batch int, wait, retryMin, retryMax time.Duration, log *slog.Logger) (*Uploader, error) {
+	if batch < 1 {
+		return nil, fmt.Errorf("upload: a batch of %d events would send nothing", batch)
+	}
+	if wait <= 0 {
+		return nil, fmt.Errorf("upload: a batch wait of %s would not wait at all", wait)
+	}
 	if log == nil {
 		log = slog.Default()
 	}
 	return &Uploader{store: st, send: send, agentID: agentID, batch: batch, wait: wait,
 		retryMin: retryMin, retryMax: retryMax, sleep: sleepUntil,
-		log: log, quarantineEvery: quarantineEvery}
+		log: log, quarantineEvery: quarantineEvery}, nil
 }
 
 // Wake nudges an uploader that something has arrived. It never blocks.

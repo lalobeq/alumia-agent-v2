@@ -63,6 +63,43 @@ func (f *fakeSender) breakIt(err error) {
 	f.fail = err
 }
 
+// mustNew is New for a test that means to build a working uploader.
+func mustNew(t *testing.T, st *store.Store, send Sender, agentID string, batch int,
+	wait, retryMin, retryMax time.Duration, log *slog.Logger) *Uploader {
+	t.Helper()
+	u, err := New(st, send, agentID, batch, wait, retryMin, retryMax, log)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return u
+}
+
+// New refuses what cannot work. A batch below one claimed nothing, so the drain
+// took the outbox for empty and sent nothing, without a word: the verifier saw
+// two passings still pending and no error. A wait of zero or less spins.
+func TestNewRefusesWhatCannotWork(t *testing.T) {
+	s := openStore(t)
+	for _, tc := range []struct {
+		name  string
+		batch int
+		wait  time.Duration
+	}{
+		{"a batch of none", 0, time.Second},
+		{"a negative batch", -1, time.Second},
+		{"no wait", 200, 0},
+		{"a negative wait", 200, -time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := New(s, newSender(), "venue-42", tc.batch, tc.wait, time.Second, time.Minute, quietLog()); err == nil {
+				t.Errorf("New accepted a batch of %d and a wait of %v", tc.batch, tc.wait)
+			}
+		})
+	}
+	if _, err := New(s, newSender(), "venue-42", 1, time.Nanosecond, time.Second, time.Minute, quietLog()); err != nil {
+		t.Errorf("New refused the smallest values that work: %v", err)
+	}
+}
+
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "outbox.db"))
@@ -104,7 +141,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestAWakeSendsWithoutWaitingForTheInterval(t *testing.T) {
 	s := openStore(t)
 	send := newSender()
-	u := New(s, send, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, send, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -144,7 +181,7 @@ func TestAWakeSendsWithoutWaitingForTheInterval(t *testing.T) {
 func TestTheIntervalSendsEvenWithoutAWake(t *testing.T) {
 	s := openStore(t)
 	send := newSender()
-	u := New(s, send, "venue-42", 200, 20*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, send, "venue-42", 200, 20*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -160,7 +197,7 @@ func TestABacklogDrainsInBatches(t *testing.T) {
 	send := newSender()
 	appendEvents(t, s, 250)
 
-	u := New(s, send, "venue-42", 100, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, send, "venue-42", 100, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	wake := NewWake()
@@ -195,7 +232,7 @@ func TestAFailedSendLeavesEverythingQueued(t *testing.T) {
 	send.breakIt(errors.New("no route to host"))
 	appendEvents(t, s, 5)
 
-	u := New(s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 	ctx, cancel := context.WithCancel(context.Background())
 	go u.Run(ctx, NewWake())
 
@@ -219,7 +256,7 @@ func TestAFailedSendLeavesEverythingQueued(t *testing.T) {
 func TestNothingIsSentWhenTheOutboxIsEmpty(t *testing.T) {
 	s := openStore(t)
 	send := newSender()
-	u := New(s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -233,7 +270,7 @@ func TestNothingIsSentWhenTheOutboxIsEmpty(t *testing.T) {
 
 func TestRunReturnsWhenCancelled(t *testing.T) {
 	s := openStore(t)
-	u := New(s, newSender(), "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, newSender(), "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -269,7 +306,7 @@ func TestWakeNeverBlocks(t *testing.T) {
 func TestNilLoggerIsAccepted(t *testing.T) {
 	s := openStore(t)
 	send := newSender()
-	u := New(s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, nil)
+	u := mustNew(t, s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -285,7 +322,7 @@ func TestNilLoggerIsAccepted(t *testing.T) {
 func TestAnUnusableOutboxDoesNotSpin(t *testing.T) {
 	s := openStore(t)
 	send := newSender()
-	u := New(s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close: %v", err)

@@ -295,7 +295,7 @@ func TestASlowServerProducesARealDuplicateThatTheServerAbsorbs(t *testing.T) {
 		t.Fatalf("NewHTTPSender: %v", err)
 	}
 
-	u := upload.New(st, send, "venue-42", 10, 20*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustUploader(t, st, send, "venue-42", 10, 20*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go u.Run(ctx, upload.NewWake())

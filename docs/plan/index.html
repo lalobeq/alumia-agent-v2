@@ -3311,6 +3311,28 @@
       <tr>
         <td>19 Nov 2026</td>
         <td>
+          Fixed the uploader verifier&rsquo;s ninth and tenth findings. The ninth: an error from the
+          HTTP client quoted the whole endpoint, and Go masks a password there but not a query
+          string, so a token in the endpoint reached <code>upload_error</code> on the status page.
+          The sender now drops the address and keeps the operation and its reason; a comment had
+          claimed this was already so. The test was seen failing first, quoting the token. A second
+          test holds that a stop mid-request still carries <code>context.Canceled</code>, which the
+          drain needs to tell a stop from a failure; it first passed with the cancellation
+          flattened to text, because the pause after the request returned it instead, and catches
+          that now that it allows one attempt. It also hung once, for want of reading the request
+          body: Go&rsquo;s server notices a client leaving only after that.
+          <br><br>
+          The tenth: <code>New</code> accepted a batch of zero, and then sent nothing without a
+          word. It now returns an error for a batch below one or a wait of zero or less, as
+          <code>NewHTTPSender</code> does; each check was removed in turn and caught. The tests
+          build uploaders through a helper that fails the test if <code>New</code> refuses.
+          Making the config refuse a query string in the endpoint was not done: it would be a
+          policy, and the key travels in a header.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
           Fixed the listener verifier&rsquo;s third finding: every stop during traffic logged an
           ERROR for each buffered passing and set the status page to FAILING. Three changes: the
           read loop returns once the stop is asked for; a write that fails because of the stop is

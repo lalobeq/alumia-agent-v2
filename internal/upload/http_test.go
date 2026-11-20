@@ -495,3 +495,66 @@ func TestTheKeyIsNeverSentToARedirectTarget(t *testing.T) {
 		t.Errorf("the plain-http server was sent %q", v)
 	}
 }
+
+// The endpoint can carry a query string, and a URL can carry a user name and
+// password. The HTTP client's error quotes the whole address, and that error
+// becomes the status page's upload_error, which can be posted to another host,
+// so it must not carry either. The endpoint is in the configuration anyway.
+// What went wrong stays: the dial and its reason.
+func TestANetworkErrorDoesNotQuoteTheURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	host := srv.Listener.Addr().String()
+	srv.Close() // nothing is listening now
+
+	h, err := NewHTTPSender(testConfig("http://agent:pw-31337@"+host+"/ingest?token=q-secret-77"), quietLog())
+	if err != nil {
+		t.Fatalf("NewHTTPSender: %v", err)
+	}
+	h.sleep = func(context.Context, time.Duration) error { return nil }
+
+	err = h.Send(context.Background(), onePayload())
+	if err == nil {
+		t.Fatal("Send succeeded with nothing listening")
+	}
+	for _, secret := range []string{"q-secret-77", "pw-31337"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("the error quotes %q from the endpoint: %v", secret, err)
+		}
+	}
+	if !strings.Contains(err.Error(), "dial") {
+		t.Errorf("the error no longer says what failed: %v", err)
+	}
+}
+
+// Taking the address out of the client's error must leave what is inside it
+// reachable. The drain tells a stop from a failure by finding the cancellation
+// in the error, so a stop that arrives while a request is in flight must still
+// carry context.Canceled, or it is logged as a failure again.
+func TestAStopMidRequestIsStillAStop(t *testing.T) {
+	// A server that has not answered yet. It reads the body first, because
+	// Go's server notices a client going away only once the body has been
+	// read: without that the handler waited for ever and Close waited on it.
+	// Bounded too, so a mistake here costs a failure, not a hung run.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(settle):
+		}
+	}))
+	defer srv.Close()
+
+	// One attempt, so the request's own error is what Send returns. With more,
+	// the pause after the cancelled request returns context.Canceled itself,
+	// and the test passed with the request's error flattened to text.
+	cfg := testConfig(srv.URL)
+	cfg.Attempts = 1
+	h, _ := NewHTTPSender(cfg, quietLog())
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+
+	err := h.Send(ctx, onePayload())
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("a stop mid-request returned %v, which does not carry context.Canceled", err)
+	}
+}

@@ -201,9 +201,12 @@ func assemble(cfg config.Config, log *slog.Logger) (r *relay, err error) {
 	// Sender is an interface, and a Handler is a function. Watching the program
 	// is the assembly's job, because the assembly is the only thing that can
 	// see all of it at once.
-	up := upload.New(st, watchSender{inner: send, h: h}, cfg.AgentID,
+	up, err := upload.New(st, watchSender{inner: send, h: h}, cfg.AgentID,
 		cfg.Upload.BatchMaxEvents, time.Duration(cfg.Upload.BatchMaxWait),
 		time.Duration(cfg.Upload.RetryMin), time.Duration(cfg.Upload.RetryMax), log)
+	if err != nil {
+		return nil, err
+	}
 
 	handler := listener.Handle(watchSink(sink(st, h, wake), h), enc,
 		time.Duration(cfg.Feed.IdleTimeout), log)
