@@ -624,7 +624,8 @@ func TestCheckHTTPURLRejectsPlainHTTPExceptOnLoopback(t *testing.T) {
 			}
 			// Every rejection quotes what was written, so an operator sees
 			// their own typo rather than a description of it. The empty case
-			// has nothing to quote.
+			// has nothing to quote. A password or query string would be cut
+			// out first; none of these has one.
 			if tc.wantErr && tc.raw != "" && !strings.Contains(err.Error(), tc.raw) {
 				t.Errorf("error should quote the input %q, got: %v", tc.raw, err)
 			}
@@ -1124,5 +1125,107 @@ func TestANonLoopbackStatusPageMustBeAskedFor(t *testing.T) {
 	c.Status.Listen = ""
 	if err := c.Validate(); err != nil {
 		t.Errorf("an empty status.listen was refused: %v", err)
+	}
+}
+
+// The tests below come from the verifier's run on this package, 20 Nov 2026.
+// Each one failed against the code as it was.
+
+// valid is a configuration Validate accepts, for a test to change one thing in.
+func valid() Config {
+	cfg := Defaults()
+	cfg.AgentID = "venue-oslo-01"
+	cfg.Sources = []Source{{Name: "start-finish", Listen: ":5000"}}
+	cfg.Upload.Endpoint = "https://api.alumia.example/v1/passings"
+	cfg.Upload.APIKey = Secret("sk-PRETEND")
+	return cfg
+}
+
+// String covers %v and %s, and MarshalText covers the encoders, but not every
+// verb. For a verb that does not suit a string, %d say, fmt reports the
+// mistake by printing the value while it is already handling an error, and
+// that path skips String; %#v skips it too, looking for GoString instead. go
+// vet catches a literal format, not one held in a variable.
+//
+// %p is left out, and it is the one gap Format cannot close: fmt handles %p
+// before it looks for any method, so a struct holding a Secret, printed with
+// %p, prints its fields raw. go vet refuses %p on anything that is not a
+// pointer when the format is written out.
+func TestSecretStaysOutOfEveryVerb(t *testing.T) {
+	cfg := valid()
+	cfg.Upload.APIKey = Secret(testKey)
+	verbs := "v s q x X d t b c o O e E f F g G U"
+	for verb := range strings.FieldsSeq(verbs) {
+		for _, flag := range []string{"", "+", "#", "+#", "-12", "012"} {
+			format := "%" + flag + verb
+			for _, v := range []any{cfg.Upload.APIKey, cfg.Upload, cfg, &cfg} {
+				if out := fmt.Sprintf(format, v); strings.Contains(out, testKey) {
+					t.Errorf("%s of %T leaks the key: %s", format, v, out)
+				}
+			}
+		}
+	}
+}
+
+// When a value cannot be read, the TOML reader quotes what it found, and for
+// api_key that is the key. Load's error goes to stderr and, under the service,
+// to the Windows Event Log.
+func TestLoadKeepsAnUnreadableKeyOutOfItsError(t *testing.T) {
+	t.Setenv(EnvAPIKey, "")
+	const key = "Zq7Xw9Kp3Lm5Vb2Nc8Rt"
+	for _, line := range []string{
+		"api_key = " + key, // no quotes at all
+		`api_key = "` + key[:6] + `\u` + key[6:] + `"`, // a backslash read as an escape
+		"API_KEY = " + key, // and spelt in capitals
+	} {
+		body := strings.Replace(minimalConfig, `api_key = "sk-PRETEND"`, line, 1)
+		_, err := Load(writeConfig(t, body))
+		if err == nil {
+			t.Errorf("%s: loaded, want an error", line)
+			continue
+		}
+		if strings.Contains(err.Error(), key[:6]) {
+			t.Errorf("%s: the error carries the key: %v", line, err)
+		}
+		if !strings.Contains(err.Error(), "api_key") {
+			t.Errorf("%s: the error does not say which setting to fix: %v", line, err)
+		}
+	}
+}
+
+// An endpoint can carry a password, and a query string can carry a token. The
+// dump is what gets pasted into an email to support, and Validate's errors go
+// to stderr and the Event Log, so both show scheme, host and path only.
+func TestEndpointsAreShownWithoutWhatTheyCanCarry(t *testing.T) {
+	secrets := []string{"hunter2", "tok-SECRET", "frag-SECRET"}
+
+	cfg := valid()
+	cfg.Upload.Endpoint = "https://relay:hunter2@api.alumia.example/v1/passings?token=tok-SECRET#frag-SECRET"
+	cfg.Status.Endpoint = "https://api.alumia.example/v1/health?token=tok-SECRET"
+	dump := cfg.Redacted()
+	for _, s := range secrets {
+		if strings.Contains(dump, s) {
+			t.Errorf("Redacted() shows %q:\n%s", s, dump)
+		}
+	}
+	for _, s := range []string{"https://api.alumia.example/v1/passings", "https://api.alumia.example/v1/health"} {
+		if !strings.Contains(dump, s) {
+			t.Errorf("Redacted() no longer shows where it sends: want %q in\n%s", s, dump)
+		}
+	}
+
+	bad := valid()
+	bad.Upload.Endpoint = "http://relay:hunter2@api.alumia.example/v1/passings?token=tok-SECRET"
+	bad.Status.Endpoint = "https://relay:hunter2@api.alumia.example/%zz?token=tok-SECRET"
+	errs := problems(t, bad.Validate())
+	for _, field := range []string{"upload.endpoint", "status.endpoint"} {
+		if !mentions(errs, field) {
+			t.Errorf("Validate = %v, want a problem naming %s", errs, field)
+		}
+	}
+	for _, s := range secrets {
+		if mentions(errs, s) {
+			t.Errorf("Validate's errors show %q: %v", s, errs)
+		}
 	}
 }

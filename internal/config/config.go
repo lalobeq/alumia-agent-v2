@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -66,6 +67,17 @@ func (s Secret) String() string {
 }
 
 func (s Secret) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
+
+// Format makes every fmt verb print what String prints. String alone left
+// gaps: for a verb that does not suit a string, %d say, fmt reports the
+// mistake by printing the value while it is already handling an error, and
+// that path does not call String; %#v looks for GoString instead. Found by the
+// verifier on 20 Nov 2026, with the key printed under fourteen verbs.
+//
+// One gap is left, and it is fmt's own: %p is dealt with before any method is
+// looked for, so a struct holding a Secret, printed with %p, shows it. go vet
+// refuses %p on anything but a pointer when the format is written out.
+func (s Secret) Format(f fmt.State, verb rune) { io.WriteString(f, s.String()) }
 
 // Reveal returns the key itself, for the one caller that has to put it on the
 // wire.
@@ -175,7 +187,7 @@ func Load(path string) (Config, error) {
 
 	md, err := toml.DecodeFile(abs, &cfg)
 	if err != nil {
-		return cfg, fmt.Errorf("reading config %s: %w", abs, err)
+		return cfg, fmt.Errorf("reading config %s: %w", abs, withoutKey(err))
 	}
 
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
@@ -208,6 +220,29 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
+// withoutKey replaces a parse error in upload.api_key with one that does not
+// quote the value. When a value cannot be read, the reader says what it found
+// instead — `expected value but found "Zq7Xw9Kp3Lm5Vb2Nc8" instead` — and in
+// api_key that is the key, on its way to stderr and the Windows Event Log.
+// The line number is kept; the reader's own detail is lost, for that one
+// setting only.
+func withoutKey(err error) error {
+	var pe toml.ParseError
+	if !errors.As(err, &pe) {
+		return err
+	}
+	last := pe.LastKey
+	if i := strings.LastIndexByte(last, '.'); i >= 0 {
+		last = last[i+1:]
+	}
+	if !strings.EqualFold(last, "api_key") {
+		return err
+	}
+	return fmt.Errorf("line %d: upload.api_key could not be read, and what was found there is not "+
+		"shown, because it is the key. Write it as a string in single quotes: api_key = 'your-key'",
+		pe.Position.Line)
+}
+
 func resolve(base, path string) string {
 	if path == "" || filepath.IsAbs(path) {
 		return path
@@ -220,6 +255,10 @@ func resolve(base, path string) string {
 // placeholder. It is what the agent writes to the log at startup, so that
 // "what did it read?" is answered by the log rather than by opening a file on
 // a machine nobody can reach.
+//
+// The endpoints are shown as scheme, host and path, because a password, a
+// query string or a fragment can carry a credential, and this is the text that
+// gets pasted into an email to support.
 //
 // The layout deliberately mirrors the TOML file, section headers included, so
 // the dump and the file can be read side by side.
@@ -250,7 +289,7 @@ func (c Config) Redacted() string {
 	line("retention_days", c.Store.RetentionDays)
 
 	b.WriteString("[upload]\n")
-	line("endpoint", orNone(c.Upload.Endpoint))
+	line("endpoint", orNone(shownURL(c.Upload.Endpoint)))
 	line("api_key", c.Upload.APIKey.String()+c.apiKeyOrigin())
 	line("batch_max_events", c.Upload.BatchMaxEvents)
 	line("batch_max_wait", c.Upload.BatchMaxWait)
@@ -264,7 +303,7 @@ func (c Config) Redacted() string {
 	b.WriteString("[status]\n")
 	line("listen", orNone(c.Status.Listen))
 	line("open", c.Status.Open)
-	line("endpoint", orNone(c.Status.Endpoint))
+	line("endpoint", orNone(shownURL(c.Status.Endpoint)))
 	line("interval", c.Status.Interval)
 
 	b.WriteString("[log]\n")
@@ -300,6 +339,35 @@ func orNone(s string) string {
 		return "(none)"
 	}
 	return s
+}
+
+// shownURL is an endpoint as the dump and the errors show it: what was written,
+// less a user name and password, a query string and a fragment, any of which
+// can carry a credential, and saying so when something was taken out. main's
+// redactURL and upload's withoutURL make the same choice for their own output;
+// this package can import neither.
+//
+// It works on the text rather than on url.Parse, so that an address that does
+// not parse is still shown, and the operator sees their own typo.
+func shownURL(raw string) string {
+	shown := raw
+	if i := strings.IndexAny(shown, "?#"); i >= 0 {
+		shown = shown[:i]
+	}
+	if i := strings.Index(shown, "://"); i >= 0 {
+		authority, path, _ := strings.Cut(shown[i+3:], "/")
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			rest := authority[at+1:]
+			if strings.Contains(shown[i+3:], "/") {
+				rest += "/" + path
+			}
+			shown = shown[:i+3] + rest
+		}
+	}
+	if shown != raw {
+		shown += " (user, query and fragment not shown)"
+	}
+	return shown
 }
 
 func (c Config) Validate() error {
@@ -541,13 +609,20 @@ func checkHTTPURL(raw string) error {
 	if raw == "" {
 		return errors.New("is required")
 	}
+	// Every message names the address as shownURL shows it, because these go
+	// to stderr and the Event Log, and an endpoint can carry a password.
+	shown := shownURL(raw)
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("%q is not a URL: %w", raw, err)
+		// url.Error quotes the whole input, so only its reason is kept.
+		if ue, ok := errors.AsType[*url.Error](err); ok {
+			err = ue.Err
+		}
+		return fmt.Errorf("%q is not a URL: %v", shown, err)
 	}
 	if u.Host == "" {
 		return fmt.Errorf(
-			"%q has no host (want e.g. https://api.example.com/v1/passings)", raw)
+			"%q has no host (want e.g. https://api.example.com/v1/passings)", shown)
 	}
 	switch u.Scheme {
 	case "https":
@@ -557,8 +632,8 @@ func checkHTTPURL(raw string) error {
 			return nil
 		}
 		return fmt.Errorf(
-			"%q uses http, which sends the API key in plaintext; use https", raw)
+			"%q uses http, which sends the API key in plaintext; use https", shown)
 	default:
-		return fmt.Errorf("%q must be http or https, got scheme %q", raw, u.Scheme)
+		return fmt.Errorf("%q must be http or https, got scheme %q", shown, u.Scheme)
 	}
 }
