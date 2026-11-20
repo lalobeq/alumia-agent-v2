@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,6 +31,53 @@ var ErrRejected = errors.New("upload: rejected by the server")
 // The events stay queued, which is right: nothing is lost, and the only thing
 // that fixes it is a person.
 var ErrMisconfigured = errors.New("upload: the server refused this agent")
+
+// retryAfterMax caps how long a server's Retry-After can hold the sending.
+//
+// Honoured rather than ignored, because the passings are safe on disk and a
+// server that says it is overloaded is the one most worth leaving alone. But
+// not without limit: "Retry-After: 86400", from a bug or a misconfigured proxy,
+// would otherwise stop the sending for a day while the race goes on.
+const retryAfterMax = 10 * time.Minute
+
+// waitRequest is a failure that came with the server asking to be left alone
+// for a while, in a Retry-After header on a 429 or a 503.
+type waitRequest struct {
+	wait time.Duration
+	err  error
+}
+
+func (w *waitRequest) Error() string { return w.err.Error() }
+func (w *waitRequest) Unwrap() error { return w.err }
+
+// ServerAskedToWait reports how long the server asked the agent to wait, if
+// it did, capped at retryAfterMax. The drain uses it as the shortest it will
+// wait before trying again.
+func ServerAskedToWait(err error) (time.Duration, bool) {
+	var w *waitRequest
+	if !errors.As(err, &w) {
+		return 0, false
+	}
+	return min(w.wait, retryAfterMax), true
+}
+
+// retryAfter reads a Retry-After header: a number of seconds, or a date.
+// Anything else, or nothing, is no request at all.
+func retryAfter(h string, now time.Time) (time.Duration, bool) {
+	if h == "" {
+		return 0, false
+	}
+	if n, err := strconv.Atoi(h); err == nil {
+		if n < 0 {
+			return 0, false
+		}
+		return time.Duration(n) * time.Second, true
+	}
+	if t, err := http.ParseTime(h); err == nil {
+		return max(t.Sub(now), 0), true
+	}
+	return 0, false
+}
 
 // rejectsContent decides which refusals are about the payload.
 //
@@ -167,6 +215,12 @@ func (h *HTTPSender) Send(ctx context.Context, p Payload) error {
 		if errors.Is(err, ErrRejected) || errors.Is(err, ErrMisconfigured) {
 			return err
 		}
+		// Nor is a server that has said how long to leave it alone. Trying
+		// again a second later is exactly what it asked not to happen; the
+		// drain waits it out instead, before the next pass.
+		if _, asked := ServerAskedToWait(err); asked {
+			return err
+		}
 		last = err
 
 		if attempt == h.cfg.Attempts {
@@ -208,7 +262,13 @@ func (h *HTTPSender) attempt(ctx context.Context, body []byte) error {
 		return nil
 	case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode >= 500:
 		// The server is having a moment. These pass.
-		return fmt.Errorf("upload: server returned %s", resp.Status)
+		err := fmt.Errorf("upload: server returned %s", resp.Status)
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+			if d, ok := retryAfter(resp.Header.Get("Retry-After"), time.Now()); ok && d > 0 {
+				return &waitRequest{wait: d, err: fmt.Errorf("%w, asking to wait %s", err, d)}
+			}
+		}
+		return err
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		// Not delivered, and not a refusal of the data either, which would
 		// quarantine passings that are perfectly good: the agent is pointed

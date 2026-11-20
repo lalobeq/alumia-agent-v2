@@ -97,8 +97,10 @@ listen = ":5000"    # every interface on this machine, port 5000
 # Per-request timeout.
 # timeout = "15s"
 
-# Backoff after a failed request: the first interval, and the ceiling. Jitter
-# is added on top, so a struggling server does not get every agent at once.
+# The wait after a failure: the first, and the longest it grows to while the
+# failures go on. Each wait is drawn at random below its limit, so a struggling
+# server does not get every agent at once. A server answering 429 or 503 with
+# Retry-After is left alone at least that long, up to ten minutes.
 # retry_min = "1s"
 # retry_max = "60s"
 

@@ -104,7 +104,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestAWakeSendsWithoutWaitingForTheInterval(t *testing.T) {
 	s := openStore(t)
 	send := newSender()
-	u := New(s, send, "venue-42", 200, time.Hour, quietLog())
+	u := New(s, send, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -144,7 +144,7 @@ func TestAWakeSendsWithoutWaitingForTheInterval(t *testing.T) {
 func TestTheIntervalSendsEvenWithoutAWake(t *testing.T) {
 	s := openStore(t)
 	send := newSender()
-	u := New(s, send, "venue-42", 200, 20*time.Millisecond, quietLog())
+	u := New(s, send, "venue-42", 200, 20*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -160,7 +160,7 @@ func TestABacklogDrainsInBatches(t *testing.T) {
 	send := newSender()
 	appendEvents(t, s, 250)
 
-	u := New(s, send, "venue-42", 100, time.Hour, quietLog())
+	u := New(s, send, "venue-42", 100, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	wake := NewWake()
@@ -195,7 +195,7 @@ func TestAFailedSendLeavesEverythingQueued(t *testing.T) {
 	send.breakIt(errors.New("no route to host"))
 	appendEvents(t, s, 5)
 
-	u := New(s, send, "venue-42", 200, 10*time.Millisecond, quietLog())
+	u := New(s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 	ctx, cancel := context.WithCancel(context.Background())
 	go u.Run(ctx, NewWake())
 
@@ -219,7 +219,7 @@ func TestAFailedSendLeavesEverythingQueued(t *testing.T) {
 func TestNothingIsSentWhenTheOutboxIsEmpty(t *testing.T) {
 	s := openStore(t)
 	send := newSender()
-	u := New(s, send, "venue-42", 200, 10*time.Millisecond, quietLog())
+	u := New(s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -233,7 +233,7 @@ func TestNothingIsSentWhenTheOutboxIsEmpty(t *testing.T) {
 
 func TestRunReturnsWhenCancelled(t *testing.T) {
 	s := openStore(t)
-	u := New(s, newSender(), "venue-42", 200, time.Hour, quietLog())
+	u := New(s, newSender(), "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -269,7 +269,7 @@ func TestWakeNeverBlocks(t *testing.T) {
 func TestNilLoggerIsAccepted(t *testing.T) {
 	s := openStore(t)
 	send := newSender()
-	u := New(s, send, "venue-42", 200, 10*time.Millisecond, nil)
+	u := New(s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -285,7 +285,7 @@ func TestNilLoggerIsAccepted(t *testing.T) {
 func TestAnUnusableOutboxDoesNotSpin(t *testing.T) {
 	s := openStore(t)
 	send := newSender()
-	u := New(s, send, "venue-42", 200, 10*time.Millisecond, quietLog())
+	u := New(s, send, "venue-42", 200, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close: %v", err)

@@ -397,9 +397,12 @@ footer a { color: var(--ink-2); }
           <td>Marca todos los eventos del lote como entregados y no los envía otra vez. Ignora el
               cuerpo de la respuesta.</td></tr>
       <tr><td class="k">5xx, 429, sin respuesta, error de red</td>
-          <td>Lo trata como un problema temporal. Intenta otra vez, hasta 5 veces, con esperas de
-              1 a 60 segundos. Después conserva el lote y lo envía más tarde. No se pierde ningún
-              evento.</td></tr>
+          <td>Lo trata como un problema temporal. Intenta otra vez varias veces en unos segundos.
+              Si también fallan, conserva el lote y espera antes de intentarlo de nuevo: alrededor
+              de un segundo al principio, y hasta un minuto mientras dure el problema. No se pierde
+              ningún evento. Con 429 o 503 puede enviar <code>Retry-After</code>, en segundos o
+              como fecha: el agente se detiene enseguida y espera al menos ese tiempo, hasta 10
+              minutos.</td></tr>
       <tr><td class="k">400, 413, 422</td>
           <td>Lo trata como un error permanente en los datos. Divide el lote en partes para
               encontrar el evento que el servidor rechaza. Aparta ese evento y no lo envía nunca

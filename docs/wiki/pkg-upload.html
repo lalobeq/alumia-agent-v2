@@ -145,7 +145,7 @@
   <h2>The drain loop</h2>
   <div class="api">
     <span class="sig">type <b>Sender</b> interface { Send(ctx context.Context, p Payload) error }</span>
-    <span class="sig">func <b>New</b>(st *store.Store, send Sender, agentID string, batch int, wait time.Duration, log *slog.Logger) *Uploader</span>
+    <span class="sig">func <b>New</b>(st *store.Store, send Sender, agentID string, batch int, wait, retryMin, retryMax time.Duration, log *slog.Logger) *Uploader</span>
     <span class="sig">func (u *Uploader) <b>Run</b>(ctx context.Context, wake &lt;-chan struct{})</span>
     <span class="sig">func <b>NewWake</b>() chan struct{}   ·   func <b>Wake</b>(ch chan&lt;- struct{})</span>
     <p class="role">Claim, quarantine what cannot go, send, mark — in that order, repeatedly,
@@ -182,11 +182,23 @@
   </div>
 
   <div class="callout trap">
-    <span class="label">Trap · a failed send must stop the drain, not repeat it</span>
+    <span class="label">Trap · a failed pass must wait, and a wake must not cut the wait short</span>
     <p>
       If the server is unreachable every send fails, and a drain that kept trying would burn a core
-      doing it. It stops and falls back to the interval; the real backoff, bounded and jittered,
-      is in <code>Send</code> below.
+      doing it. So the pass stops, after <code>Send</code> has tried a few times with short pauses
+      of its own, and then <code>Run</code> waits before the next pass: from
+      <code>retry_min</code>, doubling up to <code>retry_max</code> with full jitter while the
+      passes keep failing, or longer if the server sent <code>Retry-After</code>, up to ten
+      minutes. It does not listen for wakes while it waits, and a pass that works resets the
+      wait.
+    </p>
+    <p>
+      It used to fall back to the batch interval <em>and listen for wakes</em>, and every stored
+      passing is a wake. So during a race a failed pass was followed by another at once for each
+      passing that arrived, against a server already failing: about 180 requests in five minutes
+      to one answering 503 with <code>Retry-After: 120</code>, counted by the verifier, and a
+      warning each. A wake that arrives during the wait is not lost: the channel keeps it, and the
+      next pass drains everything anyway. A stop during an outage is not logged as a failure.
     </p>
     <p>
       Nothing is marked when a send fails, so every event is still queued and the next drain
@@ -378,6 +390,7 @@
   <div class="api">
     <span class="sig">var <b>ErrRejected</b> = errors.New("upload: rejected by the server")</span>
     <span class="sig">var <b>ErrMisconfigured</b> = errors.New("upload: the server refused this agent")</span>
+    <span class="sig">func <b>ServerAskedToWait</b>(err error) (time.Duration, bool)</span>
     <span class="sig">func <b>NewHTTPSender</b>(cfg HTTPConfig, log *slog.Logger) (*HTTPSender, error)</span>
     <p class="role">POSTs the payload with the API key as a bearer token, and retries what is
       worth retrying. It follows no redirect: the client&rsquo;s <code>CheckRedirect</code> returns

@@ -96,7 +96,7 @@ func TestTheAgentsPayloadIsReadableByAnIndependentReader(t *testing.T) {
 	srv, mem := newServer(t)
 	st := agentStore(t, passing("0000041"))
 
-	u := upload.New(st, sender(t, srv.URL, testKey), "venue-42", 10, 20*time.Millisecond, quietLog())
+	u := upload.New(st, sender(t, srv.URL, testKey), "venue-42", 10, 20*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go u.Run(ctx, upload.NewWake())
@@ -142,7 +142,7 @@ func TestAPoisonedPassingIsQuarantinedAndTheRestArrive(t *testing.T) {
 	st := agentStore(t, recs...)
 	poison := store.EventID("10KM", protocol.FuncPassing, recs[5])
 
-	u := upload.New(st, sender(t, srv.URL, testKey), "venue-42", 8, 20*time.Millisecond, quietLog())
+	u := upload.New(st, sender(t, srv.URL, testKey), "venue-42", 8, 20*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go u.Run(ctx, upload.NewWake())
@@ -176,7 +176,7 @@ func TestAWrongKeyStopsEverythingAndDiscardsNothing(t *testing.T) {
 	srv, mem := newServer(t)
 	st := agentStore(t, passing("0000041"), passing("0000042"), passing("0000043"))
 
-	u := upload.New(st, sender(t, srv.URL, "sk-wrong"), "venue-42", 8, 10*time.Millisecond, quietLog())
+	u := upload.New(st, sender(t, srv.URL, "sk-wrong"), "venue-42", 8, 10*time.Millisecond, time.Millisecond, 10*time.Millisecond, quietLog())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go u.Run(ctx, upload.NewWake())

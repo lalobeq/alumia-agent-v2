@@ -274,10 +274,13 @@ listen = ":5000"</code></pre>
         <tr><td class="k">Timeout</td><td class="k">timeout</td><td class="nowrap">15s</td>
             <td>Per-request timeout.</td></tr>
         <tr><td class="k">RetryMin</td><td class="k">retry_min</td><td class="nowrap">1s</td>
-            <td>First backoff interval after a failure.</td></tr>
+            <td>The first wait after a failure, both between the sender&rsquo;s own few attempts
+                and between passes of the drain.</td></tr>
         <tr><td class="k">RetryMax</td><td class="k">retry_max</td><td class="nowrap">60s</td>
-            <td>Ceiling on backoff. Jitter is applied on top, so a struggling server does not get
-                a synchronised stampede from every agent at once.</td></tr>
+            <td>The longest the wait between passes grows to while they keep failing. Every wait
+                is drawn at random below its limit, so a struggling server does not get a
+                synchronised stampede from every agent at once. A <code>Retry-After</code> on a
+                429 or 503 can ask for longer, and is honoured up to ten minutes.</td></tr>
       </tbody>
     </table>
     </div>

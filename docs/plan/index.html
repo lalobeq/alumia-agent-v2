@@ -1337,6 +1337,32 @@
       <span class="stamp">19 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>A failed upload pass waits before the next, growing to retry_max, and honours Retry-After up to ten minutes</h3>
+      <p>
+        After a failed pass the drain fell back to the batch interval and listened for wakes, and
+        every stored passing is a wake. So during a race each arriving passing started another
+        pass against a server already failing; <code>Retry-After</code> was ignored, and
+        <code>retry_max</code> was never reached. The verifier counted about 180 requests in five
+        minutes to a server answering 503 with <code>Retry-After: 120</code>.
+      </p>
+      <p>
+        <b>Now a wait between passes</b>, from <code>retry_min</code> doubling to
+        <code>retry_max</code> with full jitter, through the same <code>backoff</code> the sender
+        uses within a pass; no wakes are listened to during it, and a pass that works resets it.
+        A wake meanwhile is not lost, because the channel keeps one. The cost: after an outage the
+        first passings can wait out the current wait, up to a minute, before going. Delayed, not
+        lost.
+      </p>
+      <p>
+        <b>Retry-After, on 429 and 503,</b> ends the sender&rsquo;s own attempts at once and sets
+        the shortest wait. Capped at ten minutes, because a header of a day, from a bug or a proxy,
+        would stop the sending for a day; honoured rather than ignored, because the passings are on
+        disk and a server saying it is overloaded is the one most worth leaving alone.
+      </p>
+      <span class="stamp">19 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -3256,6 +3282,30 @@
           no floor, so a second test sends fifty times and requires the second pause to go past the
           first one&rsquo;s limit at least once; it caught a pause stuck at attempt one twenty runs
           in twenty, and drawn correctly fails about once in 10<sup>15</sup>.
+        </td>
+      </tr>
+      <tr>
+        <td>19 Nov 2026</td>
+        <td>
+          Fixed the uploader verifier&rsquo;s third finding, the drain hammering a failing server
+          (see Decisions), with the eighth folded in: a stop during an outage no longer logs a
+          warning, the same line of code. The sixth, the contract&rsquo;s retry description,
+          became true rather than being corrected: the wait between passes now reaches
+          <code>retry_max</code>, and both contract pages say so, with a sentence on
+          <code>Retry-After</code>.
+          <br><br>
+          Before: the verifier&rsquo;s own tests, rerun on the old code, showed 21 sends inside a
+          one-hour interval, 179 requests to a server asking for 120&nbsp;s, and a warning at a
+          stop. The new tests need the new constructor, so they cannot run on the old code;
+          instead six wrong versions were made real, and each was caught by the test written for
+          it: no wait, a wait that never grows, no reset, the drain ignoring Retry-After, the
+          sender retrying after it, and a stop logged as a failure. One test was wrong first: to
+          make a new failure it stored the first passing again, which is the same row, so nothing
+          was queued to fail.
+          <br><br>
+          Noticed in passing: <code>TestAWrongKeyStopsEverythingAndDiscardsNothing</code> in
+          <code>devserver</code> failed once, with no message, while several packages ran at once,
+          and could not be made to fail again in 28 runs, alone and under load. Unexplained.
         </td>
       </tr>
       <tr>

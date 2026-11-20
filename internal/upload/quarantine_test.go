@@ -89,7 +89,7 @@ func TestBisectionFindsThePoisonAndSendsTheRest(t *testing.T) {
 	s := openStore(t)
 	ids := storeN(t, s, 16)
 	send := newPicky(ids[9])
-	u := New(s, send, "venue-42", 16, settle, quietLog())
+	u := New(s, send, "venue-42", 16, settle, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	// Drains rather than one drain. A pass stops after quarantining, so the
 	// events that were behind the poison one go on the next one — which is the
@@ -154,7 +154,7 @@ func TestAMisconfiguredServerQuarantinesNothing(t *testing.T) {
 	storeN(t, s, 8)
 	send := newSender()
 	send.breakIt(fmt.Errorf("%w: 401 Unauthorized", ErrMisconfigured))
-	u := New(s, send, "venue-42", 8, settle, quietLog())
+	u := New(s, send, "venue-42", 8, settle, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	if _, err := u.drain(context.Background()); err == nil {
 		t.Fatal("drain returned nil against a server refusing this agent")
@@ -179,7 +179,7 @@ func TestQuarantineIsRateLimitedByTheClockNotByPasses(t *testing.T) {
 	s := openStore(t)
 	ids := storeN(t, s, 8)
 	send := newPicky(ids...)
-	u := New(s, send, "venue-42", 8, settle, quietLog())
+	u := New(s, send, "venue-42", 8, settle, time.Millisecond, 10*time.Millisecond, quietLog())
 	u.quarantineEvery = time.Hour
 
 	// However many passes run, one goes.
@@ -209,7 +209,7 @@ func TestWaitingToQuarantineStrandsNothing(t *testing.T) {
 	s := openStore(t)
 	ids := storeN(t, s, 8)
 	send := newPicky(ids...)
-	u := New(s, send, "venue-42", 8, settle, quietLog())
+	u := New(s, send, "venue-42", 8, settle, time.Millisecond, 10*time.Millisecond, quietLog())
 	u.quarantineEvery = time.Hour
 
 	for pass := range 5 {
@@ -235,7 +235,7 @@ func TestAnUnreadableRecordIsQuarantinedNotSent(t *testing.T) {
 	corrupt(t, s, ids[1])
 
 	send := newSender()
-	u := New(s, send, "venue-42", 4, settle, quietLog())
+	u := New(s, send, "venue-42", 4, settle, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	sent, err := u.drain(context.Background())
 	if err != nil {
@@ -264,7 +264,7 @@ func TestABacklogGetsPastAPoisonedEvent(t *testing.T) {
 	s := openStore(t)
 	ids := storeN(t, s, 6)
 	send := newPicky(ids[0]) // first in the queue, so it blocks all five behind it
-	u := New(s, send, "venue-42", 6, settle, quietLog())
+	u := New(s, send, "venue-42", 6, settle, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	for pass := 0; pass < 3; pass++ {
 		if _, err := u.drain(context.Background()); err != nil {
@@ -314,7 +314,7 @@ func TestUnreadableRecordsGoOneAtATime(t *testing.T) {
 	}
 
 	send := newSender()
-	u := New(s, send, "venue-42", 4, settle, quietLog())
+	u := New(s, send, "venue-42", 4, settle, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	// The interval is dropped to nothing here so that this test is about the
 	// one-at-a-time rule alone. What the clock does to this same branch is
@@ -358,7 +358,7 @@ func TestAFailureToRecordDeliveryLeavesThemQueued(t *testing.T) {
 	// against the now-closed store — and the test would pass on that error
 	// rather than on the one it is about.
 	send := newSender()
-	u := New(s, send, "venue-42", 10, settle, quietLog())
+	u := New(s, send, "venue-42", 10, settle, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	// The store dies between the server accepting the batch and the agent
 	// writing that down — a power cut, or a disk that has gone away.
@@ -408,7 +408,7 @@ func TestAnUnreadableRecordWaitsForTheClockToo(t *testing.T) {
 	}
 
 	send := newSender()
-	u := New(s, send, "venue-42", 4, settle, quietLog())
+	u := New(s, send, "venue-42", 4, settle, time.Millisecond, 10*time.Millisecond, quietLog())
 	u.quarantineEvery = time.Hour
 
 	for pass := range 5 {
@@ -438,7 +438,7 @@ func TestAWaitingDrainStopsAskingTheServer(t *testing.T) {
 	s := openStore(t)
 	ids := storeN(t, s, 8)
 	send := newPicky(ids...)
-	u := New(s, send, "venue-42", 8, settle, quietLog())
+	u := New(s, send, "venue-42", 8, settle, time.Millisecond, 10*time.Millisecond, quietLog())
 	u.quarantineEvery = time.Hour
 
 	// Two passes, not one. The first finds the poison and quarantines it; the
@@ -478,7 +478,7 @@ func TestAWaitingDrainStopsAskingTheServer(t *testing.T) {
 // said nothing at all.
 func TestAFailedQuarantineDoesNotSpendTheInterval(t *testing.T) {
 	s := openStore(t)
-	u := New(s, newSender(), "venue-42", 8, settle, quietLog())
+	u := New(s, newSender(), "venue-42", 8, settle, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	before := u.lastQuarantine
 	err := u.quarantine(context.Background(), "no-such-event-in-the-outbox", "why")

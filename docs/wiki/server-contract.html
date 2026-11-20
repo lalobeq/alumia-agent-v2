@@ -173,8 +173,11 @@
           <td>Records every event in the batch as delivered and does not send them again. It
               ignores the response body.</td></tr>
       <tr><td class="k">5xx, 429, no response, network error</td>
-          <td>Treats it as a temporary problem. It tries again up to 5 times, with waits from 1 to
-              60 seconds. Then it keeps the batch and sends it later. No event is lost.</td></tr>
+          <td>Treats it as a temporary problem. It tries again a few times within seconds. If those
+              fail too, it keeps the batch and waits before trying again: about a second at first,
+              growing to a minute while the problem lasts. No event is lost. With 429 or 503 you
+              may send <code>Retry-After</code>, in seconds or as a date: the agent then stops at
+              once and waits at least that long, up to 10 minutes.</td></tr>
       <tr><td class="k">400, 413, 422</td>
           <td>Treats it as a permanent error in the data. It splits the batch into parts to find
               the event that the server refuses. It sets that event aside and never sends it

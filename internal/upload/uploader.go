@@ -78,13 +78,29 @@ type Uploader struct {
 	// small enough to reach. A rule expressed in wall-clock time cannot be
 	// tested in a unit test that must not take half a minute.
 	quarantineEvery time.Duration
+
+	// retryMin and retryMax bound the wait after a failed pass, which grows
+	// from one to the other while the passes keep failing.
+	retryMin, retryMax time.Duration
+
+	// failures counts the passes in a row that ended in an error. Touched only
+	// by the Run goroutine.
+	failures int
+
+	// sleep is how Run waits after a failed pass, so a test can record the
+	// waits instead of timing them, as HTTPSender's tests do.
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
-func New(st *store.Store, send Sender, agentID string, batch int, wait time.Duration, log *slog.Logger) *Uploader {
+// New builds an uploader. batch and wait are upload.batch_max_events and
+// batch_max_wait; retryMin and retryMax are retry_min and retry_max, which
+// bound the wait after a failed pass.
+func New(st *store.Store, send Sender, agentID string, batch int, wait, retryMin, retryMax time.Duration, log *slog.Logger) *Uploader {
 	if log == nil {
 		log = slog.Default()
 	}
 	return &Uploader{store: st, send: send, agentID: agentID, batch: batch, wait: wait,
+		retryMin: retryMin, retryMax: retryMax, sleep: sleepUntil,
 		log: log, quarantineEvery: quarantineEvery}
 }
 
@@ -107,8 +123,9 @@ func NewWake() chan struct{} { return make(chan struct{}, 1) }
 
 // Run drains the outbox until the context is cancelled.
 //
-// After every drain it waits for either a wake or the batch interval, whichever
-// comes first. The wake is what keeps a quiet race responsive: with only the
+// After a drain that worked it waits for either a wake or the batch interval,
+// whichever comes first. After one that failed it waits out waitAfter instead,
+// and does not listen for wakes while it does. The wake is what keeps a quiet race responsive: with only the
 // interval, a lone passing waits up to a full batch_max_wait before it reaches
 // the board — and that is the first runner across, which is exactly when
 // somebody is watching. Waking on arrival puts the latency where it belongs,
@@ -118,12 +135,34 @@ func (u *Uploader) Run(ctx context.Context, wake <-chan struct{}) {
 	defer timer.Stop()
 
 	for {
-		if n, err := u.drain(ctx); err != nil {
-			// Stopping rather than looping: if the server is down every send
-			// fails, and a drain that kept trying would burn a core doing it.
-			// The sender has already backed off across its own attempts; the
-			// wait below is the outer interval before the next pass.
-			u.log.Warn("upload stopped short", "sent", n, "err", err)
+		n, err := u.drain(ctx)
+		switch {
+		case err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()):
+			// The pass ended because the agent is stopping, which is not a
+			// failure to warn about: the events are queued and go on the next
+			// start. An outage made every stop log one.
+			return
+
+		case err != nil:
+			// A failed pass waits before the next one, and the wait grows while
+			// the passes keep failing. Wakes are not listened to while it does:
+			// every stored passing wakes this loop, so during a race a failed
+			// pass used to be followed by another at once for each passing that
+			// arrived, against a server already failing, a request at a time.
+			// A wake that comes meanwhile is not lost; the channel keeps it, and
+			// the next pass drains everything anyway.
+			u.failures++
+			d := u.waitAfter(err)
+			u.log.Warn("upload failed; the passings stay on disk and are sent later",
+				"sent", n, "failed_passes", u.failures, "next_try_in", d, "err", err)
+			if u.sleep(ctx, d) != nil {
+				return
+			}
+			continue
+
+		case u.failures > 0:
+			u.log.Info("upload working again", "after_failed_passes", u.failures, "sent", n)
+			u.failures = 0
 		}
 
 		if !timer.Stop() {
@@ -141,6 +180,23 @@ func (u *Uploader) Run(ctx context.Context, wake <-chan struct{}) {
 		case <-timer.C:
 		}
 	}
+}
+
+// waitAfter is how long to wait after a failed pass: the backoff for the
+// number of passes that have failed in a row, from retryMin doubling up to
+// retryMax with full jitter, or what the server asked for in Retry-After if
+// that is longer.
+//
+// The sender has already tried a few times with short pauses, within the pass.
+// This is the wait between passes, and it is the one that reaches retryMax: a
+// server that is down is asked about once a pass, and once a minute or so when
+// it stays down.
+func (u *Uploader) waitAfter(err error) time.Duration {
+	d := backoff(u.retryMin, u.retryMax, u.failures)
+	if asked, ok := ServerAskedToWait(err); ok {
+		d = max(d, asked)
+	}
+	return d
 }
 
 // drain sends batches until the outbox has nothing left, and reports how many
