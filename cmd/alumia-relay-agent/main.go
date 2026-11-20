@@ -189,6 +189,15 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	log, logFile := logger(cfg, stderr)
 	defer logFile.Close()
 
+	// The dump again, into the log, now that there is one. The copy on stdout
+	// above is for a person at a console; a service has no console, and until
+	// 20 Nov 2026 what the agent read was recorded nowhere anybody could find
+	// it. One record per line of the dump, so the file keeps its layout and a
+	// search for msg=config returns it whole and in order.
+	for line := range strings.SplitSeq(strings.TrimRight(cfg.Redacted(), "\n"), "\n") {
+		log.Info("config", "line", line)
+	}
+
 	// Everything that can fail, fails here — before a socket is held or a
 	// passing arrives. A relay that starts halfway is worse than one that
 	// refuses and says why.

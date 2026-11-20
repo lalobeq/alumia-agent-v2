@@ -350,3 +350,27 @@ func assertKeyAbsent(t *testing.T, code int, stdout, stderr, key string) {
 		t.Errorf("stdout has no redacted key in it, so this proves nothing:\n%s", stdout)
 	}
 }
+
+// The configuration dump has to reach the log file. It went only to stdout,
+// before the logger existed, and a Windows service has no stdout, so what the
+// agent read was recorded nowhere anybody could find it. Found by the verifier
+// on 20 Nov 2026.
+func TestRunWritesWhatItLoadedToTheLogFile(t *testing.T) {
+	t.Setenv("ALUMIA_UPLOAD_API_KEY", "")
+	path := writeConfig(t, goodConfig(t)+"\n[log]\nfile = 'relay.log'\n")
+	if code, _, stderr := execStopped(t, "run", "-config", path); code != 0 {
+		t.Fatalf("run = %d, want 0; stderr:\n%s", code, stderr)
+	}
+	logged, err := os.ReadFile(filepath.Join(filepath.Dir(path), "relay.log"))
+	if err != nil {
+		t.Fatalf("reading the log file: %v", err)
+	}
+	for _, want := range []string{"retention_days", "venue-oslo-01", "[redacted]"} {
+		if !strings.Contains(string(logged), want) {
+			t.Errorf("the log file does not show %q from the configuration:\n%s", want, logged)
+		}
+	}
+	if strings.Contains(string(logged), "sk-PRETEND") {
+		t.Errorf("the log file shows the API key:\n%s", logged)
+	}
+}

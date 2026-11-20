@@ -764,7 +764,9 @@ upload.Wake(wake)</code></pre>
     <li><b>Load and validate.</b> Every configuration problem is printed at once, and the process
         exits before anything binds a port or opens a file.</li>
     <li><b>Log what was loaded</b>, through <code>Redacted()</code> so the API key is not in the
-        log file that gets emailed to support.</li>
+        log file that gets emailed to support. One record per line of the dump, under
+        <code>msg=config</code>. Until 20 Nov 2026 this step did not exist and the dump went only
+        to stdout, which a Windows service does not have.</li>
     <li><b>Assemble.</b> The reply name, then the outbox, then the sender, and the sockets last.
         Everything that can fail, fails before a port is held.</li>
     <li><b>Run.</b> The acceptor, the drain loop and the pruner, until a signal.</li>

@@ -59,8 +59,8 @@
   </p>
   <div class="meta">
     <span><b>Status</b> in progress</span>
-    <span><b>Imports</b> errors, fmt, net, net/url, os, path/filepath, slices, strconv, strings, time, BurntSushi/toml</span>
-    <span><b>Exported API</b> 8 types, 3 functions, 1 constant</span>
+    <span><b>Imports</b> errors, fmt, io, net, net/url, os, path/filepath, slices, strconv, strings, time, unicode, BurntSushi/toml, internal/protocol</span>
+    <span><b>Exported API</b> 9 types, 2 functions, 1 constant</span>
   </div>
 </header>
 
@@ -225,6 +225,14 @@ listen = ":5000"</code></pre>
                 <code>slog</code> handlers never consult <code>Stringer</code>; they check
                 <code>encoding.TextMarshaler</code>. One method alone would have left half the
                 paths open.</td></tr>
+        <tr><td class="k">func (s Secret) Format(f fmt.State, verb rune)</td>
+            <td class="k">the same placeholder</td>
+            <td>Covers the verbs <code>String</code> did not. For a verb that does not suit a
+                string, <code>%d</code> say, <code>fmt</code> reports the mistake by printing the
+                value while it is already handling an error, and that path skips
+                <code>String</code>; <code>%#v</code> looks for <code>GoString</code> instead.
+                Before 20 Nov 2026 the key printed under fourteen verbs. With it, every verb
+                prints the placeholder, whatever its flags.</td></tr>
         <tr><td class="k">func (s Secret) Reveal() string</td>
             <td class="k">the key itself</td>
             <td>The only route to the real bytes, named to be conspicuous:
@@ -234,9 +242,12 @@ listen = ":5000"</code></pre>
       </tbody>
     </table>
     </div>
-    <p class="role"><b>What it does not cover.</b> <code>%#v</code> prints the real value &mdash;
-      observed, not assumed &mdash; and <code>string(s)</code> converts straight past
-      <code>Reveal</code>. This is a guardrail, not a wall. The redaction is also one-way: encode
+    <p class="role"><b>What it does not cover.</b> <code>%p</code> of a struct holding one:
+      <code>fmt</code> deals with <code>%p</code> before it looks for any method, so the fields
+      print raw. <code>go vet</code> refuses <code>%p</code> on anything but a pointer when the
+      format is written out, and nothing here formats with one held in a variable. And
+      <code>string(s)</code> converts straight past <code>Reveal</code>. This is a guardrail, not a
+      wall. The redaction is also one-way: encode
       a <code>Config</code> and decode it back and the key is the literal
       <code>[redacted]</code>. Nothing writes config back out today, and this type is an argument
       for keeping it that way.</p>
@@ -266,16 +277,20 @@ listen = ":5000"</code></pre>
                 <code>ALUMIA_UPLOAD_API_KEY</code> when that is set, and <code>Load</code> records
                 which of the two won.</td></tr>
         <tr><td class="k">BatchMaxEvents</td><td class="k">batch_max_events</td><td class="nowrap">200</td>
-            <td>Upper bound on events per request.</td></tr>
+            <td>Upper bound on events per request. From 1 to 200: the
+                <a href="server-contract.html">server contract</a> promises 200 at most.</td></tr>
         <tr><td class="k">BatchMaxWait</td><td class="k">batch_max_wait</td><td class="nowrap">1s</td>
             <td>How long a partial batch waits before going anyway. The pair with
                 <code>batch_max_events</code> is what keeps a quiet race from sitting on one
-                passing indefinitely.</td></tr>
+                passing indefinitely. At least 10ms: at 1ns the drain went round its loop as fast
+                as it could, and kept a processor busy on the timing PC.</td></tr>
         <tr><td class="k">Timeout</td><td class="k">timeout</td><td class="nowrap">15s</td>
-            <td>Per-request timeout.</td></tr>
+            <td>Per-request timeout. From 1s to 15s: the contract promises the server 15 seconds
+                at most.</td></tr>
         <tr><td class="k">RetryMin</td><td class="k">retry_min</td><td class="nowrap">1s</td>
             <td>The first wait after a failure, both between the sender&rsquo;s own few attempts
-                and between passes of the drain.</td></tr>
+                and between passes of the drain. At least 10ms, and so is
+                <code>retry_max</code>.</td></tr>
         <tr><td class="k">RetryMax</td><td class="k">retry_max</td><td class="nowrap">60s</td>
             <td>The longest the wait between passes grows to while they keep failing. Every wait
                 is drawn at random below its limit, so a struggling server does not get a
@@ -297,6 +312,9 @@ listen = ":5000"</code></pre>
       message limit: a connection that completes no message for four times this, 12 minutes by
       default, is closed. That catches a peer sending a byte at a time and never finishing, which
       the silence limit cannot. Derived rather than a setting of its own.</p>
+    <p class="role">From 1s to 24h. The ceiling is because of that factor of four: at
+      <code>999999h</code>, typed to mean "never", four times it overflowed and came out negative,
+      and every connection was dropped the moment it opened.</p>
     <p class="role">Minutes rather than seconds, and the reason is a correction. The default was
       <code>10s</code> on the assumption that Timing &amp; Scoring's keepalive would keep a healthy
       link audible. The vendor manual says otherwise: <i>"The ping feature <b>can be enabled</b>
@@ -319,21 +337,13 @@ listen = ":5000"</code></pre>
       <li><b>Endpoint</b> <code>endpoint</code> — no default.</li>
       <li><b>Interval</b> <code>interval</code> — default <code>30s</code>.</li>
     </ul>
-    <div class="callout todo">
-      <span class="label">Partly settled</span>
-      <p>
-        <code>Validate</code> now checks these. An empty <code>listen</code> or
-        <code>endpoint</code> disables that feature and is <em>not</em> an error — both are real
-        choices — but anything non-empty must be a well-formed address or an
-        <code>https</code> URL, and <code>interval</code> is only required to be positive when
-        <code>endpoint</code> is actually set. Validating a field that has no effect just produces
-        noise about something that does not matter.
-      </p>
-      <p>
-        Still open: <code>Open</code>, whose semantics are fixed when the status feature is
-        written. No code reads any of these fields yet.
-      </p>
-    </div>
+    <p class="role">An empty <code>listen</code> or <code>endpoint</code> disables that feature and
+      is <em>not</em> an error — both are real choices. Anything non-empty must be a well-formed
+      address or an <code>https</code> URL. A <code>listen</code> that is not loopback needs
+      <code>open = true</code>, and it may not share a port with a source (see
+      <code>Validate</code>). <code>interval</code> is checked only when <code>endpoint</code> is
+      set, and is then at least 1s. Validating a field that has no effect just produces noise
+      about something that does not matter.</p>
   </div>
 
   <div class="api">
@@ -344,17 +354,25 @@ listen = ":5000"</code></pre>
       <li><b>Format</b> <code>format</code> — default <code>"text"</code>.</li>
       <li><b>File</b> <code>file</code> — no default. Resolved by <code>Load</code> against the
           config file's directory when non-empty; left empty when unset, so "no file" stays
-          distinguishable from "a file".</li>
-      <li><b>MaxSizeMB</b> <code>max_size_mb</code> — default <code>10</code>.</li>
-      <li><b>Keep</b> <code>keep</code> — default <code>5</code>.</li>
+          distinguishable from "a file". It may not be the outbox, one of SQLite's files beside
+          it, or the config file (see <code>Validate</code>).</li>
+      <li><b>MaxSizeMB</b> <code>max_size_mb</code> — default <code>10</code>, from 1 to
+          10240.</li>
+      <li><b>Keep</b> <code>keep</code> — default <code>5</code>, at least 1.</li>
     </ul>
+    <p class="role">Rotation is the lumberjack library&rsquo;s, chosen because renaming a file the
+      process holds open works on macOS and fails on Windows; see
+      <a href="pkg-main.html"><code>main</code></a>.</p>
     <div class="callout trap">
-      <span class="label">Trap ahead · rotation on Windows</span>
+      <span class="label">Trap · keep = 0 does not mean "keep none"</span>
       <p>
-        <code>max_size_mb</code> and <code>keep</code> imply rotation, and rotation implies
-        renaming or removing a file while a handle is still open on it. That is routine on Unix
-        and is <em>not</em> reliably allowed on Windows. Worth settling before the logging code is
-        written, not after the first four-hour soak ends in a locked file.
+        Lumberjack reads a backup count of 0, with no age limit, as "keep every old file". So
+        <code>keep = 0</code>, a natural thing to write, passed validation, the bound of
+        <code>max_size_mb * (keep + 1)</code> did not hold, and the log grew until the disk was
+        full and the outbox could not write. The reference&rsquo;s own log writer read 0 as "no old
+        files"; the meaning reversed when lumberjack came in, and nothing was updated. There is no
+        way to ask lumberjack to keep none, so the floor is 1. Found by the verifier on
+        20 Nov 2026.
       </p>
     </div>
   </div>
@@ -395,6 +413,10 @@ listen = ":5000"</code></pre>
       <li><b>Unknown keys are fatal.</b> <code>md.Undecoded()</code> returns every key the struct
           did not claim; if the list is non-empty the load fails and lists them all, comma
           separated.</li>
+      <li><b>Keys must be lower case.</b> The reader matches keys to settings ignoring case, so a
+          file setting <code>retention_days = 30</code> and then <code>Retention_Days = 1</code>
+          loaded with 1, and nothing said the first had been replaced. Every key is lower case, so
+          any key in <code>md.Keys()</code> with a capital in it fails the load, named.</li>
       <li><b>Environment override, and where it came from.</b> A non-empty
           <code>ALUMIA_UPLOAD_API_KEY</code> replaces <code>cfg.Upload.APIKey</code>. Environment
           beats file; the file beats defaults. Whether the file supplied a key is read
@@ -409,7 +431,15 @@ listen = ":5000"</code></pre>
       <li>Path cannot be made absolute — <code>failed to get absolute path of config file …</code></li>
       <li>File missing or malformed TOML — <code>reading config &lt;abs&gt;: …</code></li>
       <li>Unknown keys — <code>unknown config keys in &lt;abs&gt;: retry_mim, …</code></li>
+      <li>A key not in lower case — <code>config keys in &lt;abs&gt; are written in lower case,
+          and these are not: store.Retention_Days. …</code></li>
     </ul>
+    <p class="role"><b>An unreadable <code>api_key</code> is not quoted.</b> When a value cannot
+      be read, the TOML reader says what it found instead &mdash; <code>expected value but found
+      "Zq7Xw9Kp3Lm5Vb2Nc8" instead</code> &mdash; and for an unquoted key that is the key, on its
+      way to stderr and the Windows Event Log. <code>withoutKey</code> replaces any parse error
+      whose last key is <code>api_key</code> with one that keeps the line number and says to write
+      it in single quotes. The reader&rsquo;s own detail is lost, for that one setting only.</p>
     <p class="role">On every error path the returned <code>Config</code> is the partially
       populated one, not a zero value. It is not meant to be used; check the error.</p>
     <div class="callout trap">
@@ -451,6 +481,16 @@ listen = ":5000"</code></pre>
       directory.</p>
     <p class="role">With <code>Secret</code> in place this is a convenience, not the safety
       mechanism. Forgetting to call it costs a readable startup line, not the key.</p>
+    <p class="role"><b>Endpoints are shown without what they can carry.</b> A user name and
+      password, a query string and a fragment can each hold a credential, and this is the text
+      that gets pasted into an email to support. <code>shownURL</code> cuts them out of the text,
+      not out of a parsed URL, so an address that does not parse is still shown and the operator
+      still sees their own typo; it adds <code>(user, query and fragment not shown)</code> when it
+      cut something. <code>checkHTTPURL</code>&rsquo;s errors quote the same form.</p>
+    <p class="role"><code>run</code> writes it twice: to stdout before validating, for a person at
+      a console, and into the log once the logger exists, one record per line. The second is new
+      on 20 Nov 2026; a Windows service has no stdout, and until then what the agent read was
+      recorded nowhere anybody could find it.</p>
     <p class="role">Every field is written out by hand rather than reflected over, which keeps the
       output curated and stable. The cost is real: a field added to <code>Config</code> and not
       added here is missing from the dump with nothing to report it. That drift is pinned by
@@ -476,6 +516,10 @@ api_key           [not set]</code></pre>
       field nobody thought about; <code>(none)</code> reads as one deliberately switched off,
       which for <code>status.endpoint</code> and <code>log.file</code> is a legitimate
       choice.</p>
+    <p class="role">A value with a character that does not print is quoted, so a tab shows as
+      <code>\t</code>. The dump is printed before <code>Validate</code> runs, and printed raw, the
+      carriage return in a mangled Windows path sent the cursor back and the rest of the line
+      overwrote the start of it.</p>
   </div>
 
   <div class="api">
@@ -487,15 +531,34 @@ api_key           [not set]</code></pre>
     <h4>What it checks</h4>
     <ul>
       <li><b><code>agent_id</code> is set</b> — the error says what the field is <em>for</em>, not
-          just that it is missing.</li>
+          just that it is missing — and passes <code>protocol.CheckName</code> (below), and has no
+          control character in it.</li>
       <li><b>At least one <code>[[source]]</code></b> — "or the agent listens for nothing".</li>
-      <li><b>Every source has a name</b>, and names are unique. The duplicate error names the index
-          of the source that used it first.</li>
+      <li><b>Every source has a name</b>, unique and with no control character. The duplicate
+          error names the index of the source that used it first.</li>
       <li><b>Every <code>listen</code> parses</b>, via <code>checkListenAddr</code>, and no two
-          sources share one.</li>
+          are one socket. <code>socketTaken</code> compares the port as a number and treats an
+          empty host, <code>0.0.0.0</code> and <code>::</code> as every address, so
+          <code>":5000"</code>, <code>":05000"</code> and <code>"0.0.0.0:5000"</code> are one
+          socket, and <code>localhost</code> is <code>127.0.0.1</code>. Compared as text, as they
+          were until 20 Nov 2026, they passed and the second failed to bind. Two different
+          addresses on one port, <code>127.0.0.1</code> and <code>192.168.1.10</code>, the system
+          allows, and so does this.</li>
+      <li><b><code>status.listen</code> is not a source&rsquo;s socket.</b> It was never compared
+          with the sources. With a source on <code>":5000"</code> and the page on
+          <code>"127.0.0.1:5000"</code>, both bound on macOS, and Timing &amp; Scoring on the same
+          PC reached the status page in three runs of three: its passings went to an HTTP server
+          and were never acknowledged.</li>
       <li><b>Then each section validates itself</b> — <code>Store</code>, <code>Upload</code>,
           <code>Feed</code>, <code>Status</code> and <code>Log</code> each have an unexported
           <code>validate() []error</code>, appended in turn.</li>
+      <li><b>Last, no two settings name one file</b> (<code>checkFiles</code>). A
+          <code>log.file</code> that was the outbox, or one of SQLite&rsquo;s
+          <code>-wal</code>, <code>-shm</code> and <code>-journal</code> files beside it, was
+          renamed away when the log rotated, and with it every passing not yet uploaded; the next
+          start found a text file where the outbox had been. The log file and the outbox may not be
+          the config file either. Case is ignored, because Windows ignores it in file names, and
+          so does the Mac this is developed on, which is where it was reproduced.</li>
     </ul>
     <h4>Why the sections are separate methods</h4>
     <p class="role">One function checking thirty fields is one nobody reads, and adding a field to
@@ -531,14 +594,43 @@ api_key           [not set]</code></pre>
       that bound sockets would also have to release them, and would report a different answer
       depending on whether the agent was already running.</p>
     <p class="role">Every message shows the wanted form beside the given one:
-      <code>":5000" or "127.0.0.1:5000"</code>.</p>
+      <code>":5000" or "127.0.0.1:5000"</code>. A space or control character anywhere is
+      refused first: <code>" :5000"</code> passed and failed only when the socket was opened.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>checkPath</b>(field, key, p string) error  <i>&nbsp;// unexported</i></span>
+    <p class="role">Refuses a path that cannot mean on Windows what it appears to. Used for
+      <code>store.path</code> and <code>log.file</code>, after <code>Load</code> has resolved
+      them. The rules are on the text, not left to <code>path/filepath</code>, so they hold, and
+      are tested, on the Mac this is developed on too.</p>
+    <ul>
+      <li><b>No control characters.</b> In double quotes TOML reads <code>\t</code>,
+          <code>\r</code>, <code>\b</code> and <code>\n</code> as escapes, so
+          <code>path = "C:\timing\relay.db"</code>, the natural way to write it, loaded as a tab
+          and a carriage return. It validated, and then could not be opened; a mangled
+          <code>log.file</code> left the service running with no log at all. The error says to use
+          single quotes and shows how.</li>
+      <li><b>A colon only in a drive letter at the start, followed by <code>\</code> or
+          <code>/</code>.</b> <code>D:outbox.db</code> means whichever folder was last current on
+          drive D, and <code>Load</code>, seeing a path that is not absolute, joins it on as
+          <code>C:\Alumia\D:outbox.db</code>, which is not a legal name. This also catches the
+          escapes that make no control character: <code>\xfe</code> becomes
+          <code>&thorn;</code>, and the colon is left where it was.</li>
+    </ul>
+    <p class="role">On a Mac, <code>Load</code> joins <code>C:\Alumia\outbox.db</code> onto the
+      config file&rsquo;s folder, because it is not an absolute path there, and the colon rule
+      then refuses it. That is the right answer on a machine where it is not a path; the test that
+      the single-quoted form passes runs only on Windows, in CI.</p>
   </div>
 
   <div class="api">
     <span class="sig">func <b>checkHTTPURL</b>(raw string) error  <i>&nbsp;// unexported</i></span>
     <p class="role">Requires an absolute <code>http</code> or <code>https</code> URL with a host.
       Used for both <code>upload.endpoint</code> and <code>status.endpoint</code>, which is
-      correct because both carry the same credential.</p>
+      correct because both carry the same credential. Its errors quote the address as
+      <code>shownURL</code> shows it, and for one that does not parse, only the reason from
+      <code>url.Error</code>, which otherwise quotes the whole input.</p>
     <div class="callout trap">
       <span class="label">Trap · http puts the credential on the venue's wifi</span>
       <p>
@@ -559,8 +651,15 @@ api_key           [not set]</code></pre>
 
   <div class="api">
     <span class="sig">func (s Store) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
-    <p class="role"><code>path</code> non-empty and without <code>?</code>; <code>retention_days</code>
-      at least 1.</p>
+    <p class="role"><code>path</code> non-empty, without <code>?</code>, not a network path, and
+      through <code>checkPath</code>; <code>retention_days</code> from 1 to 36500.</p>
+    <p class="role">A network path, <code>\\server\share\…</code> or <code>//server/…</code>, is
+      refused because SQLite&rsquo;s write-ahead log, which the outbox uses, does not work over a
+      network file system. A mapped drive letter is a share too and is not caught: telling one
+      from a local disk needs a Windows call that nothing here can test.</p>
+    <p class="role">The ceiling of 36500 days, a hundred years, is because the agent turns the
+      setting into a <code>time.Duration</code>: 213504 days wrapped round to 25 minutes, and
+      106752 to a negative retention.</p>
     <p class="role">The <code>?</code> rule belongs to the <a href="pkg-store.html">store</a>: the
       SQLite driver cuts the connection string at the first <code>?</code>, so such a path cannot
       reach SQLite whole, and <code>store.Open</code> refuses it. It is repeated here so that
@@ -577,8 +676,11 @@ api_key           [not set]</code></pre>
   <div class="api">
     <span class="sig">func (u Upload) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
     <p class="role">Endpoint via <code>checkHTTPURL</code>; API key present, with the error naming
-      the environment variable to set; <code>batch_max_events</code> at least 1; all four
-      durations positive; and <code>retry_min &lt;= retry_max</code>.</p>
+      the environment variable to set; <code>batch_max_events</code> from 1 to 200;
+      <code>timeout</code> from 1s to 15s; the three waits at least 10ms; and
+      <code>retry_min &lt;= retry_max</code>. The two ceilings are the server contract&rsquo;s.
+      Each limit is a constant at the top of the limits block in <code>config.go</code>, with
+      <code>checkRange</code> doing the comparing.</p>
     <p class="role">The ordering check matters because backoff doubles from min towards max.
       Inverted, the ceiling is meaningless and the behaviour is silently wrong rather than
       obviously broken — the worst category.</p>
@@ -595,7 +697,7 @@ api_key           [not set]</code></pre>
 
   <div class="api">
     <span class="sig">func (f Feed) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
-    <p class="role"><code>idle_timeout</code> positive, with no "disabled" value on purpose. That
+    <p class="role"><code>idle_timeout</code> from 1s to 24h, with no "disabled" value on purpose. That
       timeout is the watchdog that catches half-open sockets, which the operating system may not
       notice for minutes — and every one of those minutes is timing data that exists nowhere
       else. Making it switchable would offer a foot-gun with no legitimate use.</p>
@@ -606,14 +708,16 @@ api_key           [not set]</code></pre>
     <p class="role">The "empty means disabled" pattern, twice. An empty <code>listen</code> turns
       the page off and an empty <code>endpoint</code> turns the health ping off; neither is an
       error. Anything non-empty must be well-formed, and <code>interval</code> is checked only
-      when the endpoint is set.</p>
+      when the endpoint is set, and must then be at least 1s. Whether <code>listen</code> is a
+      source&rsquo;s socket is checked in <code>Validate</code>, which can see both.</p>
   </div>
 
   <div class="api">
     <span class="sig">func (l Log) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
     <p class="role"><code>level</code> and <code>format</code> against the package-level
       <code>logLevels</code> and <code>logFormats</code> slices via <code>slices.Contains</code>;
-      <code>max_size_mb</code> at least 1; <code>keep</code> not negative.</p>
+      <code>file</code>, when set, through <code>checkPath</code>; <code>max_size_mb</code> from 1
+      to 10240; <code>keep</code> at least 1, for the reason in the trap above.</p>
     <p class="role">Checking against a slice rather than a <code>switch</code> is deliberate: the
       error message lists the valid options by joining the same slice that did the checking, so
       the check and its help text cannot drift apart.</p>
@@ -642,8 +746,18 @@ api_key           [not set]</code></pre>
 <section>
   <h2>Tests</h2>
   <p class="note">
-    <code>internal/config/config_test.go</code> and <code>example_test.go</code> &mdash; 24 test
-    functions, 73 cases, 96.6% of statements, green under <code>-race</code>.
+    <code>internal/config/config_test.go</code> and <code>example_test.go</code> &mdash; 37 test
+    functions, 98.6% of statements, green under <code>-race</code>.
+  </p>
+  <p>
+    The last ten in <code>config_test.go</code> come from the verifier&rsquo;s run on this package,
+    20 Nov 2026, and each failed against the code as it was: every <code>fmt</code> verb on a
+    <code>Secret</code>; an unreadable key kept out of <code>Load</code>&rsquo;s error; endpoints
+    shown without credentials; a log file that is another file; Windows paths in double quotes;
+    paths that mean something else on Windows; <code>keep</code> at least 1; a floor and ceiling
+    on every number; two listeners on one port; keys in lower case. Each fix was then broken on
+    purpose, 28 ways in all, and a test caught every one. In <code>cmd/alumia-relay-agent</code>,
+    <code>TestRunWritesWhatItLoadedToTheLogFile</code> holds the startup dump to the log file.
   </p>
   <ul class="plain">
     <li><b>Assertions name the key, never the wording.</b> A test checks that a problem mentions
@@ -672,19 +786,21 @@ api_key           [not set]</code></pre>
 
   <h4>What the tests do not cover</h4>
   <ul class="plain">
-    <li><code>Status.validate</code> sits at 80%. An invalid <code>status.listen</code> and a
-        plain-<code>http</code> <code>status.endpoint</code> are exercised only through
-        <code>checkListenAddr</code> and <code>checkHTTPURL</code> directly, never through a
-        config file, and <code>status.listen = ""</code> &mdash; which disables the page &mdash;
-        is not exercised at all.</li>
+    <li><code>Status.validate</code> sits at 92%. An invalid <code>status.listen</code> is
+        exercised only through <code>checkListenAddr</code> directly, never through a config
+        file.</li>
+    <li><b>The single-quoted Windows path passing is tested on Windows only.</b> On the Mac,
+        <code>C:\Alumia\outbox.db</code> is not an absolute path, so <code>Load</code> joins it
+        and the colon rule refuses it. <code>make check</code> does not run that half; CI&rsquo;s
+        Windows job does.</li>
     <li><code>Duration.Std</code> is at 0% and still has no caller. Every consumer reaches for
         the underlying <code>time.Duration</code> directly, so the method is convenience nobody
         asked for — a candidate for deletion rather than for a test.</li>
     <li><code>Load</code> at 96% and <code>Redacted</code> at 97% are the
         <code>filepath.Abs</code> error branch and the <code>[[source]] (none)</code> line
         respectively.</li>
-    <li>The <code>%#v</code> gap in <code>Secret</code> is deliberately left unasserted. A test
-        expecting the key to appear would make fixing the gap look like a regression.</li>
+    <li>The <code>%p</code> gap in <code>Secret</code> is not asserted. <code>go vet</code>
+        refuses the written-out format in the test itself.</li>
   </ul>
 </section>
 
@@ -699,6 +815,16 @@ api_key           [not set]</code></pre>
         configuration, and the first sign of it is the uploader failing at a race. Resolving it at
         validate time would be a different kind of check &mdash; one that fails when the venue's
         internet is down, which is exactly when the agent must still start.</li>
+    <li><b>A path rooted without a drive, <code>\Alumia\outbox.db</code>, is not caught.</b> On
+        Windows it is not absolute, so <code>Load</code> joins it onto the config file&rsquo;s
+        folder, and the result looks like any other relative path. It means the root of the
+        current drive, so the outbox lands somewhere other than written. Catching it needs the
+        path as written, before <code>Load</code> resolves it. Reasoned for Windows by the
+        verifier, not run.</li>
+    <li><b>A mapped drive is not caught</b> as a network path (see <code>Store.validate</code>).</li>
+    <li><b>The listener does not cap its own message limit.</b> Config now caps
+        <code>idle_timeout</code> at 24h, so four times it cannot overflow; the listener itself
+        would still overflow if handed a larger value by something other than config.</li>
   </ul>
 </section>
 

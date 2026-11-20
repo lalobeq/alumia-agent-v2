@@ -1414,6 +1414,60 @@
       <span class="stamp">20 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>Every number in the config has a floor and a ceiling, and the contract&rsquo;s two numbers are ceilings</h3>
+      <p>
+        Validation refused only zero and negatives, so a value typed to mean "never" or "as fast
+        as possible" passed and broke something further on. The verifier showed three:
+        <code>idle_timeout = "999999h"</code> made the listener&rsquo;s message limit, four times
+        it, overflow and come out negative, so every connection was dropped at once;
+        <code>retention_days = 213504</code> wrapped round to 25 minutes; and
+        <code>batch_max_wait = "1ns"</code> kept a processor busy on the timing PC.
+      </p>
+      <p>
+        <b>The limits:</b> <code>idle_timeout</code> 1s to 24h; <code>timeout</code> 1s to 15s;
+        <code>retry_min</code>, <code>retry_max</code> and <code>batch_max_wait</code> at least
+        10ms; <code>status.interval</code> at least 1s; <code>batch_max_events</code> 1 to 200;
+        <code>retention_days</code> 1 to 36500; <code>max_size_mb</code> 1 to 10240;
+        <code>keep</code> at least 1. The drills harness runs inside all of them.
+      </p>
+      <p>
+        <b>200 events and 15 seconds are ceilings</b> because the server contract promises them:
+        the server is to expect at most 200 events in a request and an answer waited for 15
+        seconds at most. They were only defaults, and could be raised freely. Capping them keeps
+        the promise true; rewording the contract to say "by default" was the alternative, and would
+        have left whoever builds the server not knowing what to size for. Lower is still allowed.
+      </p>
+      <span class="stamp">20 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>An outbox on a network share is refused; a mapped drive is not detected</h3>
+      <p>
+        SQLite&rsquo;s write-ahead log, which the outbox uses, does not work over a network file
+        system, so <code>store.path</code> may not be <code>\\server\share\…</code> or
+        <code>//server/…</code>. A mapped drive letter is a share too, but telling one from a local
+        disk needs a Windows call, <code>GetDriveType</code>, that nothing on the Mac can test, and
+        an untested Windows-only check in the validator is a worse risk than the gap. Recorded on
+        the config page as a gap.
+      </p>
+      <span class="stamp">20 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>The startup dump goes into the log, not only to stdout</h3>
+      <p>
+        <code>run</code> printed what it loaded to stdout, before the logger existed, and the
+        config&rsquo;s own comment said it went to the log. A Windows service has no stdout, so at a
+        venue what the agent read was recorded nowhere. Correcting the comment instead was the
+        other choice, and would have left support without the one record that answers "what did
+        it read?". Now it is written to the log as well, one record per line under
+        <code>msg=config</code>, once the logger is built. The stdout copy stays, before
+        validating, because what was read usually explains why validation failed.
+      </p>
+      <span class="stamp">20 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -1442,6 +1496,7 @@
     <li><b>A version number in the binary</b>, which the program can report — a subcommand, the status page. The client gets an executable and no source, so the first question about any reported fault is which build is installed, and today nothing answers it. Small, and worth doing before the first delivery. Added 3 Oct 2026.</li>
     <li><b>A short fuzz run in CI.</b> <code>FuzzEncodeThenParse</code> went two months failing because nobody ran it after the 26 Sep framing change; <code>make check</code> runs only the saved inputs. A few seconds per target would have caught it. Needs a decision on how long, since a check that sometimes fails for want of time is one people learn to ignore. Added 20 Nov 2026.</li>
     <li><b>Framing that does not slow down on a slow sender.</b> Each new read makes <code>ScanMessages</code> search the whole buffer again, so a 256KB message arriving a byte at a time costs 13 seconds of processor time. Real reads are about 1.4KB, so only a hostile device on the venue network could cause it. The fix is to remember how far the search has got. Added 20 Nov 2026.</li>
+    <li><b>Two Windows path forms the validator does not catch.</b> A path rooted without a drive, <code>\Alumia\outbox.db</code>, is not absolute on Windows, so <code>Load</code> joins it onto the config file&rsquo;s folder and it looks like any relative path; catching it needs the path as written, before resolving. A mapped drive letter is a network share and is not told from a local disk (see Decisions). Both reasoned for Windows by the verifier, neither run. Added 20 Nov 2026.</li>
     <li><b>Capture an accented location or bib text from the real exporter</b> at the next session with Timing &amp; Scoring, before deciding where text encoding is handled. Today bytes pass through untouched, and the uploader&rsquo;s JSON turns every byte that is not valid UTF-8 into the same character, so two different names can arrive at the server looking identical. The 25 Sep capture is all plain ASCII. Added 20 Nov 2026.</li>
   </ul>
 </section>
@@ -3468,6 +3523,40 @@
           bytes arrive singly, and nothing decides what text encoding values are in. One limit of
           the format is now written down on the protocol page: an <code>@$</code> typed into a bib
           text can acknowledge a different message, whose passings are then never resent.
+        </td>
+      </tr>
+      <tr>
+        <td>20 Nov 2026</td>
+        <td>
+          Ran the verifier on <code>internal/config</code>. Thirteen findings, eleven of them
+          proven on the Mac; all thirteen of its tests failed. Fixed in three parts.
+          <br><br>
+          <b>Secrets.</b> <code>Secret</code> printed the key under <code>%#v</code>,
+          <code>%d</code> and twelve more verbs, because <code>fmt</code> skips
+          <code>String</code> when it reports a wrong verb; it now has a <code>Format</code>
+          method, and only <code>%p</code> of a struct holding one is left, which <code>go
+          vet</code> refuses. An unquoted <code>api_key</code> appeared in <code>Load</code>&rsquo;s
+          error, and so on its way to the Event Log; such errors no longer quote the value. The dump
+          and the URL errors showed passwords and tokens inside endpoints; they show scheme, host
+          and path now.
+          <br><br>
+          <b>Validation.</b> A <code>log.file</code> that differed from the outbox only in case was
+          the outbox, and rotation renamed it away; any two settings naming one file are refused.
+          A Windows path in double quotes loaded as tabs and carriage returns and validated;
+          control characters are refused, with the advice to use single quotes, and so is a colon
+          that is not a drive letter at the start. <code>keep = 0</code> meant "keep every old
+          log". Listen addresses were compared as text, and the status page not at all; in three
+          runs of three, an exporter reached the status page. Keys in another case were merged
+          silently. Numbers had no limits (see Decisions). A network-share outbox is refused.
+          <br><br>
+          <b>The dump.</b> It reaches the log file now, not only stdout.
+          <br><br>
+          Eleven new tests, all seen failing first. Each fix was then broken on purpose, 28 ways,
+          and a test caught every one. The verifier&rsquo;s own thirteen tests come out fixed;
+          its idle-timeout test still reports a failure, because its 1000h control, meant to pass,
+          is now above the 24h ceiling. The example config says what
+          the limits are and to write Windows paths in single quotes. Not done: a path rooted
+          without a drive, and mapped drives (Possible work).
         </td>
       </tr>
     </tbody>

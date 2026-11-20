@@ -12,7 +12,17 @@
 # Everything that has a default is shown commented out, with its default beside
 # it. Leave those lines commented unless you actually need to change one: a
 # setting written down here is a setting that stops tracking the default if the
-# default ever changes.
+# default ever changes. Two commented lines are examples, not defaults:
+# status.endpoint and log.file, which are both off until you set them.
+#
+# Write a Windows path in single quotes:
+#
+#     path = 'C:\Alumia\outbox.db'
+#
+# In double quotes, TOML reads \t, \r, \b and \n inside the path as a tab, a
+# carriage return, a backspace and a line break, and validate refuses the result.
+# Keys are written in lower case, as they are here; validate refuses any other
+# spelling.
 
 
 # --------------------------------------------------------------- you must ---
@@ -51,10 +61,13 @@ listen = ":5000"    # every interface on this machine, port 5000
 # working directory. The Windows service manager starts processes in
 # C:\Windows\System32, so a relative path resolved the other way would put your
 # database there — or, more likely, fail to create it at all.
+#
+# It has to be on a disk in this PC, not a network share: the outbox's
+# write-ahead log does not work over a network.
 # path = "alumia-relay-agent.db"
 
 # How many days to keep events that have already been delivered. Events that
-# have not been delivered are never pruned, whatever this says.
+# have not been delivered are never pruned, whatever this says. From 1 to 36500.
 # retention_days = 14
 
 
@@ -87,20 +100,23 @@ listen = ":5000"    # every interface on this machine, port 5000
 # variable machine-wide (setx /M ALUMIA_UPLOAD_API_KEY ...) so that it is part
 # of the environment services inherit.
 
-# Upper bound on events in a single request.
+# Upper bound on events in a single request. At most 200, which is what the
+# server is promised.
 # batch_max_events = 200
 
 # How long a partial batch waits before going anyway. Together with
 # batch_max_events, this is what stops a quiet race sitting on one passing.
+# At least 10ms.
 # batch_max_wait = "1s"
 
-# Per-request timeout.
+# Per-request timeout. From 1s to 15s; the server is promised 15s at most.
 # timeout = "15s"
 
 # The wait after a failure: the first, and the longest it grows to while the
 # failures go on. Each wait is drawn at random below its limit, so a struggling
 # server does not get every agent at once. A server answering 429 or 503 with
-# Retry-After is left alone at least that long, up to ten minutes.
+# Retry-After is left alone at least that long, up to ten minutes. Each is at
+# least 10ms.
 # retry_min = "1s"
 # retry_max = "60s"
 
@@ -123,6 +139,9 @@ listen = ":5000"    # every interface on this machine, port 5000
 #
 # Four times this is also the longest a connection may go without completing a
 # message, which closes one that sends a byte at a time and never finishes.
+#
+# From 1s to 24h. There is no "never": a half-open connection that is never
+# closed holds a slot for good.
 # idle_timeout = "3m"
 
 
@@ -137,7 +156,8 @@ listen = ":5000"    # every interface on this machine, port 5000
 
 # Loopback by default, deliberately. The page shows live race data, and
 # 0.0.0.0 would publish it to the venue's wifi with nothing saying so. Set this
-# to empty to turn the page off entirely.
+# to empty to turn the page off entirely. It may not share a port with a
+# [[source]], or an exporter could connect to the page instead.
 # listen = "127.0.0.1:8090"
 
 # `open` is permission, not an address. `listen` says where the page is served;
@@ -160,7 +180,7 @@ listen = ":5000"    # every interface on this machine, port 5000
 #
 # A failed ping never changes what the local page says. The likeliest reason it
 # fails is that the network to the server is down, which is exactly what the
-# page is already reporting.
+# page is already reporting. The interval is at least 1s.
 # endpoint = "https://api.alumia.example/v1/agent-health"
 # interval = "30s"
 
@@ -184,11 +204,16 @@ listen = ":5000"    # every interface on this machine, port 5000
 # and "stopped" would go nowhere at all — a quarantined passing, a refused
 # batch, the reason the status page says HOLDING. The Event Log carries four
 # entries and is the wrong place for the rest.
+#
+# It may not be the outbox, or this file: rotating the log renames it.
 # file = "alumia-relay-agent.log"
 
 # Rotation. The log is bounded at roughly max_size_mb * (keep + 1), so the
 # defaults below cost about 60 MB at worst. There is deliberately no age limit:
 # a quiet season would delete the record of the last race that mattered, and
 # size and count already bound it.
+#
+# max_size_mb is from 1 to 10240. keep is at least 1: the rotation reads 0 as
+# "keep every old file", so it cannot mean "keep none".
 # max_size_mb = 10
 # keep = 5
