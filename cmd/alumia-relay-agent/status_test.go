@@ -105,6 +105,41 @@ func TestTheWord(t *testing.T) {
 			},
 			want: stateOK,
 		},
+		{
+			// A server that takes the request and never answers. The uploader
+			// reports a failure only after its last attempt, over a minute with
+			// the defaults, and until then the page said OK and "reaching the
+			// server". Found by the verifier, 20 Nov 2026.
+			name: "passings waiting longer than a send takes",
+			setup: func(h *health) {
+				h.stored(3)
+				h.counts(3, 0, 3, nil)
+				h.pendingSince = now.Add(-h.unsentAfter - time.Second)
+			},
+			want: stateHolding,
+		},
+		{
+			// Waiting for the next batch is not a fault.
+			name: "passings waiting less than a send takes",
+			setup: func(h *health) {
+				h.stored(3)
+				h.counts(3, 0, 3, nil)
+				h.pendingSince = now.Add(-h.unsentAfter + time.Second)
+			},
+			want: stateOK,
+		},
+		{
+			// A long backlog going out a batch at a time: pending throughout,
+			// and the server taking each batch.
+			name: "a backlog draining",
+			setup: func(h *health) {
+				h.stored(3)
+				h.counts(3000, 0, 3000, nil)
+				h.pendingSince = now.Add(-time.Hour)
+				h.sent(200)
+			},
+			want: stateOK,
+		},
 	}
 
 	for _, c := range cases {
@@ -396,5 +431,61 @@ func TestTimesReadLikeEnglish(t *testing.T) {
 	}
 	if strings.Contains(ago(now, now), "ago") {
 		t.Errorf("ago() still says %q", ago(now, now))
+	}
+}
+
+// "Reaching the server" is said only once something has. With passings stored
+// and none sent, the page claimed it from the first passing on.
+func TestOKSaysReachingTheServerOnlyOnceSomethingHas(t *testing.T) {
+	h := newHealth()
+	h.connected()
+	h.stored(1)
+	if v := h.view("venue-42", time.Now()); strings.Contains(v.Detail, "reaching the server") {
+		t.Errorf("state %s says %q with nothing sent", v.State, v.Detail)
+	}
+	h.sent(1)
+	if v := h.view("venue-42", time.Now()); !strings.Contains(v.Detail, "reaching the server") {
+		t.Errorf("after a send, the detail is %q", v.Detail)
+	}
+}
+
+// How long passings may wait before the page says HOLDING is what one healthy
+// send can take: a whole batch wait, a whole request timeout, and the age of
+// the outbox count it is judged by. Taken from this configuration, not fixed.
+func TestHoldingAllowsOneSendFromThisConfiguration(t *testing.T) {
+	srv, _ := webServer(t, http.StatusOK)
+	cfg := testConfig(t, srv.URL)
+	r, _ := start(t, cfg)
+	want := cfg.Upload.BatchMaxWait.Std() + cfg.Upload.Timeout.Std() + countsEvery
+	if r.health.unsentAfter != want {
+		t.Errorf("unsentAfter = %s, want %s", r.health.unsentAfter, want)
+	}
+}
+
+// pendingSince is when passings began to wait, as the outbox count saw it: set
+// when the count goes from none to some, kept while it stays above none, and
+// cleared when it is none again.
+func TestPendingSinceIsWhenWaitingBegan(t *testing.T) {
+	h := newHealth()
+	h.counts(0, 0, 0, nil)
+	if !h.pendingSince.IsZero() {
+		t.Fatalf("pendingSince set with nothing waiting")
+	}
+	h.counts(3, 0, 3, nil)
+	first := h.pendingSince
+	if first.IsZero() {
+		t.Fatalf("pendingSince not set when passings began to wait")
+	}
+	h.counts(5, 0, 5, nil)
+	if !h.pendingSince.Equal(first) {
+		t.Errorf("pendingSince moved while passings went on waiting")
+	}
+	h.counts(0, 0, 5, errors.New("disk busy"))
+	if !h.pendingSince.Equal(first) {
+		t.Errorf("a failed count changed pendingSince")
+	}
+	h.counts(0, 0, 5, nil)
+	if !h.pendingSince.IsZero() {
+		t.Errorf("pendingSince kept with nothing waiting")
 	}
 }

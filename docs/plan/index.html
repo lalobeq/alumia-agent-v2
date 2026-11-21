@@ -1468,6 +1468,96 @@
       <span class="stamp">20 Nov 2026</span>
     </div>
 
+    <div class="decision">
+      <h3>Windows restarts the service after a failure, and an asked-for stop exits 0</h3>
+      <p>
+        A service that failed once stayed down until somebody noticed, because install never told
+        Windows to restart it. The verifier&rsquo;s case: a timing PC that boots before its network
+        cable is in cannot bind a listen address on that network. Install now sets restarts after
+        5 seconds, 30 seconds and 2 minutes, the last repeated, the count starting again after a
+        day without a failure, and a non-zero exit counted as a failure as well as a crash. A
+        configuration that can never work becomes a slow restart loop with one Event Log entry per
+        try; that is the cost, and it is what somebody looking for the reason needs to see.
+      </p>
+      <p>
+        It makes the exit code a decision. A stop Windows asked for exits 0 even when the shutdown
+        reported an error, because a service that starts itself again after an operator stopped it
+        is one nobody can stop; the error goes to the log and the Event Log instead. Delayed
+        automatic start was considered and left out: the restarts already cover a network that
+        comes up late, and a delay would hold back every start, including the ones that work.
+      </p>
+      <span class="stamp">20 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>For a service, the upload key is in the file; install refuses one only in the environment</h3>
+      <p>
+        Install validated in the installer&rsquo;s prompt, and the service runs as LocalSystem
+        without that prompt&rsquo;s environment, so a key set there passed and was missing at every
+        start. Install now refuses unless the file holds the key, and shows the lines to add.
+        Writing the key into the service&rsquo;s own environment in the registry was the other
+        way, and was turned down: it is a second place the key is stored, and one nobody would
+        think to look in. This closes the <code>setx /M</code> route the setup page offered. A
+        service gets the machine environment as it was when Windows started, so that route only
+        worked after the PC restarted.
+      </p>
+      <span class="stamp">20 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>When rotation fails, the log goes on past its size limit</h3>
+      <p>
+        <code>lumberjack</code> closes the log before renaming it, and after a failed rename every
+        line failed until a rename worked. On Windows the rename fails while another program holds
+        the file open. The log now appends to the same file and tries rotating again once a minute,
+        saying so once each way. Its own handle is closed before each try, since on Windows that
+        alone would stop the rename. While it lasts the log is unbounded, and grows only as fast as
+        the agent writes; losing the record of the race is the worse trade. About 40 lines of our
+        own file code, which only Windows CI can test the venue&rsquo;s way.
+      </p>
+      <span class="stamp">20 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>HOLDING once passings wait longer than one send takes</h3>
+      <p>
+        The page said OK and &ldquo;reaching the server&rdquo; until the uploader&rsquo;s last
+        attempt failed, over a minute into every outage. It now says HOLDING once passings have
+        waited, with the server taking none, longer than one healthy send can take:
+        <code>batch_max_wait</code> plus <code>upload.timeout</code> plus the two seconds the
+        outbox count can be old, 18 seconds with the defaults. The verifier&rsquo;s own test
+        wanted HOLDING half a second in. Anything shorter than one send would call the ordinary
+        wait for the next batch a fault, and a word that flickers at every passing stops being
+        read.
+      </p>
+      <span class="stamp">20 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>reconcile asks both ends from the same moment, cut to whole seconds</h3>
+      <p>
+        The server was sent the start of the window in whole seconds and the outbox was asked to
+        the millisecond, so a passing in between read as one the server had and the agent did not.
+        Sending milliseconds was what the author agreed to, after checking the contract. Cutting
+        both ends to the second fixes the same thing without changing what the server receives,
+        so the contract stays as it is; the window is up to a second wider, which costs nothing.
+      </p>
+      <span class="stamp">20 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>The upload key follows no redirect, and goes only to upload&rsquo;s scheme, host and port</h3>
+      <p>
+        The uploader already refused redirects; the ping and <code>reconcile</code> followed them,
+        and Go copies <code>Authorization</code> to a redirect on the same host name whatever the
+        port or scheme, so the verifier had the key sent in plain text. All three now refuse
+        redirects. <code>reconcile -ids-url</code> gets the ping&rsquo;s rule, and
+        <code>sameHost</code> now counts the port a scheme implies. A health or ids endpoint that
+        redirects stops working until the configuration holds its final address; that is the cost.
+      </p>
+      <span class="stamp">20 Nov 2026</span>
+    </div>
+
   </div>
 </section>
 
@@ -1498,6 +1588,10 @@
     <li><b>Framing that does not slow down on a slow sender.</b> Each new read makes <code>ScanMessages</code> search the whole buffer again, so a 256KB message arriving a byte at a time costs 13 seconds of processor time. Real reads are about 1.4KB, so only a hostile device on the venue network could cause it. The fix is to remember how far the search has got. Added 20 Nov 2026.</li>
     <li><b>Two Windows path forms the validator does not catch.</b> A path rooted without a drive, <code>\Alumia\outbox.db</code>, is not absolute on Windows, so <code>Load</code> joins it onto the config file&rsquo;s folder and it looks like any relative path; catching it needs the path as written, before resolving. A mapped drive letter is a network share and is not told from a local disk (see Decisions). Both reasoned for Windows by the verifier, neither run. Added 20 Nov 2026.</li>
     <li><b>Capture an accented location or bib text from the real exporter</b> at the next session with Timing &amp; Scoring, before deciding where text encoding is handled. Today bytes pass through untouched, and the uploader&rsquo;s JSON turns every byte that is not valid UTF-8 into the same character, so two different names can arrive at the server looking identical. The 25 Sep capture is all plain ASCII. Added 20 Nov 2026.</li>
+    <li><b>What the signal handler does to a service when somebody logs off.</b> <code>main</code> listens for SIGTERM before it knows whether it is a service, and Go delivers a user logging off as SIGTERM. A service ignores that context, but the handler then lets go of SIGTERM, and what Windows does to the service at a second logoff has not been worked out. Not listening at all in service mode is the likely fix. Reasoned by the verifier on <code>cmd/alumia-relay-agent</code>, not run. Added 20 Nov 2026.</li>
+    <li><b>An idle timeout and a connection limit on the status page server.</b> It has neither, which matters once <code>status.open</code> puts it on the venue network: anyone there can hold its connections open. Found by the verifier on <code>cmd/alumia-relay-agent</code>. Added 20 Nov 2026.</li>
+    <li><b>The folders a service reads from.</b> The service runs as LocalSystem, and nothing checks who can write to the folder holding the program or the config. A user who can change the config can make the service write and rename files anywhere, as LocalSystem, through <code>log.file</code>. Install could refuse a config or program that non-administrators can write to, or the setup page could say how to lock the folder. Reasoned by the verifier, not run. Added 20 Nov 2026.</li>
+    <li><b>A read-only outbox for <code>reconcile</code>.</b> It now refuses an outbox that is not there, but still opens the one that is for writing, so a newer <code>reconcile</code> could change the layout of a live outbox, and a run without administrator rights on Windows is told to check the permissions. Needs a read-only open in <code>internal/store</code>. Added 20 Nov 2026.</li>
     <li><b>Newer versions of the four GitHub actions CI uses.</b> <code>actions/checkout@v4</code>, <code>actions/setup-go@v5</code>, <code>actions/upload-artifact@v4</code> and <code>actions/download-artifact@v4</code> are built for Node.js 20, the JavaScript runtime GitHub runs them on. GitHub has deprecated it and now runs them on Node.js 24 instead, with a warning on every job. Nothing fails today. Raising the versions in <code>.github/workflows/ci.yml</code> clears the warning, and stops CI depending on actions that were not written for the runtime they now run on. Check each action&rsquo;s release notes for changed inputs first, since the artifact pair carries the <code>.exe</code> between jobs. Seen on run 44837272835. Added 20 Nov 2026.</li>
     <li><b>A check in the listener on its own message limit.</b> <code>Handle</code> in <code>internal/listener/conn.go</code> sets the limit to four times the idle timeout it is given, and does not check the result. An idle timeout of 999999h made that multiplication overflow to a negative number, and every connection was dropped the moment it opened. Config now refuses anything above 24h, so the overflow cannot happen through the config file, but the listener would still overflow if any other caller passed it a larger value. Found by the verifier on internal/config. Added 20 Nov 2026.</li>
   </ul>
@@ -3559,6 +3653,48 @@
           is now above the 24h ceiling. The example config says what
           the limits are and to write Windows paths in single quotes. Not done: a path rooted
           without a drive, and mapped drives (Possible work).
+        </td>
+      </tr>
+      <tr>
+        <td>20 Nov 2026</td>
+        <td>
+          Ran the verifier on <code>cmd/alumia-relay-agent</code>. It found no way to break the one
+          rule: nothing is acknowledged before it is written, and a failed write is never
+          acknowledged. It found eight problems, six proven on the Mac and two reasoned for Windows,
+          and four smaller ones; all thirteen of its tests failed. Fixed in three parts (see
+          Decisions).
+          <br><br>
+          <b>Service and log.</b> Install set no restart after a failure, and the relay&rsquo;s error
+          was dropped before the Event Log, so id&nbsp;4 could never be written; Windows now
+          restarts the service, the error is kept, and an asked-for stop exits 0. One failed log
+          rotation silenced the log file, 7 of 20 lines written; the log now goes on in the same
+          file and retries. Install accepted a key only its own prompt had; it now wants the key
+          in the file.
+          <br><br>
+          <b>The key and URLs.</b> The ping and <code>reconcile</code> followed redirects with the
+          key, <code>-ids-url</code> sent it to any host, and their errors quoted URLs with tokens
+          in the query. <code>sameHost</code> treated <code>http://localhost</code> and
+          <code>https://localhost</code> as one service.
+          <br><br>
+          <b><code>reconcile</code> and the page.</b> <code>reconcile</code> created an empty outbox
+          and compared with it, read a passing held twice at the server as agreement, invented an
+          extra at the edge of the window, and asked the wrong path for an endpoint with a query;
+          it now also refuses a window past the retention and a server that lists fewer ids than it
+          counts, and <code>-h</code> lists its flags. The page said OK and &ldquo;reaching the
+          server&rdquo; for over a minute into an outage.
+          <br><br>
+          Twenty new tests and new cases in two old ones; nineteen seen failing first, one added
+          while breaking the fixes, two Windows-only and not yet run. Each fix was broken on
+          purpose, 38 ways, and a test caught every one. The verifier&rsquo;s thirteen tests come
+          out fixed, apart from two that report a difference chosen on purpose: its page test
+          wanted HOLDING after half a second (see Decisions), and its query test has no outbox, so
+          it now meets the new refusal first. The CI service job now checks the restart settings,
+          that a stopped service stays stopped, and that a service failing at start comes back
+          once its port is free; none of that has run. The comment saying SIGTERM never arrives
+          on Windows is corrected. Four smaller things went to Possible work: the signal handler
+          in a service, limits on the status page server, the folders a service reads from, and a
+          read-only outbox for <code>reconcile</code>. The setup page no longer offers
+          <code>setx /M</code> for the key.
         </td>
       </tr>
     </tbody>

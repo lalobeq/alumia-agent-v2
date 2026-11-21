@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lalobeq/alumia-agent-v2/internal/config"
 	"github.com/lalobeq/alumia-agent-v2/internal/listener"
 	"github.com/lalobeq/alumia-agent-v2/internal/store"
 	"github.com/lalobeq/alumia-agent-v2/internal/upload"
@@ -85,9 +86,33 @@ type health struct {
 	total       int
 	countsAt    time.Time
 	countsErr   string
+
+	// pendingSince is when the outbox count last went from none waiting to
+	// some, as the poll saw it; zero while nothing waits.
+	pendingSince time.Time
+	// unsentAfter is how long passings may wait with nothing sent before the
+	// page says HOLDING; see unsentAfter the function.
+	unsentAfter time.Duration
 }
 
-func newHealth() *health { return &health{started: time.Now()} }
+// newHealth starts with the default configuration's allowance; assemble sets
+// the one the agent was configured with.
+func newHealth() *health {
+	return &health{started: time.Now(), unsentAfter: unsentAfter(config.Defaults().Upload)}
+}
+
+// unsentAfter is the longest one healthy send can take to show: a whole batch
+// wait, a whole request timeout, and the age of the outbox count it is judged
+// by. Passings waiting longer than that, with nothing sent, are not waiting
+// for a send; the server is not taking them.
+//
+// The uploader reports a failure only when its last attempt fails, which with
+// the defaults is over a minute of attempts at 15 seconds each, and until then
+// the page said OK and "reaching the server". Found by the verifier on 20 Nov
+// 2026.
+func unsentAfter(u config.Upload) time.Duration {
+	return u.BatchMaxWait.Std() + u.Timeout.Std() + countsEvery
+}
 
 func (h *health) connected() {
 	h.mu.Lock()
@@ -167,6 +192,12 @@ func (h *health) counts(pending, quarantined, total int, err error) {
 	}
 	h.pending, h.quarantined, h.total = pending, quarantined, total
 	h.countsErr = ""
+	switch {
+	case pending == 0:
+		h.pendingSince = time.Time{}
+	case h.pendingSince.IsZero():
+		h.pendingSince = h.countsAt
+	}
 }
 
 // statusView is one reading, taken under the lock so that nothing in it is torn
@@ -248,6 +279,18 @@ func (h *health) view(agentID string, now time.Time) statusView {
 		v.Detail = "passings are being stored but not sent on. They are safe on this " +
 			"machine and will go when the server can take them. The race is not affected."
 
+	// The same word before the uploader has given up: passings have waited
+	// longer than one send takes, and the server has taken none of them. The
+	// clock starts at whichever is later, the first passing waiting or the
+	// last batch the server took, so a long backlog going out a batch at a
+	// time is not a fault.
+	case h.pending > 0 && !h.pendingSince.IsZero() &&
+		now.Sub(later(h.pendingSince, h.lastUpload)) > h.unsentAfter:
+		v.State = stateHolding
+		v.Detail = "passings are being stored, and the server has taken none for " +
+			since(later(h.pendingSince, h.lastUpload), now) + ". They are safe on this machine " +
+			"and will go when the server can take them. The race is not affected."
+
 	case !h.lastPassing.IsZero() && now.Sub(h.lastPassing) > silentAfter:
 		v.State = stateSilent
 		v.Detail = "nothing has arrived for " + ago(h.lastPassing, now) +
@@ -263,11 +306,24 @@ func (h *health) view(agentID string, now time.Time) statusView {
 			v.Detail = "listening. Nothing has connected yet."
 		case h.lastPassing.IsZero():
 			v.Detail = "connected, waiting for the first passing."
+		case h.uploaded == 0:
+			// Said only once something has. From the first passing to the
+			// first batch the server takes, the page said "reaching the
+			// server" about passings that had not.
+			v.Detail = "passings are arriving and being stored. None has been sent on yet."
 		default:
 			v.Detail = "passings are arriving and reaching the server."
 		}
 	}
 	return v
+}
+
+// later is the later of two times.
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func ago(t, now time.Time) string {

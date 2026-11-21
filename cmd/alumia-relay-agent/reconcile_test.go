@@ -501,3 +501,169 @@ func TestReconcileKeepsTheURLOutOfItsErrors(t *testing.T) {
 		}
 	}
 }
+
+// The ids URL is upload.endpoint's path with /ids added. Added to the whole
+// text, an endpoint with a query put /ids inside the query, and the server was
+// asked at the upload path with venue = "5/ids".
+func TestTheIDsURLKeepsTheEndpointsQuery(t *testing.T) {
+	var gotPath, gotVenue string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotVenue = r.URL.Path, r.URL.Query().Get("venue")
+		json.NewEncoder(w).Encode(map[string]any{"ids": []string{}})
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg, _ := outboxWith(t, 0, srv.URL+"/v1/passings/?venue=5")
+	if _, err := reconcile(context.Background(), cfg,
+		reconcileOptions{Window: time.Hour, Timeout: 5 * time.Second}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if gotPath != "/v1/passings/ids" || gotVenue != "5" {
+		t.Errorf("the server was asked at %q with venue=%q, want /v1/passings/ids and 5", gotPath, gotVenue)
+	}
+}
+
+// A passing the server holds twice is a double count at the server, and
+// comparing sets threw the second copy away: the report said "the same 3
+// passings" beside "at the server 4", and the exit code was 0.
+func TestReconcileReportsWhatTheServerHoldsTwice(t *testing.T) {
+	srv := newIDsServer(t, nil)
+	cfg, ids := outboxWith(t, 3, srv.URL)
+	srv.ids = append(append([]string{}, ids...), ids[1], ids[1]) // three copies of one
+
+	res, err := reconcile(context.Background(), cfg,
+		reconcileOptions{Window: time.Hour, IDsURL: srv.URL, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if res.agreed() {
+		t.Errorf("agreed() with %d at the server and %d here", res.Theirs, res.Mine)
+	}
+	var out strings.Builder
+	report(&out, cfg.AgentID, res)
+	if !strings.Contains(out.String(), "more than once") || !strings.Contains(out.String(), ids[1]) {
+		t.Errorf("the report does not name the passing held twice:\n%s", out.String())
+	}
+	if len(res.Twice) != 1 {
+		t.Errorf("Twice = %v, want the one passing, once", res.Twice)
+	}
+}
+
+// Both ends are asked from the same moment. The server was sent the start of
+// the window cut to whole seconds, which is all RFC 3339 in the contract's
+// example carries, while the outbox was asked to the millisecond, so a passing
+// in between was one "the server has and this agent does not".
+func TestBothEndsAreAskedFromTheSameMoment(t *testing.T) {
+	var heldID string
+	var heldAt time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		since, err := time.Parse(time.RFC3339, r.URL.Query().Get("since"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		ids := []string{} // the contract: received at or after since
+		if !heldAt.Before(since) {
+			ids = append(ids, heldID)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"ids": ids})
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg := testConfig(t, srv.URL)
+	st, err := store.Open(cfg.Store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Early in a second, so that a few hundred milliseconds later is the same
+	// second and the cut falls between the passing and the window's start.
+	for time.Now().Nanosecond() > 200*int(time.Millisecond) {
+		time.Sleep(time.Millisecond)
+	}
+	rec := protocol.Record{"c": "0000041", "t": "13:11:30.904"}
+	if _, err := st.Append(context.Background(), "10KM", protocol.FuncPassing, []protocol.Record{rec}, nil); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := st.Claim(context.Background(), 1)
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("Claim = %v, %v", evs, err)
+	}
+	st.Close()
+	heldID, heldAt = evs[0].ID, evs[0].Received
+
+	// A window that starts 100ms after the passing.
+	time.Sleep(300 * time.Millisecond)
+	window := time.Since(heldAt) - 100*time.Millisecond
+	res, err := reconcile(context.Background(), cfg, reconcileOptions{Window: window, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if !res.agreed() {
+		var out strings.Builder
+		report(&out, cfg.AgentID, res)
+		t.Errorf("the two ends were asked about different windows:\n%s", out.String())
+	}
+}
+
+// reconcile reads an outbox; it does not make one. store.Open creates what is
+// not there, so a store.path that pointed somewhere new compared an empty
+// outbox with the server and said either "nothing is missing" or that the
+// server held everything "this agent does not".
+func TestReconcileRefusesAnOutboxThatIsNotThere(t *testing.T) {
+	srv := newIDsServer(t, nil)
+	cfg := testConfig(t, srv.URL)
+
+	_, err := reconcile(context.Background(), cfg,
+		reconcileOptions{Window: time.Hour, IDsURL: srv.URL, Timeout: 5 * time.Second})
+	if err == nil || !strings.Contains(err.Error(), "store.path") {
+		t.Errorf("reconcile = %v, want a refusal naming store.path", err)
+	}
+	if _, statErr := os.Stat(cfg.Store.Path); statErr == nil {
+		t.Errorf("reconcile created %s", cfg.Store.Path)
+	}
+	if srv.gotAuth != "" {
+		t.Errorf("the server was asked anyway")
+	}
+}
+
+// Passings older than store.retention_days have been pruned here, so a window
+// reaching further back reports every one the server still holds as extra.
+func TestReconcileRefusesAWindowPastTheRetention(t *testing.T) {
+	srv := newIDsServer(t, nil)
+	cfg, _ := outboxWith(t, 0, srv.URL)
+
+	_, err := reconcile(context.Background(), cfg, reconcileOptions{
+		Window: time.Duration(cfg.Store.RetentionDays+1) * 24 * time.Hour, IDsURL: srv.URL, Timeout: 5 * time.Second})
+	if err == nil || !strings.Contains(err.Error(), "retention_days") {
+		t.Errorf("reconcile = %v, want a refusal naming retention_days", err)
+	}
+}
+
+// A server that says how many it holds and lists fewer has paged its answer,
+// which the contract asks it not to do; the rest would read as missing.
+func TestReconcileNoticesAServerThatListsLessThanItCounts(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"count": 5, "ids": []string{"a", "b", "c"}})
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg, _ := outboxWith(t, 0, srv.URL)
+	_, err := reconcile(context.Background(), cfg,
+		reconcileOptions{Window: time.Hour, IDsURL: srv.URL, Timeout: 5 * time.Second})
+	if err == nil || !strings.Contains(err.Error(), "5") || !strings.Contains(err.Error(), "3") {
+		t.Errorf("reconcile = %v, want an error saying the server counted 5 and listed 3", err)
+	}
+}
+
+// reconcile -h printed the top-level usage, which names none of its flags.
+func TestReconcileHelpListsItsOwnFlags(t *testing.T) {
+	code, out, _ := exec(t, "reconcile", "-h")
+	if code != 0 {
+		t.Errorf("reconcile -h exited %d", code)
+	}
+	for _, flag := range []string{"-config", "-since", "-ids-url", "-timeout", "-resend", "-force"} {
+		if !strings.Contains(out, flag) {
+			t.Errorf("reconcile -h does not mention %s:\n%s", flag, out)
+		}
+	}
+}

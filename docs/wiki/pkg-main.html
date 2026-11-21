@@ -88,6 +88,11 @@
       &mdash; <code>NotifyContext</code> keeps swallowing signals after the first, so a shutdown
       that got stuck could not be interrupted at all. Once released, a second Ctrl+C gets Go's
       default behaviour and kills the process.</p>
+    <p class="role">SIGTERM does arrive on Windows: Go delivers the console window closing, the
+      user logging off and the machine shutting down as SIGTERM. The comment here said it never
+      arrives until the verifier found otherwise on 20&nbsp;Nov&nbsp;2026. A service ignores this
+      context, but the handler is still installed, and what it does to a service when somebody logs
+      off the timing PC has not been worked out; it is on the plan's possible work list.</p>
   </div>
 
   <div class="api">
@@ -164,6 +169,36 @@
     one checks the exit code and the presence of <code>[redacted]</code> first: a run that printed
     nothing at all would leak no key either, and would prove nothing.
   </p>
+  <p>
+    <b>From the verifier's run, 20&nbsp;Nov&nbsp;2026.</b> Twenty new test functions and new cases
+    in two existing ones: redirects and URLs in errors for the ping and <code>reconcile</code>,
+    ports in <code>sameHost</code>, the four wrong answers of <code>reconcile</code> and two smaller
+    refusals, its <code>-h</code>, the HOLDING allowance, the OK line, two for log rotation, and
+    install with the installer's key. Seventeen of the new functions, and both extended tests,
+    were seen failing against the code as it was. One more, on when waiting began, was added while
+    breaking the fixes, because no other test caught that break. The last two are Windows-only, for
+    <code>Execute</code>, and have not run. Each
+    fix was then broken on purpose, 38 ways, and a test caught every one, on the Mac. The Windows-only code could not be broken that way: the
+    restart settings, the exit codes and the handle closed before a retried rename are checked
+    only by CI on Windows. Coverage of the package is 85.1%.
+  </p>
+  <div class="callout trap">
+    <span class="label">What this package still lacks</span>
+    <ul class="plain">
+      <li>The signal handler is installed in a service too, and what it does when somebody logs off
+          the timing PC has not been worked out (possible work).</li>
+      <li>The status page server has no idle timeout and no limit on connections, which matters once
+          <code>status.open</code> is on (possible work).</li>
+      <li>A service runs as LocalSystem, and reads its program and its config from folders whose
+          permissions nothing checks; a user who can write there can make it write files as
+          LocalSystem, through <code>log.file</code> (possible work).</li>
+      <li><code>reconcile</code> opens the outbox for writing, and could migrate a live one if the
+          store's layout changed (possible work).</li>
+      <li>Restarts after a failure at start assume Windows counts a process that exits before it
+          connects to the Service Control Manager as a failure. The CI step that holds the port
+          checks exactly that <span class="tag planned">not yet run: needs a push</span>.</li>
+    </ul>
+  </div>
 </section>
 
 <section>
@@ -331,6 +366,56 @@ upload.Wake(wake)</code></pre>
     </p>
   </div>
 
+  <div class="callout trap">
+    <span class="label">Trap &middot; a service does not get the installer's environment</span>
+    <p>
+      <code>install</code> validates in the environment of the prompt it runs in, and Windows starts
+      the service as LocalSystem, with the machine's environment and nothing from that prompt. A key
+      set only in <code>ALUMIA_UPLOAD_API_KEY</code> there passed the check and was missing at every
+      start, and the Event Log then advised setting the variable that had been set. So install
+      refuses unless <code>config.APIKeyInFile</code> says the file holds the key, and shows the
+      lines to add. Found by the verifier on 20&nbsp;Nov&nbsp;2026.
+    </p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>runService</b>(ctx context.Context, name string, relay func(context.Context) error) (asked bool, err error)</span>
+    <span class="sig">func (h *handler) <b>Execute</b>(args []string, r &lt;-chan svc.ChangeRequest, s chan&lt;- svc.Status) (bool, uint32)</span>
+    <p class="role">Runs the relay under the Service Control Manager and says how it stopped:
+      whether Windows asked, and what the relay returned. <code>Execute</code> can return only an
+      exit code, and <code>svc.Run</code> returns nil after a normal one, so until
+      20&nbsp;Nov&nbsp;2026 the relay's error was dropped there and event id&nbsp;4 could never be
+      written. The handler now keeps both under a lock, and <code>runService</code> reads them
+      after <code>svc.Run</code> returns.</p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">Windows starts it again after a failure, and not after a stop</span>
+    <p>
+      Windows restarts a service only when told to, and install did not tell it: a service that
+      failed once stayed down until somebody noticed. The verifier's case, 20&nbsp;Nov&nbsp;2026: a
+      timing PC that boots before its network cable is in fails to bind a listen address on that
+      network. Install now sets three restart actions, after 5 seconds, 30 seconds and 2 minutes,
+      with the last repeated for every later failure and the count starting again after a day
+      without one. It also sets a non-zero exit to count as a failure, not only a crash. A
+      configuration that can never work becomes a slow restart loop with one Event Log entry per
+      try, which is what somebody looking for the reason needs to see.
+    </p>
+    <p>
+      That makes the exit code matter. A relay that stops by itself exits 1, and is restarted. A
+      stop Windows asked for exits 0 <em>even when the shutdown reported an error</em>, because a
+      service that starts itself again after an operator stopped it is one nobody can stop. That
+      error still goes to the log and into the id&nbsp;3 entry.
+    </p>
+    <p>
+      None of this can run off Windows. Two tests in <code>service_windows_test.go</code> call
+      <code>Execute</code> directly, and the CI service job asks Windows for the restart settings,
+      checks that a stopped service stays stopped, and makes the agent fail at start by holding its
+      port, then waits for Windows to start it again and for it to come up once the port is free.
+      <span class="tag planned">not yet run: needs a push</span>
+    </p>
+  </div>
+
   <p class="note">
     <b>Grouped rather than top-level</b>, which is a deliberate departure from what the plan wrote
     down. <code>status</code> would otherwise mean two things &mdash; what the Service Control
@@ -369,13 +454,17 @@ upload.Wake(wake)</code></pre>
   <table>
     <thead><tr><th>Id</th><th>When</th><th>Why it is there</th></tr></thead>
     <tbody>
-      <tr><td><b>1</b></td><td>Start-up failed</td><td>With the reason, which is the whole point.</td></tr>
+      <tr><td><b>1</b></td><td>Start-up failed</td><td>With the reason, which is the whole point.
+          Windows starts the service again, so a cause that stays shows as one entry per
+          try.</td></tr>
       <tr><td><b>2</b></td><td>Started</td><td>Not decoration: an empty log cannot be told apart
           from a service that started, ran and was stopped tidily, and those want opposite
           responses.</td></tr>
-      <tr><td><b>3</b></td><td>Stopped</td><td>Asked for, and normal.</td></tr>
+      <tr><td><b>3</b></td><td>Stopped</td><td>Asked for, and normal. Carries the error, if stopping
+          reported one.</td></tr>
       <tr><td><b>4</b></td><td>Stopped on its own</td><td>Nobody asked. This is the one to wake up
-          for.</td></tr>
+          for. Windows starts it again. Never written before 20&nbsp;Nov&nbsp;2026, because the
+          relay's error did not reach it.</td></tr>
     </tbody>
   </table>
   </div>
@@ -411,6 +500,13 @@ upload.Wake(wake)</code></pre>
     <span class="sig">func (w logWriter) <b>Write</b>(p []byte) (int, error)</span>
     <p class="role">When <code>log.file</code> is set the file gets everything, and the console
       gets it too if there is one.</p>
+  </div>
+  <div class="api">
+    <span class="sig">type <b>keepLogging</b> struct{ /* rotating *lumberjack.Logger, the file appended to while rotation fails, when to try again */ }</span>
+    <span class="sig">func (w *keepLogging) <b>Write</b>(p []byte) (int, error)</span>
+    <span class="sig">const <b>rotationRetry</b> = time.Minute</span>
+    <p class="role">The log file: <code>lumberjack</code>'s rotation, with somewhere for the lines
+      to go when the rotation fails. Added 20&nbsp;Nov&nbsp;2026; see the rotation trap below.</p>
   </div>
   <p>
     Both rather than either: a person in a terminal wants to watch it happening <em>and</em> wants
@@ -475,6 +571,21 @@ upload.Wake(wake)</code></pre>
       third direct dependency in a project that has been careful to have two, and that is the
       trade.
     </p>
+    <p>
+      The library did not remove the trap; it moved it. Another program holding the log open, as a
+      log viewer, an editor or a virus scan does, makes the rename fail. <code>lumberjack</code>
+      closes the file before renaming it, so after a failed rename it has no file open and every
+      later line fails too, until a rename works; <code>slog</code> drops each error. In the
+      verifier's run on 20&nbsp;Nov&nbsp;2026, 7 of 20 error lines reached the file.
+    </p>
+    <p>
+      <code>keepLogging</code> is the part that is ours. When a write fails it appends the line to
+      the file as it is, past its size limit, and tries rotating again after a minute, closing its
+      own handle first, since on Windows that handle alone would stop the rename. It writes one
+      line when rotation fails and one when it works again, in the log's own format. While it
+      lasts the log is not bounded, and grows only as fast as the agent writes; losing the lines is
+      the worse trade, because they are the record of the race.
+    </p>
   </div>
 
   <p class="note">
@@ -493,8 +604,11 @@ upload.Wake(wake)</code></pre>
     own, because a rule that can be tested anywhere should be.
     <br><br>
     Not verified: <b>nothing has yet watched a log file rotate on Windows</b>, which is the case
-    the library was chosen for &mdash; the CI service writes two lines and stops. Nor has a service
-    been asked to stop while connections are still draining, which is what <code>StopPending</code>
+    the library was chosen for &mdash; the CI service writes two lines and stops. The two rotation
+    tests added on 20&nbsp;Nov&nbsp;2026 rotate a 1&nbsp;MB file, and on Windows they block the
+    rename the venue's way, by holding the file open, so CI's <code>windows-tests</code> job will
+    watch it <span class="tag planned">not yet run: needs a push</span>. Nor has a service been
+    asked to stop while connections are still draining, which is what <code>StopPending</code>
     and its increasing checkpoint exist for; CI stops an idle one.
   </p>
 </section>
@@ -502,8 +616,9 @@ upload.Wake(wake)</code></pre>
 <section>
   <h2>Reconciliation</h2>
   <div class="api">
-    <span class="sig">alumia-relay-agent reconcile -config &lt;file&gt; [-since 24h] [-resend] [-force]</span>
+    <span class="sig">alumia-relay-agent reconcile -config &lt;file&gt; [-since 24h] [-ids-url &lt;url&gt;] [-timeout 30s] [-resend] [-force]</span>
     <span class="sig">func <b>difference</b>(mine, theirs []string) (missing, extra []string)</span>
+    <span class="sig">func <b>heldTwice</b>(ids []string) []string</span>
     <p class="role">Did everything get through? Answered by comparing identities, and read-only
       unless asked otherwise.</p>
   </div>
@@ -552,10 +667,40 @@ upload.Wake(wake)</code></pre>
     correct rather than a discrepancy.
   </p>
   <p class="note">
-    <b>Where it asks</b> is <code>upload.endpoint</code> with <code>/ids</code> appended, so a
-    working configuration needs no second URL, and <code>-ids-url</code> overrides it because the
-    real server's routing is not this project's to decide. The credential goes with the request.
+    <b>Where it asks</b> is <code>upload.endpoint</code> with <code>/ids</code> added to its path,
+    so a working configuration needs no second URL, and <code>-ids-url</code> overrides it because
+    the real server's routing is not this project's to decide. The credential goes with the
+    request, so <code>-ids-url</code> has to be on the scheme, host and port of
+    <code>upload.endpoint</code>, the ping's rule; anything else is refused before anything is
+    sent. No redirect is followed, for the uploader's reason (see the health ping), and an error
+    never quotes the URL, which can carry a token in its query.
   </p>
+  <div class="callout trap">
+    <span class="label">Trap &middot; four wrong answers the verifier found, 20 Nov 2026</span>
+    <ul class="plain">
+      <li><b>It made the outbox it was meant to read.</b> <code>store.Open</code> creates what is not
+          there, so a <code>store.path</code> pointing somewhere new compared an empty outbox with
+          the server. It now refuses when there is no outbox at <code>store.path</code>. It still
+          opens the outbox for writing, which a read-only open would avoid; that needs a new
+          function in <code>internal/store</code> and is on the possible work list.</li>
+      <li><b>A passing held twice at the server read as agreement.</b> Comparing sets keeps one copy
+          of each. <code>heldTwice</code> lists what the server holds more than once, the report
+          names them, and the run exits 1. Resending cannot fix a double count at the server.</li>
+      <li><b>The two ends were asked about different windows.</b> The server was sent the start
+          cut to whole seconds, RFC 3339 as the contract's example writes it, and the outbox was
+          asked to the millisecond. Both are now asked from the same moment, cut to the second.
+          Sending milliseconds was the other way, and would have changed what the server
+          receives.</li>
+      <li><b>An endpoint with a query put <code>/ids</code> inside the query.</b> It is now added
+          to the path.</li>
+    </ul>
+    <p>
+      Two smaller ones went in with them: a <code>-since</code> longer than
+      <code>store.retention_days</code> is refused, since every pruned passing would read as extra,
+      and a server whose <code>count</code> differs from the ids it listed is an error, since it
+      has paged an answer the contract asks for whole.
+    </p>
+  </div>
   <p class="note">
     <b>A repair does not create agreement, it schedules it.</b> <code>-resend</code> marks the
     missing events undelivered and the ordinary drain sends them &mdash; no second sending path,
@@ -585,7 +730,8 @@ upload.Wake(wake)</code></pre>
           <td>Passings are arriving and cannot be stored, so none is being acknowledged. Timing
               &amp; Scoring is holding them: nothing is lost <em>yet</em>. The only word that means
               act now.</td></tr>
-      <tr><td><b>HOLDING</b></td><td>Storing works, the last upload failed</td>
+      <tr><td><b>HOLDING</b></td><td>Storing works, and the last upload failed, or passings have
+          waited longer than one send takes with the server taking none</td>
           <td>The backlog is on disk and safe. Somebody should find out why; the race is not
               affected.</td></tr>
       <tr><td><b>SILENT</b></td><td>A passing has arrived before, and none for five minutes</td>
@@ -611,6 +757,32 @@ upload.Wake(wake)</code></pre>
       yet.</em> The cost is real and worth stating: an exporter that never connects all morning
       leaves the page saying OK, and only the line underneath says otherwise.
     </p>
+  </div>
+
+  <div class="callout trap">
+    <span class="label">Trap &middot; OK while the server takes nothing</span>
+    <p>
+      The uploader reports a failure only after its last attempt, and with the defaults that is
+      five attempts of 15 seconds each. Against a server that takes the request and never answers,
+      the page said OK, and &ldquo;reaching the server&rdquo;, for over a minute at the start of
+      every outage. Found by the verifier on 20&nbsp;Nov&nbsp;2026.
+    </p>
+    <p>
+      Now it says HOLDING once passings have waited longer than one healthy send can take, with
+      the server taking none: <code>unsentAfter</code>, a whole <code>batch_max_wait</code>, a
+      whole <code>upload.timeout</code> and the two seconds the outbox count can be old, about 18
+      seconds with the defaults. The clock starts at whichever is later, the moment passings began
+      to wait or the last batch the server took, so a long backlog going out a batch at a time is
+      not a fault. Not sooner, because waiting for the next batch is normal, and a word that flickers
+      at every passing is a word nobody reads. The OK line says &ldquo;reaching the server&rdquo;
+      only once something has.
+    </p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>unsentAfter</b>(u config.Upload) time.Duration</span>
+    <p class="role"><code>u.BatchMaxWait + u.Timeout + countsEvery</code>. <code>newHealth</code>
+      starts with the defaults' value and <code>assemble</code> sets the configured one.</p>
   </div>
 
   <div class="callout trap">
@@ -674,8 +846,20 @@ upload.Wake(wake)</code></pre>
     <p>
       The agent has one credential: a bearer token for the passings service.
       <code>status.endpoint</code> is a URL somebody types, so the key is sent only when that URL
-      is on the same host <em>and port</em> as <code>upload.endpoint</code> — a different port is a
-      different service, and may well be run by somebody else.
+      is on the same scheme, host <em>and port</em> as <code>upload.endpoint</code> — a different
+      port is a different service, and may well be run by somebody else. <code>sameHost</code>
+      counts the port a scheme implies, and ignores the case of the host name. Compared as text, as
+      it was until 20&nbsp;Nov&nbsp;2026, <code>http://localhost</code> and
+      <code>https://localhost</code> were one service, and the key went to port 80 in plain text.
+    </p>
+    <p>
+      <b>No redirect is followed</b>, by the ping or by <code>reconcile</code>, both through
+      <code>noRedirects</code>. Go copies the <code>Authorization</code> header to a redirect
+      whenever the host name matches, whatever the port or scheme, so an https endpoint redirecting
+      to plain http on the same host sent the key in plain text. The uploader already refused
+      redirects for that reason; these two did not, until the verifier sent the key that way. A
+      failed ping is logged without its URL, through <code>withoutURL</code>, because
+      <code>client.Do</code>'s error quotes the whole address, query string and all.
     </p>
     <p>
       A configuration mistake should cost a failed ping rather than a credential. Which way it went

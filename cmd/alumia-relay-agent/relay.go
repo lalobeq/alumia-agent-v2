@@ -275,6 +275,7 @@ func assemble(cfg config.Config, log *slog.Logger) (r *relay, err error) {
 	}()
 
 	h := newHealth()
+	h.unsentAfter = unsentAfter(cfg.Upload)
 
 	send, err := upload.NewHTTPSender(upload.HTTPConfig{
 		Endpoint: cfg.Upload.Endpoint,

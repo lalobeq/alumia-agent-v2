@@ -60,7 +60,7 @@
   <div class="meta">
     <span><b>Status</b> in progress</span>
     <span><b>Imports</b> errors, fmt, io, net, net/url, os, path/filepath, slices, strconv, strings, time, unicode, BurntSushi/toml, internal/protocol</span>
-    <span><b>Exported API</b> 9 types, 2 functions, 1 constant</span>
+    <span><b>Exported API</b> 9 types, 2 functions, 1 constant; <code>APIKeyInFile</code> added 20 Nov</span>
   </div>
 </header>
 
@@ -511,6 +511,16 @@ api_key           [not set]</code></pre>
   </div>
 
   <div class="api">
+    <span class="sig">func (c Config) <b>APIKeyInFile</b>() bool</span>
+    <p class="role">Whether the config file itself holds an upload key, whatever the environment
+      then did to it: true for a key from the file, and for one the environment replaced; false
+      for a key from the environment only, and for none. <code>service install</code> asks,
+      because a Windows service does not get the environment of whoever installed it, so a key
+      from there alone is a key the service will not have. Added 20&nbsp;Nov&nbsp;2026, when the
+      verifier on <code>cmd/alumia-relay-agent</code> found install accepting one.</p>
+  </div>
+
+  <div class="api">
     <span class="sig">func <b>orNone</b>(s string) string  <i>&nbsp;// unexported</i></span>
     <p class="role">Renders an empty value as <code>(none)</code>. A blank in a dump reads as a
       field nobody thought about; <code>(none)</code> reads as one deliberately switched off,
@@ -746,7 +756,7 @@ api_key           [not set]</code></pre>
 <section>
   <h2>Tests</h2>
   <p class="note">
-    <code>internal/config/config_test.go</code> and <code>example_test.go</code> &mdash; 37 test
+    <code>internal/config/config_test.go</code> and <code>example_test.go</code> &mdash; 38 test
     functions, 98.6% of statements, green under <code>-race</code>.
   </p>
   <p>
@@ -758,6 +768,8 @@ api_key           [not set]</code></pre>
     on every number; two listeners on one port; keys in lower case. Each fix was then broken on
     purpose, 28 ways in all, and a test caught every one. In <code>cmd/alumia-relay-agent</code>,
     <code>TestRunWritesWhatItLoadedToTheLogFile</code> holds the startup dump to the log file.
+    <code>TestAPIKeyInFileSaysWhatAServiceWillSee</code> came later the same day, with
+    <code>APIKeyInFile</code>, for <code>service install</code>.
   </p>
   <ul class="plain">
     <li><b>Assertions name the key, never the wording.</b> A test checks that a problem mentions

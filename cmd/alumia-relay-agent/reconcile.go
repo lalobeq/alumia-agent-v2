@@ -8,8 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/lalobeq/alumia-agent-v2/internal/config"
@@ -45,10 +46,13 @@ type reconcileResult struct {
 	Theirs   int
 	Missing  []string // the agent holds it, the server does not
 	Extra    []string // the server holds it, the agent does not
+	Twice    []string // the server holds it more than once
 	Requeued int
 }
 
-func (r reconcileResult) agreed() bool { return len(r.Missing) == 0 && len(r.Extra) == 0 }
+func (r reconcileResult) agreed() bool {
+	return len(r.Missing) == 0 && len(r.Extra) == 0 && len(r.Twice) == 0
+}
 
 // fetchIDs asks the server what it holds for this agent in the window.
 func fetchIDs(ctx context.Context, client *http.Client, url, key, agentID string, since time.Time) ([]string, error) {
@@ -83,10 +87,18 @@ func fetchIDs(ctx context.Context, client *http.Client, url, key, agentID string
 	}
 
 	var body struct {
-		IDs []string `json:"ids"`
+		IDs   []string `json:"ids"`
+		Count *int     `json:"count"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		return nil, fmt.Errorf("reading what the server holds: %w", err)
+	}
+	// The contract asks for every id in one answer. A server that says how
+	// many it holds and lists fewer has paged it, and the rest would read as
+	// missing.
+	if body.Count != nil && *body.Count != len(body.IDs) {
+		return nil, fmt.Errorf("the server says it holds %d and listed %d: an answer in pages? "+
+			"The contract asks for every id in one response", *body.Count, len(body.IDs))
 	}
 	return body.IDs, nil
 }
@@ -94,16 +106,35 @@ func fetchIDs(ctx context.Context, client *http.Client, url, key, agentID string
 // idsURL is where the server answers. Derived from upload.endpoint so that a
 // working configuration needs no second URL, and overridable because the real
 // server's routing is not this project's to decide.
+//
+// /ids goes on the end of the endpoint's path, not of its text. Added to the
+// text, an endpoint with a query put /ids inside the query, and the server was
+// asked at the upload path. Found by the verifier on 20 Nov 2026.
 func idsURL(cfg config.Config, override string) string {
 	if override != "" {
 		return override
 	}
-	return strings.TrimSuffix(cfg.Upload.Endpoint, "/") + "/ids"
+	u, err := url.Parse(cfg.Upload.Endpoint)
+	if err != nil {
+		return cfg.Upload.Endpoint // refused by Validate long before this
+	}
+	u = u.JoinPath("ids")
+	u.Fragment = ""
+	return u.String()
 }
 
 // reconcile compares the two sides and, if asked, repairs.
 func reconcile(ctx context.Context, cfg config.Config, opts reconcileOptions) (reconcileResult, error) {
 	res := reconcileResult{Window: opts.Window}
+
+	// Passings older than the retention have been pruned here, so a window
+	// reaching further back would report every one the server still holds as
+	// one this agent does not.
+	if keep := time.Duration(cfg.Store.RetentionDays) * 24 * time.Hour; opts.Window > keep {
+		return res, fmt.Errorf("-since %s reaches back past store.retention_days (%d days): "+
+			"passings older than that have been pruned from the outbox, and every one the server "+
+			"still holds would read as extra", opts.Window, cfg.Store.RetentionDays)
+	}
 
 	// The upload key goes only where uploads go, the ping's rule. -ids-url is
 	// a URL somebody types, and a mistyped one should cost a refusal rather
@@ -114,13 +145,28 @@ func reconcile(ctx context.Context, cfg config.Config, opts reconcileOptions) (r
 			"and the upload key is sent nowhere else", redactURL(ask), redactURL(cfg.Upload.Endpoint))
 	}
 
+	// An outbox that is there, never one made for the occasion. store.Open
+	// creates what is missing, so a store.path pointing somewhere new compared
+	// an empty outbox with the server and reported on that.
+	if _, err := os.Stat(cfg.Store.Path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return res, fmt.Errorf("there is no outbox at %s (store.path). reconcile reads the "+
+				"outbox the agent writes, and does not make one: check that this is the "+
+				"configuration the agent runs with", cfg.Store.Path)
+		}
+		return res, fmt.Errorf("the outbox at %s (store.path): %w", cfg.Store.Path, err)
+	}
 	st, err := store.Open(cfg.Store.Path)
 	if err != nil {
 		return res, err
 	}
 	defer st.Close()
 
-	since := time.Now().Add(-opts.Window)
+	// One moment for both ends, cut to whole seconds, because that is what the
+	// server is sent: RFC 3339 as the contract's example writes it. The outbox
+	// was asked to the millisecond, so a passing in between was one "the server
+	// has and this agent does not". Found by the verifier on 20 Nov 2026.
+	since := time.Now().Add(-opts.Window).Truncate(time.Second)
 	mine, err := st.IDsSince(ctx, since)
 	if err != nil {
 		return res, err
@@ -134,6 +180,7 @@ func reconcile(ctx context.Context, cfg config.Config, opts reconcileOptions) (r
 
 	res.Mine, res.Theirs = len(mine), len(theirs)
 	res.Missing, res.Extra = difference(mine, theirs)
+	res.Twice = heldTwice(theirs)
 
 	if !opts.Resend || len(res.Missing) == 0 {
 		return res, nil
@@ -206,6 +253,22 @@ func difference(mine, theirs []string) (missing, extra []string) {
 	return missing, extra
 }
 
+// heldTwice lists, once each, the ids that appear more than once. Comparing
+// sets keeps one copy of each, so a passing the server holds twice read as
+// agreement, beside a count one higher than this agent's.
+func heldTwice(ids []string) []string {
+	seen := make(map[string]int, len(ids))
+	var twice []string
+	for _, id := range ids {
+		seen[id]++
+		if seen[id] == 2 {
+			twice = append(twice, id)
+		}
+	}
+	sort.Strings(twice)
+	return twice
+}
+
 // report writes what was found, in the order somebody reads it: the answer
 // first, then the evidence.
 func report(w io.Writer, agentID string, r reconcileResult) {
@@ -228,6 +291,12 @@ func report(w io.Writer, agentID string, r reconcileResult) {
 			// two ends.
 			fmt.Fprintf(w, "  %d the server has and this agent does not:\n", len(r.Extra))
 			writeIDs(w, r.Extra)
+		}
+		if len(r.Twice) > 0 {
+			// A double count at the server: the result there shows one
+			// passing as two, and resending cannot fix that.
+			fmt.Fprintf(w, "  %d the server holds more than once:\n", len(r.Twice))
+			writeIDs(w, r.Twice)
 		}
 	}
 	if r.Requeued > 0 {
@@ -255,6 +324,25 @@ func writeIDs(w io.Writer, ids []string) {
 	}
 }
 
+const reconcileUsage = `alumia-relay-agent reconcile — compare this agent's outbox with the server,
+by identity rather than by count.
+
+usage:
+  alumia-relay-agent reconcile -config <file> [flags]
+
+  -config <file>    the configuration the agent runs with (required)
+  -since <window>   how far back to compare, e.g. 6h; at most store.retention_days
+                    (default 24h)
+  -ids-url <url>    where the server lists what it holds, if not upload.endpoint
+                    with /ids on the end; it has to be on the same scheme, host
+                    and port as upload.endpoint, because it is sent the upload key
+  -timeout <d>      how long to wait for the server (default 30s)
+  -resend           requeue the passings the server does not have
+  -force            resend even when the difference looks like a wrong answer
+
+It exits 0 when both sides hold the same passings, and 1 otherwise.
+`
+
 // cmdReconcile is read-only unless asked otherwise.
 //
 // A tool somebody runs at eight in the morning because they are worried should
@@ -274,7 +362,7 @@ func cmdReconcile(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprint(stdout, usage)
+			fmt.Fprint(stdout, reconcileUsage)
 			return 0
 		}
 		fmt.Fprintln(stderr, err)
