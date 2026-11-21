@@ -534,8 +534,8 @@ func TestAServerRefusingEverythingQuarantinesThreeThenHolds(t *testing.T) {
 	}
 }
 
-// The count is of refusals with nothing accepted between them. One delivery,
-// even half of a split batch, says the server takes what it is given, so the
+// The count is of refusals with nothing accepted between them. A batch the
+// server takes whole, in one request, says it takes what it is given, so the
 // count starts again.
 func TestADeliveryResetsTheRefusalCount(t *testing.T) {
 	s := openStore(t)
@@ -620,5 +620,79 @@ func TestAHoldClearsWhenTheServerAccepts(t *testing.T) {
 	}
 	if pending, quarantined := counts(t, s); n != 7 || pending != 0 || quarantined != 3 {
 		t.Errorf("sent %d, %d still queued, %d quarantined; want 7, 0 and 3", n, pending, quarantined)
+	}
+}
+
+// locationRefuser refuses any payload holding a passing from one location, the
+// way a server would that has not had that mat mapped yet.
+type locationRefuser struct{ refuse string }
+
+func (l *locationRefuser) Send(_ context.Context, p Payload) error {
+	for _, e := range p.Events {
+		if e.Location == l.refuse {
+			return fmt.Errorf("%w: 422 Unprocessable Entity: unknown location %q", ErrRejected, e.Location)
+		}
+	}
+	return nil
+}
+
+// A server that refuses one location and takes the others is the case the hold
+// was written for: a mat nobody has mapped yet, at a venue with several. The
+// split that finds each refused passing delivers the ones beside it first, and
+// that delivery used to reset the count, so it never passed one and the hold
+// never came: the verifier saw 20 of the 20 refused passings quarantined in 60
+// passes. Only a batch the server takes whole now starts the count again.
+func TestOneRefusedLocationAmongOthersStillHolds(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	for i := range 40 {
+		loc := "5KM"
+		if i%2 == 1 {
+			loc = "10KM"
+		}
+		rec := protocol.Record{"c": fmt.Sprintf("%07d", i), "t": "13:11:30.904"}
+		if _, err := s.Append(ctx, loc, protocol.FuncPassing, []protocol.Record{rec}, nil); err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+	}
+	u := mustNew(t, s, &locationRefuser{refuse: "10KM"}, "venue-42", 8, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u.quarantineEvery = 0 // the clock is not what is under test, as in the hold tests
+
+	var err error
+	for range 60 {
+		_, err = u.drain(ctx)
+	}
+	if _, quarantined := counts(t, s); quarantined != refusalsBeforeHolding {
+		t.Errorf("quarantined %d passings from the one refused location, want %d and then a hold",
+			quarantined, refusalsBeforeHolding)
+	}
+	if !errors.Is(err, errHolding) {
+		t.Errorf("the drain reported %v, want the hold", err)
+	}
+}
+
+// A batch with nothing in it the outbox can read sends nothing, and the server
+// has said nothing, so the count of refusals stands. Counted as a delivery, it
+// would let one unreadable record between refusals release a hold, and the
+// refused passings after it would start going into quarantine again.
+func TestAnUnreadableBatchDoesNotReleaseAHold(t *testing.T) {
+	s := openStore(t)
+	ids := storeN(t, s, 6)
+	corrupt(t, s, ids[3])
+	u := mustNew(t, s, refusing(nil), "venue-42", 1, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u.quarantineEvery = 0
+	ctx := context.Background()
+
+	var err error
+	for range 8 {
+		_, err = u.drain(ctx)
+	}
+	// The three refused, then the unreadable one, which needs no server to
+	// decide, and then the hold: the last two stay queued.
+	if pending, quarantined := counts(t, s); quarantined != 4 || pending != 2 {
+		t.Errorf("%d quarantined and %d queued, want 4 and 2", quarantined, pending)
+	}
+	if !errors.Is(err, errHolding) {
+		t.Errorf("the drain reported %v, want the hold", err)
 	}
 }

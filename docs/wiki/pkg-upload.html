@@ -59,7 +59,7 @@
     <span><b>Status</b> batches, drains, sends, and quarantines what cannot go</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/upload</span>
     <span><b>Files</b> payload.go, uploader.go, http.go</span>
-    <span><b>Coverage</b> 95.0% of statements, measured 19 Nov 2026</span>
+    <span><b>Coverage</b> 96.0% of statements, measured 21 Nov 2026</span>
   </div>
 </header>
 
@@ -157,8 +157,10 @@
       first. After a pass that failed, wait out a growing backoff instead, without listening for
       wakes; see the trap below.</p>
     <p class="role"><code>New</code> refuses a batch below one, which would claim nothing and send
-      nothing without a word, and a wait of zero or less, which would spin.
-      <code>config.Validate</code> refuses both first; this is for any other caller.</p>
+      nothing without a word; a wait under 10ms, which would spin, as 1ns did, keeping a core
+      busy claiming an empty outbox; and a <code>retryMax</code> over ten minutes, which could
+      stop the sending that long. <code>config.Validate</code> refuses all three first, with the
+      same limits; this is for any other caller.</p>
   </div>
 
   <div class="callout rule">
@@ -196,9 +198,9 @@
       doing it. So the pass stops, after <code>Send</code> has tried a few times with short pauses
       of its own, and then <code>Run</code> waits before the next pass: from
       <code>retry_min</code>, doubling up to <code>retry_max</code> with full jitter while the
-      passes keep failing, or longer if the server sent <code>Retry-After</code>, up to ten
-      minutes. It does not listen for wakes while it waits, and a pass that works resets the
-      wait.
+      passes keep failing, or longer if the server sent <code>Retry-After</code>: what it asked
+      for, capped at ten minutes, plus up to a tenth more at random. It does not listen for wakes
+      while it waits, and a pass that works resets the wait.
     </p>
     <p>
       It used to fall back to the batch interval <em>and listen for wakes</em>, and every stored
@@ -207,6 +209,13 @@
       to one answering 503 with <code>Retry-After: 120</code>, counted by the verifier, and a
       warning each. A wake that arrives during the wait is not lost: the channel keeps it, and the
       next pass drains everything anyway. A stop during an outage is not logged as a failure.
+    </p>
+    <p>
+      The random tenth is there because the wait a server asks for used to be the wait exactly.
+      A date is an absolute time, so every agent told the same date came back in the same instant,
+      at the moment the server said it would be ready. And the number of seconds was turned into a
+      <code>time.Duration</code> before it was capped, which wrapped round above 9223372036
+      seconds, to a negative wait or one of 0.29 seconds. Both found by the second verifier pass.
     </p>
     <p>
       Nothing is marked when a send fails, so every event is still queued and the next drain
@@ -367,14 +376,23 @@
       finds each one guilty.
     </p>
     <p>
-      So <code>refusedInARow</code> counts the events quarantined after a refusal since anything was
-      delivered, and at <code>refusalsBeforeHolding</code>, three, the drain stops quarantining:
-      <code>errHolding</code>, the backoff after a failed pass, and one request a pass, without
-      splitting, to see whether the server takes the head batch again. A delivery, even half of a
-      split batch, starts the count again; so does restarting the agent, which is how a person
-      releases a hold once they have looked. The count is not saved, and nothing restarts the agent
+      So <code>refusedInARow</code> counts the events quarantined after a refusal since a batch was
+      last taken whole, and at <code>refusalsBeforeHolding</code>, three, the drain stops
+      quarantining: <code>errHolding</code>, the backoff after a failed pass, and one request a
+      pass, without splitting, to see whether the server takes the head batch again. A claimed
+      batch the server takes whole, in one request, starts the count again; so does restarting
+      the agent, which is how a person releases a hold once they have looked. The count is not saved, and nothing restarts the agent
       by itself. Three rather than one, so a short run of genuinely bad events does not stop the
       feed. Records unreadable in the outbox are not counted: those are not the server&rsquo;s doing.
+      Nor does a batch of nothing but unreadable records reset the count, since nothing in it went
+      to the server.
+    </p>
+    <p>
+      Half of a split does not reset it. It used to, and that missed the case the hold was written
+      for: a server refusing one location among several. The split delivers the passings beside
+      each refused one before it reaches it, so every split reset the count just before the next
+      refusal added one, and the second verifier pass saw 20 of 20 refused passings quarantined in
+      60 passes, with no hold. The limit that is left is in the list at the end of this page.
     </p>
   </div>
 
@@ -427,6 +445,12 @@
     <span class="sig">var <b>ErrMisconfigured</b> = errors.New("upload: the server refused this agent")</span>
     <span class="sig">func <b>ServerAskedToWait</b>(err error) (time.Duration, bool)</span>
     <span class="sig">func <b>NewHTTPSender</b>(cfg HTTPConfig, log *slog.Logger) (*HTTPSender, error)</span>
+    <p class="role"><code>NewHTTPSender</code> refuses what cannot work, as <code>New</code> does:
+      a timeout of zero or less, which <code>http.Client</code> reads as no timeout at all, so a
+      server that took the connection and never answered stopped the drain; and an endpoint that
+      is not an http or https URL with a host, which failed every attempt as a network error,
+      retried for ever. The refusal does not quote the endpoint. <code>config.Validate</code>
+      refuses all of it first.</p>
     <p class="role">POSTs the payload with the API key as a bearer token, and retries what is
       worth retrying. An error from the HTTP client is returned without the address in it: the
       client quotes the whole endpoint, and Go masks a password there but not a query string, so
@@ -444,7 +468,11 @@
       <tr><td>429, or any 5xx</td><td>Retried. The server is having a moment and these pass.</td></tr>
       <tr><td>A network error</td><td>Retried. So is a timeout.</td></tr>
       <tr><td>400, 413, 422</td><td><code>ErrRejected</code>, immediately, with no retry. About
-        <em>these events</em>, so the drain bisects and quarantines.</td></tr>
+        <em>these events</em>, so the drain bisects and quarantines. The error carries the first
+        256 bytes of what the server said, on one line, with the API key blanked out: a server or
+        proxy that repeats the request back repeats the key, and the error becomes the quarantine
+        reason, a log line and the status page. The key is blanked before the cut, so one that
+        began just inside the 256 bytes does not leave its start behind.</td></tr>
       <tr><td>3xx</td><td><code>ErrMisconfigured</code>, immediately, with no retry, saying where
         the server pointed, without any password, query or fragment in that address. The redirect
         is not followed.</td></tr>
@@ -543,6 +571,12 @@
         growing backlog rather than an emptied race, short enough that one genuinely poisoned
         passing is out of the way inside a minute. Nothing has measured which end of that it should
         be nearer, and it is not configurable.</li>
+    <li><b>The hold does not come for a quiet refused location.</b> Between two refused
+        passings more than the 30-second spacing apart, whole batches from the other locations go
+        through and reset the count, so each refused passing is quarantined on its own. Measured
+        with the spacing scaled down: a refused passing every 50 seconds or more had all 40
+        quarantined and no hold; every 20 seconds, 19 before the hold; every 10 seconds, 4.
+        Counting per location would close it; it is on the plan&rsquo;s Possible work.</li>
     <li><b>Three refusals is a judgement too, and a hold over genuinely bad events needs a
         person.</b> The agent cannot tell a broken server from three bad passings in a row, and a
         restart is the only way to tell it which. A restart releases three more before it holds

@@ -1410,6 +1410,13 @@ func TestValidateBoundsEveryNumber(t *testing.T) {
 		{"upload.retry_min",
 			func(c *Config) { c.Upload.RetryMin = Duration(time.Nanosecond) },
 			func(c *Config) { c.Upload.RetryMin = Duration(10 * time.Millisecond) }},
+		// The wait between failed passes grows to retry_max and does not
+		// listen for new passings while it lasts, so 24h, which validated, let
+		// one wait last 23h50m. Ten minutes is the longest the agent honours
+		// from a server's Retry-After too.
+		{"upload.retry_max",
+			func(c *Config) { c.Upload.RetryMax = Duration(10*time.Minute + time.Second) },
+			func(c *Config) { c.Upload.RetryMax = Duration(10 * time.Minute) }},
 		{"upload.batch_max_wait",
 			func(c *Config) { c.Upload.BatchMaxWait = Duration(time.Nanosecond) },
 			func(c *Config) { c.Upload.BatchMaxWait = Duration(10 * time.Millisecond) }},

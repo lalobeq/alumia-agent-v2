@@ -674,6 +674,7 @@ func (s Store) validate() []error {
 // The drills harness runs inside them, at 50ms, 250ms, 2s and 10s.
 const (
 	minWait          = Duration(10 * time.Millisecond) // retry_min, retry_max, batch_max_wait
+	maxRetryWait     = Duration(10 * time.Minute)      // retry_max; the upload package's cap on Retry-After
 	minTimeout       = Duration(time.Second)
 	maxTimeout       = Duration(15 * time.Second) // the contract: "a maximum of 15 seconds"
 	maxBatchEvents   = 200                        // the contract: "a maximum of 200"
@@ -719,6 +720,12 @@ func (u Upload) validate() []error {
 	// busy: the drain went round its loop as fast as it could. The timeout's
 	// ceiling is the contract's again, which promises the server an answer is
 	// waited for 15 seconds at most.
+	//
+	// retry_max is the longest wait between failed upload passes, and new
+	// passings do not cut that wait short, so 24h, which passed, let one wait
+	// last most of a day. Its ceiling is the longest the agent honours from a
+	// server's Retry-After, and upload.New refuses the same. retry_min needs
+	// no ceiling of its own: it may not exceed retry_max.
 	for _, d := range []struct {
 		name     string
 		val      Duration
@@ -727,7 +734,7 @@ func (u Upload) validate() []error {
 		{"upload.batch_max_wait", u.BatchMaxWait, minWait, 0},
 		{"upload.timeout", u.Timeout, minTimeout, maxTimeout},
 		{"upload.retry_min", u.RetryMin, minWait, 0},
-		{"upload.retry_max", u.RetryMax, minWait, 0},
+		{"upload.retry_max", u.RetryMax, minWait, maxRetryWait},
 	} {
 		if err := checkRange(d.name, d.val, d.min, d.max); err != nil {
 			p = append(p, err)

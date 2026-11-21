@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -309,6 +310,27 @@ func TestCancellationDuringBackoffReturnsPromptly(t *testing.T) {
 // Without jitter every agent behind a failed uplink retries in the same
 // instant when it returns, turning one outage into a second, self-inflicted
 // one. Full jitter spreads uniformly, so repeated draws must differ.
+// Doubling a time.Duration overflows before it reaches a ceiling near the top
+// of its range, and the negative result made rand.Int64N panic at attempt 41,
+// which in the drain's goroutine stops the whole agent. Nothing reaches that
+// now that retry_max has a ceiling of ten minutes; backoff should not depend on
+// it.
+func TestBackoffDoesNotOverflow(t *testing.T) {
+	const ceiling = time.Duration(math.MaxInt64)
+	for attempt := 1; attempt <= 200; attempt++ {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("backoff(10ms, %v, %d) panicked: %v", ceiling, attempt, r)
+				}
+			}()
+			if d := backoff(10*time.Millisecond, ceiling, attempt); d <= 0 {
+				t.Fatalf("backoff(10ms, %v, %d) = %v, not positive", ceiling, attempt, d)
+			}
+		}()
+	}
+}
+
 func TestBackoffIsJitteredAndBounded(t *testing.T) {
 	const min, max = 10 * time.Millisecond, 80 * time.Millisecond
 
@@ -374,12 +396,78 @@ func TestTheConnectionIsReused(t *testing.T) {
 	}
 }
 
+// NewHTTPSender refuses what cannot work, as New does. config.Validate refuses
+// all of these first; this is for a caller that does not come through it.
+//
+// A timeout of zero or less is no timeout at all to http.Client, so one server
+// that took the connection and never answered stopped the drain until a
+// restart. An endpoint that can never be requested failed every attempt as a
+// network error, retried for ever and never reported as the configuration it
+// is. And the refusal must not quote the endpoint, which can carry a token.
 func TestNewHTTPSenderRejectsNonsense(t *testing.T) {
-	if _, err := NewHTTPSender(HTTPConfig{Attempts: 3}, quietLog()); err == nil {
-		t.Error("accepted an empty endpoint")
+	ok := HTTPConfig{Endpoint: "https://x/ingest", Attempts: 3, Timeout: time.Second}
+	if _, err := NewHTTPSender(ok, quietLog()); err != nil {
+		t.Fatalf("refused a sender that works: %v", err)
 	}
-	if _, err := NewHTTPSender(HTTPConfig{Endpoint: "https://x", Attempts: 0}, quietLog()); err == nil {
-		t.Error("accepted zero attempts")
+	for _, tc := range []struct {
+		name string
+		edit func(*HTTPConfig)
+	}{
+		{"an empty endpoint", func(c *HTTPConfig) { c.Endpoint = "" }},
+		{"zero attempts", func(c *HTTPConfig) { c.Attempts = 0 }},
+		{"no timeout", func(c *HTTPConfig) { c.Timeout = 0 }},
+		{"a negative timeout", func(c *HTTPConfig) { c.Timeout = -time.Second }},
+		{"a port that is not a number", func(c *HTTPConfig) { c.Endpoint = "https://host:notaport/ingest?token=q-secret-77" }},
+		{"another scheme", func(c *HTTPConfig) { c.Endpoint = "ftp://host/ingest?token=q-secret-77" }},
+		{"no scheme", func(c *HTTPConfig) { c.Endpoint = "not a url?token=q-secret-77" }},
+		{"no host", func(c *HTTPConfig) { c.Endpoint = "https:///ingest?token=q-secret-77" }},
+		{"a relative path", func(c *HTTPConfig) { c.Endpoint = "/ingest?token=q-secret-77" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := ok
+			tc.edit(&cfg)
+			_, err := NewHTTPSender(cfg, quietLog())
+			if err == nil {
+				t.Fatalf("accepted %+v", cfg)
+			}
+			if strings.Contains(err.Error(), "q-secret-77") {
+				t.Errorf("the refusal quotes the endpoint's token: %v", err)
+			}
+		})
+	}
+}
+
+// A server, or a proxy in front of it, whose error page repeats the request
+// back put the API key into the refusal, and from there into the quarantine
+// reason kept on disk, the log, and the status page, which can be posted to
+// another host. The key is blanked out of what the server said before any of
+// it is kept, including a key the 256-byte cut would have kept only the start
+// of, which is still part of the secret.
+func TestAKeyTheServerRepeatsBackIsBlankedOut(t *testing.T) {
+	const key = "sk-not-a-real-key-9c1f"
+	for _, tc := range []struct {
+		name string
+		body func(auth string) string
+	}{
+		{"whole", func(auth string) string { return "bad request; you sent Authorization: " + auth }},
+		{"cut at the limit", func(auth string) string { return strings.Repeat("x", 242) + " " + auth }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, tc.body(r.Header.Get("Authorization")))
+			}))
+			defer srv.Close()
+
+			h, _ := NewHTTPSender(testConfig(srv.URL), quietLog())
+			err := h.Send(context.Background(), onePayload())
+			if !errors.Is(err, ErrRejected) {
+				t.Fatalf("Send returned %v, want a refusal", err)
+			}
+			if strings.Contains(err.Error(), key[:6]) {
+				t.Errorf("the key, or the start of it, is in the refusal: %v", err)
+			}
+		})
 	}
 }
 

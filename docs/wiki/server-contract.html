@@ -178,14 +178,17 @@
               fail too, it keeps the batch and waits before trying again: about a second at first,
               growing to a minute while the problem lasts. No event is lost. With 429 or 503 you
               may send <code>Retry-After</code>, in seconds or as a date: the agent then stops at
-              once and waits at least that long, up to 10 minutes.</td></tr>
+              once and waits at least that long, honouring up to 10 minutes, plus up to a tenth
+              more at random, so that agents told the same time do not all come back at
+              once.</td></tr>
       <tr><td class="k">400, 413, 422</td>
           <td>Treats it as a permanent error in the data. It splits the batch into parts to find
               the event that the server refuses. It sets that event aside and never sends it
-              again. To get it back needs manual work on the timing PC. If you refuse three in a
-              row and accept nothing between them, the agent stops setting events aside and holds
-              all of them, asking about once a minute, until you accept one again or somebody
-              restarts it.</td></tr>
+              again. To get it back needs manual work on the timing PC. If you refuse three events
+              and accept no whole batch between them, the agent stops setting events aside and
+              holds all of them, asking about once a minute, until you accept a batch again or
+              somebody restarts it. Accepting part of a batch the agent split does not count as
+              accepting a whole one.</td></tr>
       <tr><td class="k">3xx (a redirect)</td>
           <td>Does not follow it, and treats it as its own configuration being wrong, as in the row
               below. It keeps all events and sends nothing until somebody sets the URL to where the

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"time"
 
 	"github.com/lalobeq/alumia-agent-v2/internal/store"
@@ -55,14 +56,20 @@ const quarantineEvery = 30 * time.Second
 // lasted, and each needed a person on the timing PC to get back. After three
 // in a row the agent cannot tell a broken server from bad data, so it stops
 // deciding. Three rather than one, so that a short run of genuinely bad events
-// does not stop the feed: any delivery between them starts the count again.
+// does not stop the feed: a batch taken whole between them starts the count
+// again. Not half of a split; see drain.
 const refusalsBeforeHolding = 3
+
+// minWait is the shortest batch wait New accepts, and config's floor on
+// batch_max_wait.
+const minWait = 10 * time.Millisecond
 
 // errHolding says the server has refused event after event and accepted none,
 // so the drain has stopped quarantining and is holding the queue: everything
 // stays on disk, the drain backs off as after any failure, and each pass asks
-// once whether the server takes the head batch again. Released by a delivery,
-// or by restarting the agent, which a person does once they have looked.
+// once whether the server takes the head batch again. Released by the server
+// taking that batch, or by restarting the agent, which a person does once they
+// have looked.
 var errHolding = errors.New("upload: holding the queue")
 
 // Uploader drains the outbox into the server.
@@ -79,7 +86,7 @@ type Uploader struct {
 	lastQuarantine time.Time
 
 	// refusedInARow counts the events quarantined after a refusal by the
-	// server since anything was last delivered; see refusalsBeforeHolding.
+	// server since a batch was last taken whole; see refusalsBeforeHolding.
 	// Only the drain goroutine touches it, and it is not saved: a restart
 	// starts it again, which is how a person releases a hold.
 	refusedInARow int
@@ -124,15 +131,22 @@ type Uploader struct {
 //
 // It refuses what cannot work, as NewHTTPSender does, rather than run it. A
 // batch below one claims nothing, so the drain takes the outbox for empty and
-// sends nothing, without a word; a wait of zero or less makes the loop spin.
-// config.Validate refuses both first, so this is for any caller that does not
-// come through it.
+// sends nothing, without a word. A wait below minWait makes the loop spin:
+// zero was refused and 1ns was not, and at 1ns the drain kept a whole
+// processor core busy claiming an empty outbox. A retryMax past retryAfterMax
+// stops the sending for that long, with new passings not waking it.
+// config.Validate refuses all of these first, with the same limits, so this
+// is for any caller that does not come through it.
 func New(st *store.Store, send Sender, agentID string, batch int, wait, retryMin, retryMax time.Duration, log *slog.Logger) (*Uploader, error) {
 	if batch < 1 {
 		return nil, fmt.Errorf("upload: a batch of %d events would send nothing", batch)
 	}
-	if wait <= 0 {
-		return nil, fmt.Errorf("upload: a batch wait of %s would not wait at all", wait)
+	if wait < minWait {
+		return nil, fmt.Errorf("upload: a batch wait of %s is under %s, and the drain would spin", wait, minWait)
+	}
+	if retryMax > retryAfterMax {
+		return nil, fmt.Errorf("upload: a retry_max of %s is over %s, and could stop the sending that long",
+			retryMax, retryAfterMax)
 	}
 	if log == nil {
 		log = slog.Default()
@@ -222,17 +236,24 @@ func (u *Uploader) Run(ctx context.Context, wake <-chan struct{}) {
 
 // waitAfter is how long to wait after a failed pass: the backoff for the
 // number of passes that have failed in a row, from retryMin doubling up to
-// retryMax with full jitter, or what the server asked for in Retry-After if
-// that is longer.
+// retryMax with full jitter, or what the server asked for in Retry-After, plus
+// up to a tenth more at random, if that is longer.
 //
 // The sender has already tried a few times with short pauses, within the pass.
 // This is the wait between passes, and it is the one that reaches retryMax: a
 // server that is down is asked about once a pass, and once a minute or so when
 // it stays down.
+//
+// The tenth is jitter, for the reason backoff gives. What the server asked for
+// is the shortest wait, and it used to be the wait exactly: a date is an
+// absolute time, so every agent told the same date came back at the same
+// instant, at the moment the server said it would be ready, and so did every
+// agent handed the same number of seconds at once. HTTP lets a client wait
+// longer than asked; it only asks it not to wait less.
 func (u *Uploader) waitAfter(err error) time.Duration {
 	d := backoff(u.retryMin, u.retryMax, u.failures)
 	if asked, ok := ServerAskedToWait(err); ok {
-		d = max(d, asked)
+		d = max(d, asked+time.Duration(rand.Int64N(int64(asked/10)+1)))
 	}
 	return d
 }
@@ -310,6 +331,21 @@ func (u *Uploader) drain(ctx context.Context) (int, error) {
 		case err != nil:
 			return total, err
 		}
+		if len(p.Events) > 0 && sent == len(p.Events) && stuck == 0 {
+			// Every event in the batch went, and none was refused, so the
+			// server takes what it is given and the count starts again.
+			//
+			// Only a whole batch. It used to restart on any delivery, and a
+			// split delivers the events beside a refused one before it reaches
+			// it: against a server refusing one location, every split reset the
+			// count just before the next refusal added one, so it never passed
+			// one, and that location went into quarantine a passing every 30
+			// seconds for the whole race.
+			//
+			// Not on a batch with nothing in it to send, which says nothing
+			// about the server.
+			u.refusedInARow = 0
+		}
 		if quarantined || stuck > 0 {
 			return total, nil
 		}
@@ -366,9 +402,9 @@ func (u *Uploader) sendBatch(ctx context.Context, p Payload) (sent, stuck int, e
 		if err := u.store.MarkDelivered(ctx, p.IDs()); err != nil {
 			return 0, 0, fmt.Errorf("upload: marking %d delivered: %w", len(p.Events), err)
 		}
-		// Accepted, so the server takes what it is given: the refusals before
-		// this were about those events, and the count starts again.
-		u.refusedInARow = 0
+		// The refusal count is not reset here. This may be half of a split,
+		// and a half going through says nothing about the event the split is
+		// looking for; see drain.
 		return len(p.Events), 0, nil
 
 	case !errors.Is(err, ErrRejected):

@@ -115,8 +115,9 @@ listen = ":5000"    # every interface on this machine, port 5000
 # The wait after a failure: the first, and the longest it grows to while the
 # failures go on. Each wait is drawn at random below its limit, so a struggling
 # server does not get every agent at once. A server answering 429 or 503 with
-# Retry-After is left alone at least that long, up to ten minutes. Each is at
-# least 10ms.
+# Retry-After is left alone at least that long, up to ten minutes, and up to a
+# tenth longer at random. Each is at least 10ms, and retry_max at most 10m:
+# new passings do not cut the wait short.
 # retry_min = "1s"
 # retry_max = "60s"
 

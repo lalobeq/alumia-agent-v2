@@ -64,13 +64,23 @@ func ServerAskedToWait(err error) (time.Duration, bool) {
 
 // retryAfter reads a Retry-After header: a number of seconds, or a date.
 // Anything else, or nothing, is no request at all.
+//
+// A number past retryAfterMax is retryAfterMax, decided before it is turned
+// into a time.Duration. Multiplying first wrapped round for anything above
+// 9223372036 seconds: negative, so the sender tried again at once, or as little
+// as 0.29 seconds. A number too long even for an int, which Atoi reports as out
+// of range rather than as not a number, is the same request and gets the same
+// cap.
 func retryAfter(h string, now time.Time) (time.Duration, bool) {
 	if h == "" {
 		return 0, false
 	}
-	if n, err := strconv.Atoi(h); err == nil {
+	if n, err := strconv.Atoi(h); err == nil || errors.Is(err, strconv.ErrRange) {
 		if n < 0 {
 			return 0, false
+		}
+		if n > int(retryAfterMax/time.Second) {
+			return retryAfterMax, true
 		}
 		return time.Duration(n) * time.Second, true
 	}
@@ -111,18 +121,36 @@ func rejectsContent(code int) bool {
 	return false
 }
 
-// excerpt is what the server said, bounded and flattened onto one line.
+// excerptLimit is how much of what the server said is kept.
+const excerptLimit = 256
+
+// excerpt is what the server said, bounded, with the API key blanked out, and
+// flattened onto one line.
 //
 // A quarantine reason of "400 Bad Request" tells whoever finds it nothing at
 // all, and the point of quarantine over dropping is that somebody can act on
 // it. The bound is because the answer may be a proxy's HTML rather than a
 // sentence; the flattening is because the reason ends up in a log line.
-func excerpt(r io.Reader) string {
-	b, err := io.ReadAll(io.LimitReader(r, 256))
+//
+// The key is blanked because a server or a proxy whose error page repeats the
+// request back repeats the Authorization header with it, and the reason is
+// kept on disk, logged, and shown on the status page, which can be posted to
+// another host. It is read a key's length past the bound and blanked before
+// the cut: cut first, a key that began just inside the bound left its start
+// behind, and the start of a secret is part of it.
+func excerpt(r io.Reader, key string) string {
+	b, err := io.ReadAll(io.LimitReader(r, int64(excerptLimit+len(key))))
 	if err != nil || len(b) == 0 {
 		return ""
 	}
-	return strings.Join(strings.Fields(string(b)), " ")
+	s := string(b)
+	if key != "" {
+		s = strings.ReplaceAll(s, key, "[redacted]")
+	}
+	if len(s) > excerptLimit {
+		s = s[:excerptLimit]
+	}
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // HTTPConfig is what the sender needs. main maps config.Upload onto it, which
@@ -151,9 +179,29 @@ type HTTPSender struct {
 	sleep func(ctx context.Context, d time.Duration) error
 }
 
+// NewHTTPSender builds the sender, and refuses what cannot work rather than
+// run it, as New does. config.Validate refuses all of it first; this is for any
+// caller that does not come through it.
+//
+// A timeout of zero or less is no timeout at all to http.Client, so one server
+// that took the connection and never answered stopped the drain until a
+// restart. An endpoint that can never be requested failed every attempt as a
+// network error, retried for ever, and was never reported as the
+// configuration mistake it is. The refusal does not quote the endpoint, which
+// can carry a token in its query string.
 func NewHTTPSender(cfg HTTPConfig, log *slog.Logger) (*HTTPSender, error) {
 	if cfg.Endpoint == "" {
 		return nil, errors.New("upload: no endpoint")
+	}
+	u, err := url.Parse(cfg.Endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("upload: the endpoint is not a URL: %w", withoutURL(err))
+	}
+	if (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return nil, errors.New("upload: the endpoint must be an http or https URL with a host")
+	}
+	if cfg.Timeout <= 0 {
+		return nil, fmt.Errorf("upload: a timeout of %s is no timeout at all", cfg.Timeout)
 	}
 	if cfg.Attempts < 1 {
 		return nil, fmt.Errorf("upload: %d attempts", cfg.Attempts)
@@ -274,7 +322,7 @@ func (h *HTTPSender) attempt(ctx context.Context, body []byte) error {
 		return fmt.Errorf("%w: %s, pointing to %s; redirects are not followed, so set "+
 			"upload.endpoint to where the server is", ErrMisconfigured, resp.Status, redirectTarget(resp))
 	case rejectsContent(resp.StatusCode):
-		if d := excerpt(resp.Body); d != "" {
+		if d := excerpt(resp.Body, h.cfg.APIKey); d != "" {
 			return fmt.Errorf("%w: %s: %s", ErrRejected, resp.Status, d)
 		}
 		return fmt.Errorf("%w: %s", ErrRejected, resp.Status)
@@ -350,13 +398,16 @@ func backoff(min, max time.Duration, attempt int) time.Duration {
 		max = min
 	}
 
+	// Compared before doubling, not after: a d past half of a max near the top
+	// of a time.Duration's range overflowed when doubled, went negative, and
+	// made rand.Int64N panic.
 	d := min
 	for range attempt - 1 {
-		d *= 2
-		if d >= max {
+		if d > max/2 {
 			d = max
 			break
 		}
+		d *= 2
 	}
 	return time.Duration(rand.Int64N(int64(d)) + 1)
 }

@@ -191,8 +191,14 @@ func TestAPassThatWorksResetsTheWait(t *testing.T) {
 // sender stops its own attempts at the first such answer, and the drain waits
 // at least what was asked: one request, not five a second later. Only 429 and
 // 503 carry the request; the wait is capped, because a header of a day, from
-// a bug or a proxy, would stop the sending for a day.
+// a bug or a proxy, would stop the sending for a day. The drain waits up to a
+// tenth longer than asked, at random; see TestTheWaitARetryAfterAsksForIsSpread.
+//
+// A number of seconds too large for a time.Duration is capped like a day. It
+// used to be multiplied first and wrap round: 9223372037 came out negative, so
+// the sender tried again at once, and 18446744074 came out as 0.29 seconds.
 func TestAServerThatAsksToWaitIsLeftAlone(t *testing.T) {
+	spread := func(d time.Duration) time.Duration { return d + d/10 }
 	tests := []struct {
 		name     string
 		status   int
@@ -202,12 +208,16 @@ func TestAServerThatAsksToWaitIsLeftAlone(t *testing.T) {
 		atMost   time.Duration
 		honoured bool
 	}{
-		{"503, seconds", 503, "120", 1, 120 * time.Second, 120 * time.Second, true},
+		{"503, seconds", 503, "120", 1, 120 * time.Second, spread(120 * time.Second), true},
 		{"429, a date", 429, time.Now().Add(91 * time.Second).UTC().Format(http.TimeFormat), 1,
-			85 * time.Second, 91 * time.Second, true},
-		{"503, a day, capped", 503, "86400", 1, retryAfterMax, retryAfterMax, true},
+			85 * time.Second, spread(91 * time.Second), true},
+		{"503, a day, capped", 503, "86400", 1, retryAfterMax, spread(retryAfterMax), true},
+		{"503, past a Duration, capped", 503, "9223372037", 1, retryAfterMax, spread(retryAfterMax), true},
+		{"503, wrapping to 0.29s, capped", 503, "18446744074", 1, retryAfterMax, spread(retryAfterMax), true},
+		{"503, past an int, capped", 503, "99999999999999999999", 1, retryAfterMax, spread(retryAfterMax), true},
 		{"500 does not carry it", 500, "120", 3, 0, 10 * time.Millisecond, false},
 		{"503, unreadable", 503, "soon", 3, 0, 10 * time.Millisecond, false},
+		{"503, negative past an int", 503, "-99999999999999999999", 3, 0, 10 * time.Millisecond, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -281,5 +291,30 @@ func TestAStopDuringAnOutageLogsNothing(t *testing.T) {
 
 	if out := logs.String(); strings.Contains(out, "level=WARN") {
 		t.Errorf("an orderly stop during an outage logged a warning:\n%s", out)
+	}
+}
+
+// What a server asks for is the shortest wait, and the drain adds up to a
+// tenth more at random. A date is an absolute time, so every agent told the
+// same date came back at the same instant however it was told, and a number of
+// seconds handed to several agents at once does the same: the very burst the
+// server asked to be spared, at the moment it said it would be ready. The
+// verifier drew 200 waits after "Retry-After: 120" and got 2m0s every time.
+func TestTheWaitARetryAfterAsksForIsSpread(t *testing.T) {
+	s := openStore(t)
+	u := mustNew(t, s, newSender(), "venue-42", 200, time.Hour, time.Second, time.Minute, quietLog())
+	const asked = 120 * time.Second
+	seen := map[time.Duration]bool{}
+	for i := range 200 {
+		u.failures = 1 + i%8
+		d := u.waitAfter(&waitRequest{wait: asked, err: errors.New("503")})
+		if d < asked || d > asked+asked/10 {
+			t.Fatalf("after %d failed passes the drain waited %v, want from %v to %v",
+				u.failures, d, asked, asked+asked/10)
+		}
+		seen[d] = true
+	}
+	if len(seen) < 100 {
+		t.Errorf("200 waits after Retry-After: 120 took only %d values; they are not spread", len(seen))
 	}
 }

@@ -1360,7 +1360,18 @@
         would stop the sending for a day; honoured rather than ignored, because the passings are on
         disk and a server saying it is overloaded is the one most worth leaving alone.
       </p>
-      <span class="stamp">19 Nov 2026</span>
+      <p>
+        <b>Changed on 21 Nov: up to a tenth more, at random, and the cap applied first.</b> The
+        drain waited exactly what was asked, and a date is an absolute time, so every agent told
+        the same date came back at the same instant, at the moment the server said it would be
+        ready. HTTP asks a client not to wait less, and lets it wait longer. And the number of
+        seconds was turned into a <code>time.Duration</code> before the cap, which wrapped round
+        above 9223372036 seconds: negative, so the sender tried again at once, or as little as
+        0.29 seconds. A number too long even for an <code>int</code> was read as no request at
+        all. Both are now ten minutes. <code>retry_max</code> got the same ten minutes as a
+        ceiling; see the limits decision.
+      </p>
+      <span class="stamp">19 Nov 2026, changed 21 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -1373,8 +1384,8 @@
         in eight passes.
       </p>
       <p>
-        <b>Three, then hold.</b> Each refused event the drain quarantines counts, and any delivery,
-        even half of a split batch, starts the count again. At three the drain stops quarantining,
+        <b>Three, then hold.</b> Each refused event the drain quarantines counts, and a batch the
+        server takes whole, in one request, starts the count again. At three the drain stops quarantining,
         backs off as after any failure, and asks once a pass, without splitting, whether the server
         takes the head batch; when it does, the hold ends by itself. Three rather than one, so that
         a short run of genuinely bad events does not stop the feed; one would bound the damage to
@@ -1385,7 +1396,24 @@
         This bounds the agent&rsquo;s side of the open question about an unrecognised location, and
         does not settle it: what the server does with one is still the server&rsquo;s decision.
       </p>
-      <span class="stamp">20 Nov 2026</span>
+      <p>
+        <b>Changed on 21 Nov: only a whole batch resets the count.</b> It was any delivery, even
+        half of a split batch, and that missed the case the hold was written for. A server refusing
+        one location among several takes the passings beside each refused one, and the split
+        delivers those first, so every split reset the count just before the next refusal added
+        one: the second verifier pass saw 20 of 20 refused passings quarantined in 60 passes, and
+        no hold. The cost: refusals with only split deliveries between them now reach the hold,
+        which needs a person or the server to change, where before the feed went on. That is the
+        trade this decision already made.
+      </p>
+      <p>
+        <b>It bounds a busy location, not a quiet one.</b> Measured with the 30-second spacing
+        scaled down: a refused passing every 10 seconds held after 4 quarantined, every 20 seconds
+        after 19, and every 50 seconds or more never held, and all 40 went. Between two refused
+        passings that far apart, whole batches from the other locations go through and reset the
+        count. Counting per location would close it, and is on Possible work.
+      </p>
+      <span class="stamp">20 Nov 2026, changed 21 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -1427,8 +1455,8 @@
       <p>
         <b>The limits:</b> <code>idle_timeout</code> 1s to 24h; <code>timeout</code> 1s to 15s;
         <code>retry_min</code>, <code>retry_max</code> and <code>batch_max_wait</code> at least
-        10ms; <code>status.interval</code> at least 1s; <code>batch_max_events</code> 1 to 200;
-        <code>retention_days</code> 1 to 36500; <code>max_size_mb</code> 1 to 10240;
+        10ms, and <code>retry_max</code> at most 10 minutes; <code>status.interval</code> at least
+        1s; <code>batch_max_events</code> 1 to 200; <code>retention_days</code> 1 to 36500; <code>max_size_mb</code> 1 to 10240;
         <code>keep</code> at least 1. The drills harness runs inside all of them.
       </p>
       <p>
@@ -1438,7 +1466,17 @@
         the promise true; rewording the contract to say "by default" was the alternative, and would
         have left whoever builds the server not knowing what to size for. Lower is still allowed.
       </p>
-      <span class="stamp">20 Nov 2026</span>
+      <p>
+        <b>Added on 21 Nov: <code>retry_max</code> at most ten minutes.</b> Since 19 Nov it bounds
+        the wait between failed upload passes, which new passings do not cut short, so
+        <code>"24h"</code>, which validated, let one wait last most of a day; the second verifier
+        pass drew 23h50m. Ten minutes is the longest the agent honours from a server&rsquo;s
+        <code>Retry-After</code>, and a wait the operator set should not be longer than one a
+        server could ask for. <code>retry_min</code> needs no ceiling of its own, as it may not
+        exceed <code>retry_max</code>. <code>upload.New</code> refuses the same, and also a batch
+        wait under 10ms, which it used to accept down to 1ns.
+      </p>
+      <span class="stamp">20 Nov 2026, changed 21 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -1605,6 +1643,7 @@
     <li><b>A read-only outbox for <code>reconcile</code>.</b> It now refuses an outbox that is not there, but still opens the one that is for writing, so a newer <code>reconcile</code> could change the layout of a live outbox, and a run without administrator rights on Windows is told to check the permissions. Needs a read-only open in <code>internal/store</code>. Added 20 Nov 2026.</li>
     <li><b>Newer versions of the four GitHub actions CI uses.</b> <code>actions/checkout@v4</code>, <code>actions/setup-go@v5</code>, <code>actions/upload-artifact@v4</code> and <code>actions/download-artifact@v4</code> are built for Node.js 20, the JavaScript runtime GitHub runs them on. GitHub has deprecated it and now runs them on Node.js 24 instead, with a warning on every job. Nothing fails today. Raising the versions in <code>.github/workflows/ci.yml</code> clears the warning, and stops CI depending on actions that were not written for the runtime they now run on. Check each action&rsquo;s release notes for changed inputs first, since the artifact pair carries the <code>.exe</code> between jobs. Seen on run 44837272835. Added 20 Nov 2026.</li>
     <li><b>A check in the listener on its own message limit.</b> <code>Handle</code> in <code>internal/listener/conn.go</code> sets the limit to four times the idle timeout it is given, and does not check the result. An idle timeout of 999999h made that multiplication overflow to a negative number, and every connection was dropped the moment it opened. Config now refuses anything above 24h, so the overflow cannot happen through the config file, but the listener would still overflow if any other caller passed it a larger value. Found by the verifier on internal/config. Added 20 Nov 2026.</li>
+    <li><b>Counting refusals per location.</b> The hold comes after three refusals with no whole batch accepted between them, and a location whose passings come slower than the 30-second quarantine spacing never gets there: whole batches from the other locations go through between its refusals and reset the count. Measured scaled down, a refused passing every 50 seconds or more had all 40 quarantined and no hold; every 20 seconds, 19 before the hold. A count per location, reset only by a delivery from that location, would hold on a quiet unmapped mat as on a busy one. The cost is a map in the drain, and deciding what a refusal with no location in it counts against. Found while fixing the second verifier pass on internal/upload. Added 21 Nov 2026.</li>
   </ul>
 </section>
 
@@ -3755,6 +3794,38 @@
           answer, so the check can land in between, and on Windows it did. It now waits for the
           outbox too; 30 runs under <code>-race</code> passed. A test bug since the test was
           written, not a change in behaviour.
+        </td>
+      </tr>
+      <tr>
+        <td>21 Nov 2026</td>
+        <td>
+          Ran the verifier a second time on <code>internal/upload</code>, against the six commits
+          that fixed the first pass. The one rule held: nothing is marked delivered without a 2xx
+          for exactly the batch sent. Seven defects, all fixed (see Decisions): the hold never came
+          for one refused location among several, because each split&rsquo;s deliveries reset the
+          count; a <code>Retry-After</code> past 9223372036 seconds wrapped round to a negative or
+          a 0.29-second wait; the wait it asked for had no jitter; <code>retry_max</code> had no
+          ceiling, and <code>"24h"</code> drew a 23h50m wait; a server repeating the request back
+          in a 400 put the API key in the quarantine reason, the log and the status page;
+          <code>NewHTTPSender</code> accepted no timeout and endpoints it could never request; and
+          <code>New</code> refused a wait of zero but took 1ns, which kept a core busy. With
+          those, <code>backoff</code> overflowed and panicked for a ceiling near the top of a
+          <code>time.Duration</code>, which the new ceiling keeps out of reach and the fix makes
+          impossible.
+          The run was cut off by the usage limit and resumed. Its copy of the repository was gone
+          when it resumed, so it exported the commit into a scratch folder and worked there; this
+          folder was not touched.
+          Every new test was seen failing first. Each fix was then broken on purpose, 17 ways, and
+          a test caught every one. Two of those needed more first: removing the jitter at first
+          left an import unused, so the break did not compile and proved nothing; and resetting the
+          count on a batch with nothing readable in it was caught by no test, so
+          <code>TestAnUnreadableBatchDoesNotReleaseAHold</code> was added and caught it.
+          The blanked key is read a key&rsquo;s length past the 256-byte limit and blanked before
+          the cut: cut first, a key that began just inside the limit left its first bytes behind.
+          The test for it puts the key there.
+          Not fixed, and on Possible work: the hold still never comes for a refused location whose
+          passings arrive slower than the 30-second spacing. Measured with the spacing scaled down,
+          all 40 such passings were quarantined; at one every 20 seconds, 19 were before the hold.
         </td>
       </tr>
     </tbody>

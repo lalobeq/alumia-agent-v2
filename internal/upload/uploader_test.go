@@ -76,27 +76,35 @@ func mustNew(t *testing.T, st *store.Store, send Sender, agentID string, batch i
 
 // New refuses what cannot work. A batch below one claimed nothing, so the drain
 // took the outbox for empty and sent nothing, without a word: the verifier saw
-// two passings still pending and no error. A wait of zero or less spins.
+// two passings still pending and no error. A wait below 10ms spins: zero was
+// refused and 1ns was not, and 1ns kept a whole processor core busy claiming an
+// empty outbox. A retryMax past ten minutes stops the sending for that long
+// with the wakes ignored; 24h, which nothing refused, drew one wait of 23h50m.
 func TestNewRefusesWhatCannotWork(t *testing.T) {
 	s := openStore(t)
 	for _, tc := range []struct {
-		name  string
-		batch int
-		wait  time.Duration
+		name     string
+		batch    int
+		wait     time.Duration
+		retryMax time.Duration
 	}{
-		{"a batch of none", 0, time.Second},
-		{"a negative batch", -1, time.Second},
-		{"no wait", 200, 0},
-		{"a negative wait", 200, -time.Second},
+		{"a batch of none", 0, time.Second, time.Minute},
+		{"a negative batch", -1, time.Second, time.Minute},
+		{"no wait", 200, 0, time.Minute},
+		{"a negative wait", 200, -time.Second, time.Minute},
+		{"a wait of 1ns", 200, time.Nanosecond, time.Minute},
+		{"a wait just under 10ms", 200, 10*time.Millisecond - 1, time.Minute},
+		{"a retryMax of a day", 200, time.Second, 24 * time.Hour},
+		{"a retryMax just over ten minutes", 200, time.Second, 10*time.Minute + 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := New(s, newSender(), "venue-42", tc.batch, tc.wait, time.Second, time.Minute, quietLog()); err == nil {
-				t.Errorf("New accepted a batch of %d and a wait of %v", tc.batch, tc.wait)
+			if _, err := New(s, newSender(), "venue-42", tc.batch, tc.wait, time.Second, tc.retryMax, quietLog()); err == nil {
+				t.Errorf("New accepted a batch of %d, a wait of %v and a retryMax of %v", tc.batch, tc.wait, tc.retryMax)
 			}
 		})
 	}
-	if _, err := New(s, newSender(), "venue-42", 1, time.Nanosecond, time.Second, time.Minute, quietLog()); err != nil {
-		t.Errorf("New refused the smallest values that work: %v", err)
+	if _, err := New(s, newSender(), "venue-42", 1, 10*time.Millisecond, time.Second, 10*time.Minute, quietLog()); err != nil {
+		t.Errorf("New refused the limits themselves, which work: %v", err)
 	}
 }
 

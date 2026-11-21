@@ -289,13 +289,16 @@ listen = ":5000"</code></pre>
                 at most.</td></tr>
         <tr><td class="k">RetryMin</td><td class="k">retry_min</td><td class="nowrap">1s</td>
             <td>The first wait after a failure, both between the sender&rsquo;s own few attempts
-                and between passes of the drain. At least 10ms, and so is
+                and between passes of the drain. At least 10ms, and no more than
                 <code>retry_max</code>.</td></tr>
         <tr><td class="k">RetryMax</td><td class="k">retry_max</td><td class="nowrap">60s</td>
             <td>The longest the wait between passes grows to while they keep failing. Every wait
                 is drawn at random below its limit, so a struggling server does not get a
                 synchronised stampede from every agent at once. A <code>Retry-After</code> on a
-                429 or 503 can ask for longer, and is honoured up to ten minutes.</td></tr>
+                429 or 503 can ask for longer, and is honoured up to ten minutes, with up to a
+                tenth more at random. From 10ms to 10 minutes: new passings do not cut the wait
+                short, so <code>"24h"</code>, which validated until 21 Nov, let one wait last most
+                of a day, and ten minutes is the longest a server can ask for.</td></tr>
       </tbody>
     </table>
     </div>
@@ -687,8 +690,11 @@ api_key           [not set]</code></pre>
     <span class="sig">func (u Upload) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
     <p class="role">Endpoint via <code>checkHTTPURL</code>; API key present, with the error naming
       the environment variable to set; <code>batch_max_events</code> from 1 to 200;
-      <code>timeout</code> from 1s to 15s; the three waits at least 10ms; and
-      <code>retry_min &lt;= retry_max</code>. The two ceilings are the server contract&rsquo;s.
+      <code>timeout</code> from 1s to 15s; the three waits at least 10ms;
+      <code>retry_max</code> at most 10 minutes; and <code>retry_min &lt;= retry_max</code>. The
+      ceilings on batch size and timeout are the server contract&rsquo;s; the one on
+      <code>retry_max</code> is the upload package&rsquo;s cap on <code>Retry-After</code>, and
+      <code>upload.New</code> refuses the same.
       Each limit is a constant at the top of the limits block in <code>config.go</code>, with
       <code>checkRange</code> doing the comparing.</p>
     <p class="role">The ordering check matters because backoff doubles from min towards max.

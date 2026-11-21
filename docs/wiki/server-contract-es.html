@@ -402,15 +402,17 @@ footer a { color: var(--ink-2); }
               Si también fallan, conserva el lote y espera antes de intentarlo de nuevo: alrededor
               de un segundo al principio, y hasta un minuto mientras dure el problema. No se pierde
               ningún evento. Con 429 o 503 puede enviar <code>Retry-After</code>, en segundos o
-              como fecha: el agente se detiene enseguida y espera al menos ese tiempo, hasta 10
-              minutos.</td></tr>
+              como fecha: el agente se detiene enseguida y espera al menos ese tiempo, respetando
+              hasta 10 minutos, y hasta una décima parte más al azar, para que los agentes a los
+              que se dio la misma hora no vuelvan todos a la vez.</td></tr>
       <tr><td class="k">400, 413, 422</td>
           <td>Lo trata como un error permanente en los datos. Divide el lote en partes para
               encontrar el evento que el servidor rechaza. Aparta ese evento y no lo envía nunca
               más. Recuperarlo requiere trabajo manual en la PC de cronometraje. Si rechaza tres
-              seguidos sin aceptar ninguno entre ellos, el agente deja de apartar eventos y los
-              retiene todos, preguntando más o menos una vez por minuto, hasta que acepte uno de
-              nuevo o alguien lo reinicie.</td></tr>
+              eventos sin aceptar ningún lote completo entre ellos, el agente deja de apartar
+              eventos y los retiene todos, preguntando más o menos una vez por minuto, hasta que
+              acepte un lote de nuevo o alguien lo reinicie. Aceptar una parte de un lote que el
+              agente dividió no cuenta como aceptar uno completo.</td></tr>
       <tr><td class="k">3xx (una redirección)</td>
           <td>No la sigue, y la trata como un error de su propia configuración, igual que en la
               fila siguiente. Conserva todos los eventos y no envía nada hasta que alguien pone la
