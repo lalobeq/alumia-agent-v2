@@ -64,15 +64,20 @@ func fetchIDs(ctx context.Context, client *http.Client, url, key, agentID string
 
 	resp, err := client.Do(req)
 	if err != nil {
-		// Not wrapped with the URL: it can carry a query string, and an error
-		// that quotes it is an error that could quote a credential.
-		return nil, fmt.Errorf("asking the server: %w", err)
+		// Without the URL: it can carry a query string, and an error that
+		// quotes it is an error that could quote a credential. client.Do's
+		// error quotes it, which the comment here once said it did not.
+		return nil, fmt.Errorf("asking the server: %w", withoutURL(err))
 	}
 	defer func() {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 	}()
 
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, fmt.Errorf("the server answered %s, a redirect, and redirects are not followed "+
+			"with the upload key: point -ids-url at the address that answers", resp.Status)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("the server answered %s", resp.Status)
 	}
@@ -100,6 +105,15 @@ func idsURL(cfg config.Config, override string) string {
 func reconcile(ctx context.Context, cfg config.Config, opts reconcileOptions) (reconcileResult, error) {
 	res := reconcileResult{Window: opts.Window}
 
+	// The upload key goes only where uploads go, the ping's rule. -ids-url is
+	// a URL somebody types, and a mistyped one should cost a refusal rather
+	// than the key.
+	ask := idsURL(cfg, opts.IDsURL)
+	if !sameHost(ask, cfg.Upload.Endpoint) {
+		return res, fmt.Errorf("-ids-url %s is not on the scheme, host and port of upload.endpoint (%s), "+
+			"and the upload key is sent nowhere else", redactURL(ask), redactURL(cfg.Upload.Endpoint))
+	}
+
 	st, err := store.Open(cfg.Store.Path)
 	if err != nil {
 		return res, err
@@ -112,8 +126,7 @@ func reconcile(ctx context.Context, cfg config.Config, opts reconcileOptions) (r
 		return res, err
 	}
 
-	client := &http.Client{Timeout: opts.Timeout}
-	theirs, err := fetchIDs(ctx, client, idsURL(cfg, opts.IDsURL),
+	theirs, err := fetchIDs(ctx, noRedirects(opts.Timeout), ask,
 		cfg.Upload.APIKey.Reveal(), cfg.AgentID, since)
 	if err != nil {
 		return res, err

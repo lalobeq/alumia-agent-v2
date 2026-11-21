@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -62,7 +64,7 @@ func newPinger(cfg statusPingConfig, h *health, log *slog.Logger) *pinger {
 		endpoint: cfg.Endpoint,
 		key:      key,
 		interval: cfg.Interval,
-		client:   &http.Client{Timeout: pingTimeout},
+		client:   noRedirects(pingTimeout),
 		h:        h,
 		agentID:  cfg.AgentID,
 		log:      log,
@@ -137,7 +139,7 @@ func (p *pinger) send(ctx context.Context) {
 		// Debug, not Warn. A venue with bad internet would otherwise fill its
 		// log with the fact that its internet is bad, drowning the lines that
 		// say a passing could not be stored.
-		p.log.Debug("health ping failed", "err", err)
+		p.log.Debug("health ping failed", "err", withoutURL(err))
 		return
 	}
 	defer func() {
@@ -150,20 +152,73 @@ func (p *pinger) send(ctx context.Context) {
 	}
 }
 
-// sameHost compares the host and port of two URLs.
+// sameHost reports whether two URLs name one service: the same scheme, the
+// same host name in any case, and the same port, counting the one the scheme
+// implies when none is written.
 //
 // Host and port, not just host: a health endpoint on a different port of the
 // same machine is a different service, and may well be run by somebody else.
+// The implied port is a port: compared as text, http://localhost and
+// https://localhost were one service, and the key went to port 80 in plain
+// text. Found by the verifier on 20 Nov 2026. A host written two ways, a name
+// and its address say, still counts as two, which fails safe: a ping without
+// the key, or a reconcile refused.
 func sameHost(a, b string) bool {
 	ua, err := url.Parse(a)
-	if err != nil {
+	if err != nil || ua.Host == "" {
 		return false
 	}
 	ub, err := url.Parse(b)
 	if err != nil {
 		return false
 	}
-	return ua.Host != "" && ua.Host == ub.Host
+	return ua.Scheme == ub.Scheme &&
+		strings.EqualFold(ua.Hostname(), ub.Hostname()) &&
+		portOf(ua) == portOf(ub)
+}
+
+// portOf is the port a URL reaches, written or implied by its scheme.
+func portOf(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch u.Scheme {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
+}
+
+// noRedirects is an HTTP client for a request that carries the upload key.
+//
+// It follows no redirect, for the reason the uploader's client does not: Go
+// copies the Authorization header to a redirect whenever the host name
+// matches, whatever the port or the scheme, so an https address redirecting to
+// plain http on the same host sent the key in plain text, past the config
+// check that refuses an http endpoint. The ping and reconcile followed them
+// until 20 Nov 2026, when the verifier sent the key that way. A 3xx comes back
+// as the answer, and the caller reports it.
+func noRedirects(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// withoutURL keeps a request's address out of its error. client.Do returns a
+// *url.Error, whose text quotes the whole URL, query string included, and a
+// URL somebody pasted may carry a token there. What went wrong stays, as the
+// operation and its reason. internal/upload has the same function for its own
+// errors; neither package can use the other's.
+func withoutURL(err error) error {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+	}
+	return err
 }
 
 // redactURL rebuilds a URL from the three parts worth logging, and drops

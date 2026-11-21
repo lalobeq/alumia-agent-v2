@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -417,5 +418,86 @@ func TestARepairSaysAgreementIsStillToCome(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "will not agree") {
 		t.Errorf("the report does not explain the non-zero exit:\n%s", out.String())
+	}
+}
+
+// The tests below come from the verifier's run on this package, 20 Nov 2026.
+// Each one failed against the code as it was.
+
+// reconcile follows no redirect, for the uploader's reason: Go copies the
+// Authorization header to a redirect on the same host name whatever the port
+// or scheme, and the answer that decides "nothing is missing" would come from
+// somewhere other than the server that was asked.
+func TestReconcileFollowsNoRedirect(t *testing.T) {
+	reached := make(chan string, 1)
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached <- r.Header.Get("Authorization")
+		json.NewEncoder(w).Encode(map[string]any{"ids": []string{}})
+	}))
+	t.Cleanup(elsewhere.Close)
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+"/somebody-elses-service", http.StatusFound)
+	}))
+	t.Cleanup(first.Close)
+
+	cfg, _ := outboxWith(t, 0, first.URL+"/v1/passings")
+	_, err := reconcile(context.Background(), cfg,
+		reconcileOptions{Window: time.Hour, Timeout: 5 * time.Second})
+	if err == nil {
+		t.Errorf("a redirect was followed and its answer believed")
+	} else if !strings.Contains(err.Error(), "redirect") {
+		t.Errorf("the error does not say it was a redirect: %v", err)
+	}
+	select {
+	case auth := <-reached:
+		t.Errorf("the redirect target, on another port, was asked, carrying %q", auth)
+	default:
+	}
+}
+
+// -ids-url is a URL somebody types, and the ping's rule applies to it: the
+// upload key goes only to the host and port of upload.endpoint. Anything else
+// is refused before anything is sent, and the refusal does not quote it.
+func TestReconcileSendsTheKeyOnlyToTheUploadHost(t *testing.T) {
+	reached := make(chan string, 1)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached <- r.Header.Get("Authorization")
+		json.NewEncoder(w).Encode(map[string]any{"ids": []string{}})
+	}))
+	t.Cleanup(other.Close)
+
+	cfg, _ := outboxWith(t, 0, "https://api.alumia.example/v1/passings")
+	_, err := reconcile(context.Background(), cfg, reconcileOptions{
+		Window: time.Hour, IDsURL: other.URL + "/ids?key=TOKEN-IN-IDS-URL", Timeout: 5 * time.Second})
+	if err == nil || !strings.Contains(err.Error(), "-ids-url") {
+		t.Errorf("reconcile = %v, want a refusal naming -ids-url", err)
+	}
+	if err != nil && strings.Contains(err.Error(), "TOKEN-IN-IDS-URL") {
+		t.Errorf("the refusal quotes the query string: %v", err)
+	}
+	select {
+	case auth := <-reached:
+		t.Errorf("a server on another host was asked, carrying %q", auth)
+	default:
+	}
+}
+
+// fetchIDs said it kept the URL out of its error, and it did not: client.Do's
+// error quotes the whole address, query string and all.
+func TestReconcileKeepsTheURLOutOfItsErrors(t *testing.T) {
+	base := fmt.Sprintf("https://127.0.0.1:%d", freePort(t))
+	for _, tc := range []struct{ endpoint, idsURL, token string }{
+		{base + "/v1/passings?token=TOKEN-IN-UPLOAD-QUERY", "", "TOKEN-IN-UPLOAD-QUERY"},
+		{base + "/v1/passings", base + "/ids?key=TOKEN-IN-IDS-URL", "TOKEN-IN-IDS-URL"},
+	} {
+		cfg, _ := outboxWith(t, 0, tc.endpoint)
+		_, err := reconcile(context.Background(), cfg,
+			reconcileOptions{Window: time.Hour, IDsURL: tc.idsURL, Timeout: 2 * time.Second})
+		if err == nil {
+			t.Fatalf("%s: reconcile against a closed port succeeded", tc.token)
+		}
+		if strings.Contains(err.Error(), tc.token) {
+			t.Errorf("the error quotes the query string: %v", err)
+		}
 	}
 }

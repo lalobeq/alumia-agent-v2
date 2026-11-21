@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -172,6 +173,16 @@ func TestSameHostMeansHostAndPort(t *testing.T) {
 		{"https://health.example.com/h", "https://api.example.com/p", false},
 		{"https://api.example.com/h", "not a url at all", false},
 		{"", "https://api.example.com/p", false},
+
+		// The port a scheme implies is a port. Compared as text, http://localhost
+		// and https://localhost were one service, and the key went to port 80
+		// in plain text. Found by the verifier, 20 Nov 2026.
+		{"http://localhost/health", "https://localhost/v1/passings", false},
+		{"http://127.0.0.1:8443/health", "https://127.0.0.1:8443/v1/passings", false},
+		{"https://api.example.com:443/h", "https://api.example.com/p", true},
+		{"http://localhost:80/h", "http://localhost/p", true},
+		{"https://API.Example.com/h", "https://api.example.com/p", true},
+		{"https://[::1]:8443/h", "https://[::1]:8443/p", true},
 	}
 	for _, c := range cases {
 		if got := sameHost(c.a, c.b); got != c.want {
@@ -293,5 +304,61 @@ func TestTheLoggedURLKeepsOnlyWhatItNames(t *testing.T) {
 	}
 	if got := redactURL("://nonsense"); !strings.Contains(got, "unparseable") {
 		t.Errorf("redactURL on nonsense = %q", got)
+	}
+}
+
+// The ping follows no redirect. Go copies the Authorization header to a
+// redirect whenever the host name matches, whatever the port or the scheme, so
+// an https health endpoint answering with a redirect to plain http on the same
+// host sent the key in plain text. The uploader already refused redirects for
+// that reason; the ping did not. Found by the verifier, 20 Nov 2026.
+//
+// The test server's transport is swapped in so that its certificate is
+// trusted. What is under test, the redirect policy, is the pinger's own.
+func TestThePingFollowsNoRedirect(t *testing.T) {
+	reached := make(chan string, 1)
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached <- r.Header.Get("Authorization")
+	}))
+	t.Cleanup(plain.Close)
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/health", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(secure.Close)
+
+	p := newPinger(statusPingConfig{
+		Endpoint: secure.URL + "/health", UploadEndpoint: secure.URL + "/v1/passings",
+		APIKey: "sk-live-SECRET", AgentID: "venue-42", Interval: time.Hour,
+	}, newHealth(), quietLog())
+	if p.key == "" {
+		t.Fatal("the fixture is wrong: the key was not chosen for the same host")
+	}
+	p.client.Transport = secure.Client().Transport
+	p.send(context.Background())
+
+	select {
+	case auth := <-reached:
+		t.Errorf("the ping followed a redirect to plain http, carrying %q", auth)
+	default:
+	}
+}
+
+// A failed ping is logged without its URL. client.Do's error quotes the whole
+// address, query string and all, and status.endpoint is a URL somebody pasted.
+// Found by the verifier, 20 Nov 2026.
+func TestAFailedPingKeepsItsURLOutOfTheLog(t *testing.T) {
+	var logs strings.Builder
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/health?token=PING-TOKEN-IN-QUERY", freePort(t))
+	p := newPinger(statusPingConfig{
+		Endpoint: endpoint, UploadEndpoint: "https://api.alumia.example/v1/passings",
+		AgentID: "venue-42", Interval: time.Hour,
+	}, newHealth(), slogTo(&logs))
+	p.send(context.Background())
+
+	if !strings.Contains(logs.String(), "health ping failed") {
+		t.Fatalf("the fixture is wrong: nothing says the ping failed:\n%s", logs.String())
+	}
+	if strings.Contains(logs.String(), "PING-TOKEN-IN-QUERY") {
+		t.Errorf("the query string of status.endpoint reached the log:\n%s", logs.String())
 	}
 }
