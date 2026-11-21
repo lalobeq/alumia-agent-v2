@@ -7,8 +7,9 @@ disk, acknowledges it, and forwards it to a web server over HTTPS.
 **The one rule:** nothing is acknowledged before it is on disk, and nothing is sent from
 anywhere but the disk. A passing cannot be asked for again — the runner has already gone past.
 
-- Module `github.com/lalobeq/alumia-agent-v2`, Go 1.26. Two direct dependencies:
-  `BurntSushi/toml` and `modernc.org/sqlite` (pure Go, so `make cross` stays one command).
+- Module `github.com/lalobeq/alumia-agent-v2`, Go 1.26. Four direct dependencies:
+  `BurntSushi/toml`, `modernc.org/sqlite` (pure Go, so `make cross` stays one command),
+  `natefinch/lumberjack.v2` for log rotation, and `golang.org/x/sys` for the Windows service.
 - **Ships to windows/amd64. Developed on macOS.** A green build here is evidence about the
   compiler, not about Windows.
 
@@ -60,16 +61,23 @@ wiki keeps the resulting behaviour.
 ## Layout
 
 ```
-cmd/alumia-relay-agent/main.go   run and validate subcommands, flags, exit codes
+cmd/alumia-relay-agent/          the agent: run, validate, reconcile and service; the relay's
+                                 assembly, the log file, the status page, the health ping
 internal/config/                 types, Defaults, Load, Validate, Secret, Redacted
 internal/protocol/               the MYLAPS V2 wire format, both directions, no I/O
 internal/listener/               sockets, the read loop, the idle watchdog, the acks
 internal/store/                  the durable outbox — SQLite, WAL, synchronous FULL
+internal/upload/                 the drain: claim, send, split a refused batch, quarantine, hold; the HTTP sender
+cmd/devserver/                   test tool: a strict stand-in for the web server — loopback only
+cmd/fakefeed/                    test tool: plays Timing & Scoring at the agent, a scripted race
+cmd/controlledfakefeed/          test tool: fakefeed one message per keypress — a copy; fakefeed is authoritative
+cmd/demoserver/                  demo tool: a forgiving stand-in web server, for showing the agent to a client
 .github/workflows/ci.yml         make check; the .exe run on Windows; the service; the tests on Windows
 Makefile                         the checks, and exactly what CI runs
 alumia.example.toml              example config — deliberately incomplete
 docs/plan/ docs/wiki/            the two documents above
 docs/mylaps-docs/                vendor PDFs — git-ignored, vendor material
+.claude/agents/verifier.md       the verifying agent: tries to prove code wrong, and only reports
 ```
 
 Vendor PDFs do not extract as text — `pdftotext` silently omits most of the document. Render

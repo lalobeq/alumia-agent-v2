@@ -1,12 +1,7 @@
-// Command fakefeed plays Timing & Scoring at the relay agent: it dials in,
-// negotiates version 2, and sends a scripted race, acknowledging nothing and
-// expecting to be acknowledged for everything.
-//
-// It is the other half of the local harness. devserver is what the agent talks
-// to; this is what talks to the agent, so both ends can be driven at once and
-// there is something to break while it runs.
-// controlledfakefeed is fakefeed with a hand on it: it prints every message it
-// sends and waits for a keypress before sending the next one.
+// Command controlledfakefeed is fakefeed with a hand on it. Like fakefeed it
+// plays Timing & Scoring at the relay agent: it dials in, negotiates version 2,
+// and sends a scripted race. Unlike it, it prints every message it sends and
+// waits for a keypress before sending the next one.
 //
 // It is a copy, and that is a deliberate choice with a real cost. cmd/fakefeed
 // is what the drills and the four-hour soak run against, and its timing is part

@@ -53,15 +53,16 @@
   <h1>How to read this codebase</h1>
   <p class="lede">
     This guide gives a reading order for the whole program. The order follows the path of one
-    passing through the program. There are seven sittings, about 7,000 lines, and no tests. Each
+    passing through the program. There are seven sittings, about 9,000 lines, and no tests. Each
     stage gives the files to read and their order, the question that the stage answers, and one
     thing that a reader can easily miss.
   </p>
   <div class="meta">
-    <span><b>Scope</b> 40 files, 7,044 lines — core logic only</span>
+    <span><b>Scope</b> 40 files, 8,831 lines — core logic only</span>
     <span><b>Order</b> the path of one passing, not the directory listing</span>
     <span><b>Skipped</b> <code>*_test.go</code>, by request</span>
     <span><b>Rewritten</b> 5 Oct 2026, in Simplified Technical English, with the code's words</span>
+    <span><b>Counted</b> 21 Nov 2026: lines in the files that are not tests</span>
   </div>
 </header>
 
@@ -174,7 +175,7 @@
 
 <section>
   <h2>Stage 1 · The vocabulary</h2>
-  <p class="note"><b>internal/config/config.go</b> — 557 lines, but skim it. About 15 minutes.</p>
+  <p class="note"><b>internal/config/config.go</b> — 881 lines, but skim it. About 25 minutes.</p>
   <p>
     Every later part uses a piece of this file. So read the nouns now, and read the validation
     later. First, read the type declarations at the top (<code>Source</code>, <code>Store</code>,
@@ -204,7 +205,7 @@
 
 <section>
   <h2>Stage 2 · The wire</h2>
-  <p class="note"><b>internal/protocol/</b> — 473 lines, in this order. About 40 minutes.</p>
+  <p class="note"><b>internal/protocol/</b> — 542 lines, in this order. About 45 minutes.</p>
   <ol class="steps">
     <li><b>framing.go</b> — where one message ends. <code>ScanMessages</code> is a
         <code>bufio.SplitFunc</code>. It finds the <code>@$</code> terminator, and it skips the
@@ -245,7 +246,7 @@
 
 <section>
   <h2>Stage 3 · The socket</h2>
-  <p class="note"><b>internal/listener/</b> — 462 lines, in this order. About 45 minutes.</p>
+  <p class="note"><b>internal/listener/</b> — 590 lines, in this order. About an hour.</p>
   <ol class="steps">
     <li><b>listener.go</b> — <code>Bind</code> takes every configured source. It opens all of them
         or none. Then read <code>Serve</code> and <code>accept</code>: one goroutine for each
@@ -256,8 +257,10 @@
         twenty-minute list. <code>reply</code> writes under its own deadline.
         <code>survivable</code> turns a protocol severity into a decision: keep this connection, or
         drop it. <b>Read this file twice.</b></li>
-    <li><b>idle.go</b> — 33 lines. <code>idleConn</code> wraps the connection, so that every
-        <code>Read</code> sets the deadline again. Silence, not inactivity, ends a connection.</li>
+    <li><b>idle.go</b> — 86 lines. <code>idleConn</code> wraps the connection, so that every
+        <code>Read</code> sets the deadline again. Silence, not inactivity, ends a connection.
+        A second limit, four times the idle timeout, ends a sender that keeps sending bytes and
+        never completes a message.</li>
   </ol>
 
   <div class="callout trap">
@@ -286,7 +289,7 @@
 
 <section>
   <h2>Stage 4 · The disk</h2>
-  <p class="note"><b>internal/store/</b> — 979 lines, in this order. About an hour.</p>
+  <p class="note"><b>internal/store/</b> — 1,034 lines, in this order. About an hour.</p>
   <ol class="steps">
     <li><b>store.go</b> — start with the <code>pragmas</code> and <code>migrations</code> slices at
         the top. They are the durability argument, in about forty lines. Then read
@@ -333,7 +336,7 @@
 
 <section>
   <h2>Stage 5 · Getting it out</h2>
-  <p class="note"><b>internal/upload/</b> — 684 lines, in this order. About an hour.</p>
+  <p class="note"><b>internal/upload/</b> — 1,059 lines, in this order. About an hour and a half.</p>
   <ol class="steps">
     <li><b>payload.go</b> — what goes to the server. <code>NewPayload</code> returns the payload
         <em>and</em> a list of <code>Bad</code> events that it could not read. Stop and think about
@@ -375,7 +378,7 @@
 
 <section>
   <h2>Stage 6 · The assembly</h2>
-  <p class="note"><b>cmd/alumia-relay-agent/</b> — 2,212 lines, in this order. Two sittings.</p>
+  <p class="note"><b>cmd/alumia-relay-agent/</b> — 2,804 lines, in this order. Two sittings.</p>
   <p>
     Up to here, each part is a component with no opinion about how it is used. This package contains
     the opinions.
@@ -435,7 +438,7 @@
 
 <section>
   <h2>Stage 7 · The two ends, so the middle can be broken</h2>
-  <p class="note"><b>cmd/devserver/</b> and <b>cmd/fakefeed/</b> — 1,871 lines. Optional, and the most fun.</p>
+  <p class="note"><b>cmd/devserver/</b> and <b>cmd/fakefeed/</b> — 1,921 lines. Optional, and the most fun.</p>
   <p>
     Neither program ships. They exist so that you can run the agent against something that you can
     tell to misbehave. Read them when you want to <em>run</em> the program, not read it. Also read
