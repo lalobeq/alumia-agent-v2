@@ -36,3 +36,8 @@ demo/mylaps-testresults-*/
 /demoserver
 /fakefeed
 /controlledfakefeed
+
+# The verifier's copies of the repository, one folder per run, made by Claude
+# Code beside the real checkout. A copy is kept when the verifier wrote test files
+# in it, and those files prove findings against code that has since moved on.
+.claude/worktrees/
