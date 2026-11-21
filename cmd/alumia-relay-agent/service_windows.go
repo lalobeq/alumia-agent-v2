@@ -72,6 +72,13 @@ func (h *handler) outcome() (asked bool, err error) {
 	return h.asked, h.err
 }
 
+// Execute never reports Stopped itself; it returns, and the library reports
+// Stopped with the exit code returned. The library reports every status sent
+// to it with exit code 0, so a Stopped sent before returning was the one
+// Windows kept: a clean stop every time, whatever was returned after it. That
+// was how this handler ended until 20 Nov 2026, when CI on Windows found it:
+// a service that could not bind its port stopped with exit code 0, and the
+// restarts install sets never applied.
 func (h *handler) Execute(args []string, r <-chan svc.ChangeRequest, s chan<- svc.Status) (bool, uint32) {
 	const accepted = svc.AcceptStop | svc.AcceptShutdown
 
@@ -95,7 +102,6 @@ func (h *handler) Execute(args []string, r <-chan svc.ChangeRequest, s chan<- sv
 				err = errors.New("the relay returned without an error, and nothing had asked it to stop")
 			}
 			h.stopped(false, err)
-			s <- svc.Status{State: svc.Stopped}
 			return false, 1
 
 		case c := <-r:
@@ -142,7 +148,6 @@ func (h *handler) drain(cancel context.CancelFunc, s chan<- svc.Status) (bool, u
 			// an operator stopped it is one nobody can stop. The error still
 			// reaches the log and the Event Log, through runService.
 			h.stopped(true, err)
-			s <- svc.Status{State: svc.Stopped}
 			return false, 0
 
 		case <-t.C:

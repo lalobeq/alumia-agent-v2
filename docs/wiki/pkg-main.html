@@ -430,6 +430,17 @@ upload.Wake(wake)</code></pre>
       moment later; the Event Log has the reason, as id&nbsp;1, and <code>service status</code>
       shows it stopped.
     </p>
+    <p>
+      <b>The next run failed too, for a reason of our own.</b> The agent connected, reported
+      running, failed to bind, and stopped, and Windows still did not restart it.
+      <code>Execute</code> sent a <code>Stopped</code> status itself before returning its exit
+      code. The library reports every status it is sent with exit code 0, so Windows recorded a
+      clean stop, and the exit code that came after it went nowhere. That was true from the day the
+      handler was written: Windows never saw this service exit with anything but 0, whatever the
+      code here returned. <code>Execute</code> now returns without reporting <code>Stopped</code>,
+      and the library reports it with the exit code, which a Windows-only test checks
+      <span class="tag planned">not yet run: needs a push</span>.
+    </p>
   </div>
 
   <div class="api">

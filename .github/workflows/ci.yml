@@ -403,7 +403,10 @@ jobs:
             sleep 1
           done
           echo "failed starts in the Event Log: $n"
-          [ "$n" -ge 2 ] || { echo "Windows did not start it again after it failed"; exit 1; }
+          [ "$n" -ge 2 ] || {
+            echo "Windows did not start it again after it failed. What Windows recorded:"
+            sc.exe query AlumiaRelayAgent || true
+            exit 1; }
 
           # With the port free, the next restart, 30 seconds after the second
           # failure, has to reach running.

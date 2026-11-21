@@ -52,3 +52,33 @@ func TestAStopThatWasAskedForIsNotRestarted(t *testing.T) {
 		t.Errorf("asked = %v, err = %v; want asked, with the shutdown's error kept", asked, err)
 	}
 }
+
+// Execute never reports Stopped itself. The library reports every status it
+// is sent with exit code 0, and reports Stopped again with Execute's exit code
+// once Execute returns, so a Stopped sent first was the one Windows kept: a
+// clean stop, every time, and the restarts install sets never applied. Found
+// by CI on Windows, 20 Nov 2026, with a service that could not bind its port.
+func TestExecuteLeavesStoppedToTheLibrary(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		relay func(context.Context) error
+		stop  bool
+	}{
+		{"stopped by itself", func(context.Context) error { return errors.New("bind failed") }, false},
+		{"asked to stop", func(ctx context.Context) error { <-ctx.Done(); return nil }, true},
+	} {
+		h := &handler{relay: tc.relay, errCh: make(chan error, 1)}
+		r := make(chan svc.ChangeRequest, 1)
+		if tc.stop {
+			r <- svc.ChangeRequest{Cmd: svc.Stop}
+		}
+		s := make(chan svc.Status, 64)
+		h.Execute(nil, r, s)
+		close(s)
+		for st := range s {
+			if st.State == svc.Stopped {
+				t.Errorf("%s: Execute sent Stopped itself, which the library reports with exit code 0", tc.name)
+			}
+		}
+	}
+}

@@ -3727,6 +3727,21 @@
           SIGTERM never arrives on Windows; corrected.
         </td>
       </tr>
+      <tr>
+        <td>20 Nov 2026</td>
+        <td>
+          Pushed it. The held-port step failed again, differently: the service started, the agent
+          logged that it could not bind, the service stopped, and Windows did not restart it. The
+          cause was ours. <code>Execute</code> sent a <code>Stopped</code> status before returning
+          exit code 1, and <code>x/sys/windows/svc</code> reports every status it is sent with
+          exit code 0, so Windows recorded a clean stop and never saw the 1. It had been so since
+          the handler was written; the comment there said the exit code was what
+          <code>sc query</code> shows, and it never was. <code>Execute</code> no longer reports
+          <code>Stopped</code> itself. A Windows-only test checks that it sends no
+          <code>Stopped</code> on either path; it cannot run here, so it has not been seen failing.
+          The CI step now prints <code>sc query</code> if Windows does not restart the service.
+        </td>
+      </tr>
     </tbody>
   </table>
   </div>
