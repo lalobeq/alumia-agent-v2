@@ -117,9 +117,11 @@ func TestTheAgentsPayloadIsReadableByAnIndependentReader(t *testing.T) {
 	if got.ID != store.EventID("10KM", protocol.FuncPassing, passing("0000041")) {
 		t.Errorf("id %q is not the outbox's identity for this record", got.ID)
 	}
-	if pending(t, st) != 0 {
-		t.Errorf("the passing is still queued after the server took it")
-	}
+	// Waited for, not checked once. The server stores the passing before it
+	// answers, and the agent marks it delivered only after the answer comes
+	// back, so the line above can be true while this is not yet. On Windows,
+	// 20 Nov 2026, it was checked inside that gap and failed.
+	waitFor(t, "the outbox to mark it delivered", func() bool { return pending(t, st) == 0 })
 }
 
 // The headline drill, end to end over real HTTP: one passing the server will

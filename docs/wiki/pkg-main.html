@@ -196,9 +196,9 @@
           store's layout changed (possible work).</li>
       <li>Restarts after a failure at start rely on Windows counting a service that reported itself
           running and then stopped with exit code 1 as a failure. The CI step that holds the port
-          checks exactly that <span class="tag planned">not yet run: needs a push</span>. A process
-          that exits before it has connected is not restarted; CI showed that on
-          20&nbsp;Nov&nbsp;2026.</li>
+          checks exactly that, and passed on 20&nbsp;Nov&nbsp;2026. A process that exits before it
+          has connected is not restarted, which the same step showed first; nothing in the code
+          should now exit that way, but a crash in the first moments of a start would.</li>
     </ul>
   </div>
 </section>
@@ -425,7 +425,7 @@ upload.Wake(wake)</code></pre>
       restart after. So the case the restarts were for, a cable not yet in at boot, was the one
       they did not cover. Now the agent connects first, reports itself running, and prepares
       inside the service; a failure there is a service that stopped with exit code 1, which is
-      what the restart settings act on <span class="tag planned">not yet run: needs a push</span>.
+      what the restart settings act on.
       The cost is that <code>service start</code> reports success for a start that then fails a
       moment later; the Event Log has the reason, as id&nbsp;1, and <code>service status</code>
       shows it stopped.
@@ -438,8 +438,12 @@ upload.Wake(wake)</code></pre>
       clean stop, and the exit code that came after it went nowhere. That was true from the day the
       handler was written: Windows never saw this service exit with anything but 0, whatever the
       code here returned. <code>Execute</code> now returns without reporting <code>Stopped</code>,
-      and the library reports it with the exit code, which a Windows-only test checks
-      <span class="tag planned">not yet run: needs a push</span>.
+      and the library reports it with the exit code, which a Windows-only test checks.
+    </p>
+    <p>
+      <b>Then it passed.</b> On the third run the held port made the service fail, Windows started
+      it again, and once the port was free it came up by itself: two failed starts in the Event
+      Log, then running. The Windows-only tests passed in the same run.
     </p>
   </div>
 
@@ -645,13 +649,15 @@ upload.Wake(wake)</code></pre>
     than argued. <code>statusExit</code> and <code>startupFailure</code> remain functions of their
     own, because a rule that can be tested anywhere should be.
     <br><br>
-    Not verified: <b>nothing has yet watched a log file rotate on Windows</b>, which is the case
-    the library was chosen for &mdash; the CI service writes two lines and stops. The two rotation
-    tests added on 20&nbsp;Nov&nbsp;2026 rotate a 1&nbsp;MB file, and on Windows they block the
-    rename the venue's way, by holding the file open, so CI's <code>windows-tests</code> job will
-    watch it <span class="tag planned">not yet run: needs a push</span>. Nor has a service been
-    asked to stop while connections are still draining, which is what <code>StopPending</code>
-    and its increasing checkpoint exist for; CI stops an idle one.
+    <b>Rotation on Windows</b>, the case the library was chosen for, was first watched on
+    20&nbsp;Nov&nbsp;2026. The two rotation tests rotate a 1&nbsp;MB file, and on Windows they block
+    the rename the venue's way, by holding the file open; both passed in CI's
+    <code>windows-tests</code> job, so a log file has rotated on Windows and kept every line while
+    another handle stopped the rename. The service's own log, in the CI service job, still writes
+    a few lines and never rotates.
+    <br><br>
+    Not verified: a service asked to stop while connections are still draining, which is what
+    <code>StopPending</code> and its increasing checkpoint exist for; CI stops an idle one.
   </p>
 </section>
 

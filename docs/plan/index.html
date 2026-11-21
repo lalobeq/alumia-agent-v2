@@ -3742,6 +3742,21 @@
           The CI step now prints <code>sc query</code> if Windows does not restart the service.
         </td>
       </tr>
+      <tr>
+        <td>20 Nov 2026</td>
+        <td>
+          Pushed it. The held-port step passed: the service failed to bind, Windows started it
+          again (two failed starts in the Event Log), and once the port was free it came up and was
+          stopped. The restarts now cover a failure at start, on Windows, observed rather than
+          argued. The same run's Windows tests failed once, in <code>cmd/devserver</code>, which
+          none of this touched: <code>TestTheAgentsPayloadIsReadableByAnIndependentReader</code>
+          waited for the server to store a passing and then checked at once that the agent had
+          marked it delivered. The server stores before it answers and the agent marks after the
+          answer, so the check can land in between, and on Windows it did. It now waits for the
+          outbox too; 30 runs under <code>-race</code> passed. A test bug since the test was
+          written, not a change in behaviour.
+        </td>
+      </tr>
     </tbody>
   </table>
   </div>
