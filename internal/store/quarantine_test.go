@@ -2,10 +2,14 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 )
 
 func quarantined(t *testing.T, s *Store) int {
@@ -310,5 +314,37 @@ func TestPruneNeverDeletesAQuarantinedEvent(t *testing.T) {
 	}
 	if got := quarantined(t, s); got != 1 {
 		t.Errorf("quarantined %d after pruning, want 1", got)
+	}
+}
+
+// Newest first, and within one moment the last stored first. Every unreadable
+// record of a message is set aside in the same millisecond, and ties were
+// broken by id, which is a hash: ten records from one message came out as
+// 9 7 1 5 2 8 0 6 3 4. Claim and IDsSince were fixed for the same thing on
+// 19 Nov; this list was not. Found by the verifier on 21 Nov 2026.
+func TestQuarantinesKeepsAMessageInOrder(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	var bad []protocol.Unreadable
+	for i := range 10 {
+		bad = append(bad, protocol.Unreadable{Raw: fmt.Sprintf("garbage-%d", i), Err: errors.New("not key=value")})
+	}
+	if _, err := s.Append(ctx, "10KM", protocol.FuncPassing, nil, bad); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	list, err := s.Quarantines(ctx, 20)
+	if err != nil {
+		t.Fatalf("Quarantines: %v", err)
+	}
+	var got []string
+	for _, q := range list {
+		got = append(got, q.Record)
+	}
+	var want []string
+	for i := 9; i >= 0; i-- {
+		want = append(want, fmt.Sprintf("garbage-%d", i))
+	}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("Quarantines listed one message as\n  %v\nwant the last stored first:\n  %v", got, want)
 	}
 }

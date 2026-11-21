@@ -145,6 +145,13 @@ func climb(db *sql.DB) (done bool, err error) {
 		// know rather than be quietly served.
 		return false, fmt.Errorf("outbox is at schema %d, this build knows %d", at, len(migrations))
 	}
+	if at < 0 {
+		// No agent writes this: another program made the file, or somebody
+		// edited it. Refused rather than indexed, which panicked and crashed
+		// the service at start with nothing in the Event Log. Found by the
+		// verifier on 21 Nov 2026.
+		return false, fmt.Errorf("outbox is at schema %d, which no version of this agent writes", at)
+	}
 	if at == len(migrations) {
 		return true, nil
 	}

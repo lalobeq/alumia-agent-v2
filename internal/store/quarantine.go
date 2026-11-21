@@ -35,11 +35,15 @@ const releaseEvent = `
 UPDATE events SET quarantined_at = NULL, quarantine_reason = NULL
 WHERE id = ? AND quarantined_at IS NOT NULL`
 
+// Ties in quarantined_at are broken by rowid, newest first like the rest, for
+// the reason Claim breaks its ties that way: every unreadable record in a
+// message is set aside in the same millisecond. Broken by id, a hash, a message
+// was listed shuffled. Found by the verifier on 21 Nov 2026.
 const selectQuarantined = `
 SELECT id, location, function, record, received_at, quarantined_at, quarantine_reason
 FROM events
 WHERE quarantined_at IS NOT NULL
-ORDER BY quarantined_at DESC, id
+ORDER BY quarantined_at DESC, rowid DESC
 LIMIT ?`
 
 // Quarantine takes an event out of the queue without taking it out of the
@@ -88,8 +92,8 @@ func (s *Store) Quarantine(ctx context.Context, id, reason string) error {
 // Release puts a quarantined event back in the queue, for when the reason it
 // was quarantined has been fixed at the other end.
 //
-// Nothing calls this yet; the operator's route to it is the status page in
-// Phase 6. It exists now because "reversible" is half of what makes Quarantine
+// Nothing calls this yet. The status page shipped without a way to release
+// anything, so today the route is a SQL client. It exists because "reversible" is half of what makes Quarantine
 // something other than a delete, and a reversal that has never been written is
 // not one.
 func (s *Store) Release(ctx context.Context, id string) error {

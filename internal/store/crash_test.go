@@ -3,6 +3,7 @@ package store
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
@@ -23,18 +24,28 @@ import (
 // again would spend its first stretch re-sending events already stored, which
 // writes nothing new, so a kill landing there put nothing at risk: three rounds
 // in eight proved nothing that way, four under -race.
+//
+// childExitAfter makes the child stop by itself after that many batches, as a
+// writer that hit an error of its own would. Only the test of the harness sets
+// it.
 const (
-	childEnv   = "ALUMIA_CRASH_CHILD"
-	childPath  = "ALUMIA_CRASH_PATH"
-	childStart = "ALUMIA_CRASH_START"
+	childEnv       = "ALUMIA_CRASH_CHILD"
+	childPath      = "ALUMIA_CRASH_PATH"
+	childStart     = "ALUMIA_CRASH_START"
+	childExitAfter = "ALUMIA_CRASH_EXIT_AFTER"
 )
 
-// childReady is the one line the child prints, once the outbox is open and
-// before its first write. It says nothing about what has been committed: the
-// parent still works that out from the disk alone. It only tells the parent
-// when to start the clock, so that the kill lands inside the writing however
-// long the child took to start — under -race that is a real share of the wait.
+// childReady is the first line the child prints, once the outbox is open and
+// before its first write. It tells the parent when to start the clock, so that
+// the kill lands inside the writing however long the child took to start;
+// under -race that is a real share of the wait.
 const childReady = "ready"
+
+// childAcked starts every line the child prints after childReady: one per
+// batch, once childAppend says the batch is stored, as the listener
+// acknowledges a message once Append has returned. The parent checks one way
+// only, that every batch announced is on disk; see TestCrashMidWriteLosesNothing.
+const childAcked = "acked "
 
 func TestMain(m *testing.M) {
 	if os.Getenv(childEnv) == "1" {
@@ -64,9 +75,9 @@ func crashID(i int) string {
 const crashBatch = 10
 
 // crashChild appends events in batches of crashBatch, one transaction each, for
-// ever, starting at the event childStart names. It never exits on its own and
-// never reports progress: what it committed is worked out afterwards from what
-// is on disk.
+// ever, starting at the event childStart names, and says which batch it has
+// stored after each one. It never exits on its own, unless childExitAfter is
+// set.
 func crashChild() {
 	start := 0
 	if v := os.Getenv(childStart); v != "" {
@@ -77,14 +88,30 @@ func crashChild() {
 		}
 		start = n
 	}
+	exitAfter := -1
+	if v := os.Getenv(childExitAfter); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			fmt.Fprintf(os.Stderr, "child: %s=%q is not a count\n", childExitAfter, v)
+			os.Exit(2)
+		}
+		exitAfter = n
+	}
 	s, err := Open(os.Getenv(childPath))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "child:", err)
 		os.Exit(2)
 	}
 	fmt.Println(childReady)
+	// One write per line, which a pipe keeps whole: whatever the child printed
+	// before it was killed is still there for the parent to read.
+	acked := func(b int) { fmt.Printf("%s%d\n", childAcked, b) }
 	ctx := context.Background()
 	for b := start / crashBatch; ; b++ {
+		if exitAfter >= 0 && b-start/crashBatch == exitAfter {
+			fmt.Fprintf(os.Stderr, "child: stopping by itself after %d batches, as %s asks\n", exitAfter, childExitAfter)
+			os.Exit(3)
+		}
 		recs := make([]protocol.Record, crashBatch)
 		for j := range crashBatch {
 			recs[j] = crashEvent(b*crashBatch + j)
@@ -92,7 +119,7 @@ func crashChild() {
 		// childAppend, not Append directly. Under the crashcanary build tag it
 		// is replaced by a deliberately broken writer, which is how the
 		// assertions below are shown to be capable of failing at all.
-		if err := childAppend(ctx, s, recs); err != nil {
+		if err := childAppend(ctx, s, b, recs, acked); err != nil {
 			fmt.Fprintln(os.Stderr, "child:", err)
 			os.Exit(3)
 		}
@@ -100,54 +127,113 @@ func crashChild() {
 }
 
 // killWriterAfter starts a child that writes from event start, waits until it
-// says it is ready, lets it write for wait, and kills it.
+// says it is ready, lets it write for wait, and kills it. It returns the
+// highest batch the child said it had stored, or -1 if it said none.
+func killWriterAfter(t *testing.T, path string, start int, wait time.Duration) int {
+	t.Helper()
+	acked, err := runWriter(path, start, wait)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return acked
+}
+
+// runWriter is killWriterAfter, returning what went wrong instead of failing
+// the test, so that the harness itself can be tested.
 //
 // A child that dies before it is ready (its Open failed, say) closes its
-// output, so the read ends with an error and the test fails saying so; its own
-// message is on stderr. One that hangs is killed after 30 s.
-func killWriterAfter(t *testing.T, path string, start int, wait time.Duration) {
-	t.Helper()
+// output, so the read ends with an error saying so; its own message is on
+// stderr. One that hangs is killed after 30 s.
+//
+// A child whose output ends before the kill has exited by itself, and that is
+// an error too. Before 21 Nov 2026 how the child ended was never looked at: on
+// macOS and Linux killing a process that has already exited succeeds, so a
+// writer that died of its own error passed the round, judged on whatever it
+// had stored by then. Found by the verifier. The output, rather than Wait, is
+// what is watched, because Wait closes the pipe and has to come after the
+// last read.
+func runWriter(path string, start int, wait time.Duration) (int, error) {
 	cmd := exec.Command(os.Args[0])
 	cmd.Env = append(os.Environ(), childEnv+"=1", childPath+"="+path,
 		fmt.Sprintf("%s=%d", childStart, start))
 	cmd.Stderr = os.Stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		t.Fatalf("connecting to the writer's output: %v", err)
+		return -1, fmt.Errorf("connecting to the writer's output: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("starting the writer: %v", err)
+		return -1, fmt.Errorf("starting the writer: %w", err)
 	}
 
+	// One goroutine reads everything the child prints, until its output
+	// closes, which is when it has died. Read all the while, not only at the
+	// end: a child whose pipe filled up would stop writing and wait.
+	type report struct {
+		acked int
+		err   error
+	}
 	ready := make(chan error, 1)
+	done := make(chan report, 1)
 	go func() {
-		line, err := bufio.NewReader(out).ReadString('\n')
+		r := bufio.NewReader(out)
+		line, err := r.ReadString('\n')
 		if err == nil && strings.TrimSpace(line) != childReady {
 			err = fmt.Errorf("the writer printed %q, want %q", line, childReady)
 		}
 		ready <- err
+		rep := report{acked: -1}
+		for err == nil {
+			// A line cut short by the kill ends with no newline, and is not
+			// read as a number: "acked 12" of "acked 123" would be wrong.
+			if line, err = r.ReadString('\n'); err != nil {
+				break
+			}
+			b, perr := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(line), childAcked))
+			if !strings.HasPrefix(line, childAcked) || perr != nil || b <= rep.acked {
+				if rep.err == nil {
+					rep.err = fmt.Errorf("the writer printed %q after batch %d", line, rep.acked)
+				}
+				continue
+			}
+			rep.acked = b
+		}
+		done <- rep
 	}()
+
+	stop := func() {
+		cmd.Process.Kill()
+		<-done
+		cmd.Wait()
+	}
 	select {
 	case err := <-ready:
 		if err != nil {
-			cmd.Process.Kill()
-			cmd.Wait()
-			t.Fatalf("waiting for the writer to be ready: %v", err)
+			stop()
+			return -1, fmt.Errorf("waiting for the writer to be ready: %w", err)
 		}
 	case <-time.After(30 * time.Second):
-		cmd.Process.Kill()
-		cmd.Wait()
-		t.Fatal("the writer did not say it was ready within 30 s")
+		stop()
+		return -1, errors.New("the writer did not say it was ready within 30 s")
 	}
 
-	time.Sleep(wait)
+	select {
+	case <-done:
+		err := cmd.Wait()
+		return -1, fmt.Errorf("the writer exited by itself before it was killed (%v); "+
+			"its own message is above", err)
+	case <-time.After(wait):
+	}
 
 	// Kill, not a signal. Anything the program could catch might let it close
 	// the store cleanly, which is the opposite of what is under test.
 	if err := cmd.Process.Kill(); err != nil {
-		t.Fatalf("killing the writer: %v", err)
+		<-done
+		cmd.Wait()
+		return -1, fmt.Errorf("killing the writer: %w", err)
 	}
-	cmd.Wait()
+	rep := <-done
+	cmd.Wait() // killed, so its status says only that
+	return rep.acked, rep.err
 }
 
 // storedIndices reads the outbox and maps every row back to the event number it
@@ -212,12 +298,22 @@ func storedIndices(t *testing.T, path string) map[int]bool {
 // survives must be a prefix: a gap means a transaction that committed has
 // vanished, which is the failure this whole phase exists to prevent.
 //
-// Nothing is reported by the child about what it committed, deliberately. A
-// progress channel would have to be durable to be believed — kill the child
-// between committing and reporting and the parent would think a stored row was
-// missing — and building a durable channel to test durability is circular. The
-// prefix property needs no channel at all. The one line the child does print,
-// childReady, is about when it started, not about what it stored.
+// The child also says which batches it has stored, and every batch it named
+// must be on disk. Without that, a store that answered before it wrote, as a
+// queue writing in the background does, passed every round: the survivors are
+// still a prefix of whole batches, only shorter than what was acknowledged.
+// Found by the verifier on 21 Nov 2026.
+//
+// The check runs one way only, and that is what makes it sound. Until 21 Nov
+// the child reported nothing, on the argument that a report would have to
+// survive the kill to be believed: killed between committing and announcing,
+// the child would leave a stored batch the parent was never told about. That
+// is true only of a check that what was not announced is not on disk, and this
+// does not make it. A stored batch never announced is allowed, as a passing
+// stored whose acknowledgement never went out is. And a report needs nothing
+// to survive but the pipe, which keeps what was written to it after the writer
+// dies. What it cannot catch is a commit that reached the operating system and
+// not the disk; only a power cut tells those apart.
 //
 // Each round continues from the event after the highest one stored, and must
 // add events. A round that added nothing was killed where nothing was at risk,
@@ -251,7 +347,7 @@ func TestCrashMidWriteLosesNothing(t *testing.T) {
 		// where each commit waits for a much slower disk: rounds added only 10
 		// to 200 events there, one of them a single batch. A wait that ended
 		// before the first commit would fail the check below with no defect.
-		killWriterAfter(t, path, start, time.Duration(100+r.Intn(200))*time.Millisecond)
+		acked := killWriterAfter(t, path, start, time.Duration(100+r.Intn(200))*time.Millisecond)
 
 		got := storedIndices(t, path)
 
@@ -276,10 +372,30 @@ func TestCrashMidWriteLosesNothing(t *testing.T) {
 		// Batches are atomic, so the survivors must end on a batch boundary. A
 		// partial batch is a transaction that committed halfway through, which
 		// would mean an acknowledgement sent for records that are not there.
+		// `make crash-canary` looks for this message.
 		if len(got)%crashBatch != 0 {
 			t.Fatalf("round %d: %d events survived, which is not a whole number of "+
 				"batches of %d — a transaction committed part of itself",
 				round, len(got), crashBatch)
+		}
+
+		// Every batch the child said it had stored is on disk. The batch check
+		// above makes len(got) a multiple of crashBatch, so batch acked is
+		// there exactly when its last event, (acked+1)*crashBatch-1, is.
+		// `make crash-canary` looks for this message, and for the one above.
+		if acked >= 0 && (acked+1)*crashBatch > len(got) {
+			t.Fatalf("round %d: batch %d was acknowledged and is not on disk "+
+				"(%d events stored) — the store answered before it wrote",
+				round, acked, len(got))
+		}
+		// And the other way, by at most one: the last batch on disk may have
+		// been committed just before the kill and never announced, and no
+		// batch before it. More than one behind means the announcements are
+		// not reaching this test, and the check above is passing by saying
+		// nothing.
+		if last := len(got)/crashBatch - 1; last-acked > 1 {
+			t.Fatalf("round %d: batches up to %d are on disk and the last one announced is %d "+
+				"— the writer's announcements are not reaching the test", round, last, acked)
 		}
 
 		// Events at the end that went missing leave a prefix and whole
@@ -291,8 +407,24 @@ func TestCrashMidWriteLosesNothing(t *testing.T) {
 			t.Fatalf("round %d: the highest event stayed at %d — the kill landed where "+
 				"nothing was at risk, so this round proved nothing", round, highest)
 		}
-		t.Logf("round %d: events %d to %d added, %d in all", round, start, max, len(got))
+		t.Logf("round %d: events %d to %d added, %d in all; the last batch announced, %d",
+			round, start, max, len(got), acked)
 		highest = max
+	}
+}
+
+// A writer that died of its own error before the kill passed its round: on
+// macOS and Linux killing a process that has already exited succeeds, and
+// nothing looked at how it had ended, so the round was judged on whatever it
+// had stored by then. Found by the verifier on 21 Nov 2026.
+func TestAWriterThatStopsByItselfFailsTheRound(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns a process")
+	}
+	t.Setenv(childExitAfter, "3")
+	_, err := runWriter(t.TempDir()+"/outbox.db", 0, 2*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "exited by itself") {
+		t.Errorf("runWriter = %v, want an error saying the writer exited by itself", err)
 	}
 }
 

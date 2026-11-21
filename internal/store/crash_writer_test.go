@@ -8,13 +8,18 @@ import (
 	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 )
 
-// childAppend is what the crash-test child writes with: the real thing.
+// childAppend is what the crash-test child writes with: the real thing. It
+// stores batch b, and says so only once Append has returned, as the listener
+// acknowledges a message only once Append has returned.
 //
-// Its counterpart under the crashcanary tag is deliberately broken, so that
+// Its counterparts under the crashcanary tag are deliberately broken, so that
 // `make crash-canary` can show the crash assertions failing. A test that has
 // only ever passed is not known to work — green is also what it would be if the
 // assertions were vacuous.
-func childAppend(ctx context.Context, s *Store, recs []protocol.Record) error {
-	_, err := s.Append(ctx, "crash", protocol.FuncPassing, recs, nil)
-	return err
+func childAppend(ctx context.Context, s *Store, b int, recs []protocol.Record, acked func(b int)) error {
+	if _, err := s.Append(ctx, "crash", protocol.FuncPassing, recs, nil); err != nil {
+		return err
+	}
+	acked(b)
+	return nil
 }

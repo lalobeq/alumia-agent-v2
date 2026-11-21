@@ -187,3 +187,26 @@ func TestANewerOutboxIsRefused(t *testing.T) {
 		t.Errorf("error does not say the build is behind: %v", err)
 	}
 }
+
+// A negative version is one no agent writes: a file another program made, or
+// one somebody edited. Open only refused a version above the ladder, so it
+// indexed the ladder at -1 and panicked, and a service crashed at start with no
+// sentence in the Event Log. Found by the verifier on 21 Nov 2026.
+func TestANegativeSchemaVersionIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "alumia.db")
+	v1(t, path, -1)
+
+	defer func() {
+		if p := recover(); p != nil {
+			t.Fatalf("Open panicked on an outbox at schema -1: %v", p)
+		}
+	}()
+	s, err := Open(path)
+	if err == nil {
+		s.Close()
+		t.Fatal("opened an outbox at schema -1, want a refusal")
+	}
+	if !strings.Contains(err.Error(), "schema -1") {
+		t.Errorf("the error does not name the version: %v", err)
+	}
+}

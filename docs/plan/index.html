@@ -1210,7 +1210,15 @@
         it for what it buys: with the clock set backwards while a backlog exists, new passings go
         out ahead of it for as long as the jump, delayed and not lost.
       </p>
-      <span class="stamp">19 Nov 2026</span>
+      <p>
+        <b>Changed on 21 Nov: the list of quarantined events too.</b> <code>Quarantines</code>
+        still broke ties in <code>quarantined_at</code> by <code>id</code>, and since the same day
+        every unreadable record in a message is quarantined in the same millisecond, so a message
+        was listed shuffled. It now breaks them by <code>rowid</code>, newest first as the rest of
+        the list. No index is on <code>quarantined_at</code>, so the list is sorted either way and
+        this costs nothing. Found by the second verifier pass.
+      </p>
+      <span class="stamp">19 Nov 2026, changed 21 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -1231,7 +1239,53 @@
         not a progress report: it says nothing about what was committed, and the parent still
         reads that from the disk alone.
       </p>
-      <span class="stamp">19 Nov 2026</span>
+      <p>
+        <b>Changed on 21 Nov:</b> the child now does report, after <code>ready</code>, each batch
+        it has stored; see the next decision. And a child whose output ends before the kill has
+        exited by itself and fails the round. Nothing looked at how the child ended, and on macOS
+        and Linux killing a process that has already exited succeeds, so a writer that died of its
+        own error passed, judged on what it had stored by then.
+      </p>
+      <span class="stamp">19 Nov 2026, changed 21 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>The crash test checks that every batch the child announces is on disk, one way only</h3>
+      <p>
+        The test could not see the first half of the one rule. The child reported nothing, so a
+        store that answered before it wrote, as a queue writing in the background does, passed
+        every round: what survived was still a prefix of whole batches, only shorter than what
+        had been acknowledged. The second verifier pass showed it with such a writer, which the
+        old assertions passed in all eight rounds.
+      </p>
+      <p>
+        <b>This reverses the reasoning of 8 Sep</b>, that a progress report would have to survive
+        the kill to be believed, and that building one to test durability is circular. The kill
+        between committing and announcing leaves a stored batch the parent was never told about,
+        and that defeats only a check that what was not announced is not on disk. The check is
+        the other way, and only that way: every batch announced is on disk. A batch stored and
+        never announced is allowed, as a passing stored whose acknowledgement never went out is.
+        And nothing has to survive but the outbox: the pipe keeps what the child wrote to it after
+        the child dies. The child announces after <code>Append</code> returns, as the listener
+        acknowledges.
+      </p>
+      <p>
+        <b>Two guards on the guard.</b> The batches on disk may run at most one past the last
+        announced, or the announcements are not reaching the test and the check passes by saying
+        nothing. And <code>make crash-canary</code> gains a second broken writer, which announces
+        each batch one batch before storing it, and must be caught by this check. Announcing the
+        same batch just before storing it was caught in only about six rounds of ten, because a
+        kill during the commit&rsquo;s flush still leaves the batch with the operating system; a
+        canary that can pass by chance would be learned to be ignored.
+      </p>
+      <p>
+        <b>The canary reads the output.</b> It required only that the test fail, so a build error,
+        a timeout or a missing package all counted as the canary doing its job. Each writer must
+        now fail with its own check&rsquo;s message, and the <code>Makefile</code> depends on that
+        wording. The limit of 8 Sep stays: a kill tests what reached the operating system, not the
+        disk, and only a power cut tells those apart.
+      </p>
+      <span class="stamp">21 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -3882,6 +3936,42 @@
           disk; Windows has no such limit, so they skip there. Not tested: when a full disk lets
           <code>lumberjack</code> write part of a line, only the rest is appended, because the
           limit refuses the rest too.
+        </td>
+      </tr>
+      <tr>
+        <td>21 Nov 2026</td>
+        <td>
+          Ran the verifier a second time on <code>internal/store</code>, against the nine commits
+          of 19 Nov that fixed the first pass. The store itself held: <code>Append</code>,
+          <code>Claim</code>, <code>MarkDelivered</code>, <code>Prune</code> and the climb through
+          the schema versions did what they promise, and the nine fixes are sound. Five defects,
+          four of them in the crash test and its canary, all fixed:
+          the crash test could not see a passing acknowledged before it was stored, because the
+          child reported nothing (see Decisions, which reverses the reasoning of 8 Sep);
+          <code>make crash-canary</code> counted any failure as the canary doing its job, and
+          printed &ldquo;failed as it must&rdquo; for a package that does not exist, a 1&nbsp;ms
+          timeout and a build error;
+          a writer that died of its own error passed its round, since nothing looked at how it
+          ended;
+          an outbox at a negative schema version made <code>Open</code> panic;
+          and the list of quarantined events broke ties by a hash, so the records of one message
+          came out shuffled.
+          Smaller ones corrected with them: a garbled sentence on the store page and
+          <code>Release</code>&rsquo;s comment, both from before the status page shipped without a
+          release control; and the page&rsquo;s claim that two pools in one process behave like
+          two processes. They do not on macOS and Linux, where SQLite keeps a lock table per
+          process. Raced as two real processes, the fix of 19 Nov held, 120 opens in 120, and two
+          first opens of a new file failed 38 times in 80, against 230 in 1000 in one process.
+          That test was not kept: it adds about 40&nbsp;s to every run.
+          The tests for the negative version and the order were seen failing first. The harness
+          changes cannot run on the old harness, so each part was broken instead, and something
+          caught every break: with the announced-batch check removed, the early canary passed and
+          the target objected; with the exit watch removed, the harness test failed; with the real
+          writer announcing nothing, the check that the disk runs at most one batch past the
+          announcements failed; with the early canary announcing after storing, the target
+          objected. The canary target now fails for a missing package and a 1&nbsp;ms timeout.
+          The second broken writer announces one batch ahead, not the same batch first, which the
+          verifier&rsquo;s own test caught in 5 of 8 rounds here: a canary must not pass by chance.
         </td>
       </tr>
     </tbody>

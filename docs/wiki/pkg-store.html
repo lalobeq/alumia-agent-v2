@@ -61,7 +61,7 @@
     <span><b>Status</b> complete — Phase 3 and its gate are done</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/store</span>
     <span><b>Files</b> store.go, identity.go, append.go, deliver.go, quarantine.go, reconcile.go, retention.go</span>
-    <span><b>Coverage</b> 89.0% of statements, measured 19 Nov 2026</span>
+    <span><b>Coverage</b> 89.3% of statements, measured 21 Nov 2026</span>
   </div>
 </header>
 
@@ -311,7 +311,10 @@ CREATE INDEX events_undelivered
       existed has <code>user_version = 0</code> and the table already present, and has to step over
       it harmlessly. An outbox at a version <em>higher</em> than this build knows is refused rather
       than opened: somebody downgraded, and guessing what an unknown schema means is how it gets
-      corrupted.
+      corrupted. So is one at a negative version, which no agent writes: another program made the
+      file, or somebody edited it. Until 21&nbsp;Nov&nbsp;2026 that one was not refused but used
+      as a position on the ladder, which panicked, and a service crashed at start with nothing in
+      the Event Log; the verifier found it.
     </p>
   </div>
 
@@ -554,6 +557,11 @@ CREATE INDEX events_undelivered
       on its own. The <a href="pkg-upload.html">uploader</a> decides when, except for a record
       that could not be read when it arrived: <code>Append</code> stores that one already
       quarantined.</p>
+    <p class="role"><code>Quarantines</code> lists them newest first, and within one moment the
+      last stored first. Every unreadable record in a message is set aside in the same
+      millisecond, and until 21&nbsp;Nov&nbsp;2026 those ties were broken by id, a hash, so a
+      message was listed shuffled; <code>Claim</code> had been fixed for the same thing two days
+      before. Nothing in the program calls <code>Quarantines</code> yet.</p>
   </div>
 
   <div class="callout rule">
@@ -619,9 +627,8 @@ CREATE INDEX events_undelivered
     sentence.
   </p>
   <p class="note">
-    Nothing calls <code>Release</code> yet. The operator&rsquo;s route to it is the status page in
-    <span class="tag stub">still nothing</span> — Phase 6 shipped the status page and it has no
-    release control, so the operator's route is a SQL client. <code>Release</code> exists because
+    Nothing calls <code>Release</code> yet. The status page shipped without a way to release
+    anything, so today the operator&rsquo;s route is a SQL client. <code>Release</code> exists because
     reversibility is half of what makes quarantine something other than a delete, and a reversal
     that has never been written is not one.
   </p>
@@ -747,28 +754,47 @@ CREATE INDEX events_undelivered
       of the kill, which is not a defect. So the child prints one line, <code>ready</code>, once
       the outbox is open and before its first write, and the random 100&ndash;300&nbsp;ms wait
       starts from there. Under <code>-race</code>, starting the child takes a real share of that
-      wait. The line says nothing about what was committed, so it is not the progress report
-      the rule below rules out.
+      wait.
     </p>
   </div>
 
   <div class="callout rule">
-    <span class="label">Nothing is reported, and that is the design</span>
+    <span class="label">Whatever survives is a prefix, and every batch announced is in it</span>
     <p>
-      The obvious approach is to have the child announce each commit. But kill it between
-      committing and announcing and the parent believes a stored row is missing — so the channel
-      would have to be durable to be trusted, and building a durable channel in order to test
-      durability is circular.
-    </p>
-    <p>
-      Instead the events are appended in strict sequence, so commit order is append order and
+      The events are appended in strict sequence, so commit order is append order and
       <b>whatever survives must be a prefix</b>. A gap — event 5 present, event 3 absent — is a
-      committed transaction that vanished. The property needs no channel at all.
+      committed transaction that vanished.
     </p>
     <p>
       Batches of ten rather than one, because a transaction wrapping a single insert is
       indistinguishable from no transaction. The survivors must end on a batch boundary; a partial
       batch is a transaction that committed halfway.
+    </p>
+    <p>
+      After each batch <code>Append</code> has stored, the child prints <code>acked</code> and the
+      batch&rsquo;s number, as the listener acknowledges a message once <code>Append</code> has
+      returned, and the parent reads every line until the child dies. <b>Every batch announced must
+      be on disk.</b> Without that, a store that answered before it wrote, as a queue writing in
+      the background does, passed every round: what survives is still a prefix of whole batches,
+      only shorter than what was acknowledged. The verifier showed it on 21&nbsp;Nov&nbsp;2026.
+    </p>
+    <p>
+      The check runs one way only, and that is what makes it sound. Until 21&nbsp;Nov the child
+      reported nothing, on the argument that a report would have to survive the kill to be
+      believed: killed between committing and announcing, the child leaves a stored batch the
+      parent was never told about. That defeats only a check that what was not announced is not on
+      disk, which this is not. A batch stored and never announced is allowed, as a passing stored
+      whose acknowledgement never went out is; and the pipe keeps what was written to it after the
+      writer dies, so nothing has to be durable but the outbox. One more check keeps it honest:
+      the batches on disk may run at most one past the last one announced, the batch committed
+      just before the kill, or the announcements are not reaching the test and the first check is
+      passing by saying nothing.
+    </p>
+    <p>
+      A child whose output ends before the kill has exited by itself, and fails the round. Until
+      21&nbsp;Nov nothing looked at how the child ended: on macOS and Linux killing a process that
+      has already exited succeeds, so a writer that died of its own error passed, judged on
+      whatever it had stored by then. Windows failed the round, with a message about the kill.
     </p>
   </div>
 
@@ -781,7 +807,8 @@ CREATE INDEX events_undelivered
     </p>
     <p>
       What this test does establish is real: transactions are atomic, a killed writer leaves a
-      recoverable outbox, and replaying after a crash duplicates nothing. What it does <b>not</b>
+      recoverable outbox, nothing is acknowledged before the operating system has it, and
+      replaying after a crash duplicates nothing. What it does <b>not</b>
       establish is the setting that decides whether a commit reached the disk. That needs power
       removed from the machine, and nothing here does it — so the pragma is argued for rather than
       demonstrated, and this is written down so nobody mistakes a green gate for proof of it.
@@ -798,26 +825,46 @@ CREATE INDEX events_undelivered
   </p>
   <div class="api">
     <span class="sig">make crash-canary  <i>&nbsp;// part of make check</i></span>
-    <p class="role">Runs the crash test against a deliberately broken store and requires it to
-      <b>fail</b>. If it passes, the assertions are not reaching the thing they describe, and the
-      target says so.</p>
+    <p class="role">Runs the crash test against two deliberately broken writers and requires it to
+      <b>fail</b> on each, on the check written for that break. If it passes, or fails any other
+      way, the assertions are not reaching the thing they describe, and the target says so and
+      shows the output.</p>
   </div>
   <div class="callout rule">
-    <span class="label">The break is in the store, not in the test</span>
+    <span class="label">The break is in the writer, not in the test</span>
     <p>
-      Under the <code>crashcanary</code> build tag the writer commits each record on its own
-      instead of the batch as one transaction. Every assertion is left exactly as it is; what fails
-      is the batch-boundary check finding a transaction that committed halfway.
+      Under the <code>crashcanary</code> build tag, <code>ALUMIA_CRASH_CANARY</code> picks the
+      writer. <code>split</code> commits each record on its own instead of the batch as one
+      transaction, and the batch-boundary check must find a transaction that committed halfway.
+      <code>early</code> says each batch is stored one batch before it stores it, as a queue that
+      answers at once would, and the check that every announced batch is on disk must find it.
+      One batch ahead rather than the same batch first: that plainer break was caught in only
+      about six rounds of ten, because a kill during the commit&rsquo;s flush still leaves the
+      batch with the operating system, and a canary that sometimes passes by chance is one people
+      learn to ignore. Every assertion is left exactly as it is.
     </p>
     <p>
       A canary that weakened an assertion in order to fail would prove nothing. Neither would one
       run by hand and then forgotten, which is why this is in <code>make check</code> rather than
-      in somebody&rsquo;s memory — it costs about half a second.
+      in somebody&rsquo;s memory — it costs about a second.
+    </p>
+  </div>
+  <div class="callout trap">
+    <span class="label">Trap · a canary that counts any failure</span>
+    <p>
+      The target used to throw the output away and look only at whether the test failed. A build
+      error, a timeout and a package that does not exist all printed &ldquo;failed as it
+      must&rdquo;. The verifier showed all three on 21&nbsp;Nov&nbsp;2026; nothing else compiles
+      the tagged file, so a rename that broke it would have gone unnoticed. Now the output must
+      hold the failing check&rsquo;s own message. The two messages are in
+      <code>crash_test.go</code>, and the <code>Makefile</code> depends on their wording.
     </p>
   </div>
   <p class="note">
     The tagged files compile into nothing during an ordinary build or test run. Falsified in both
-    directions: with the canary writer made correct, the target objects rather than passing.
+    directions: with either canary writer made correct, the target objects rather than passing;
+    with the announced-batch check removed, the <code>early</code> writer passes and the target
+    objects; and a missing package or a 1&nbsp;ms timeout now fail the target.
   </p>
 </section>
 
@@ -852,11 +899,14 @@ CREATE INDEX events_undelivered
         treats any name beginning that way as one. Config always passes an absolute path, which
         cannot start with it, so only a caller building its own relative path could reach this,
         and nothing refuses it.</li>
-    <li><b>Two first Opens of a brand-new file can still fail.</b> Switching a new file to WAL
-        does not wait for the lock, so one of two Opens racing on a file that does not exist yet
-        can fail with <code>database is locked</code>: about 230 of 1000 when measured. The
+    <li><b>Two first Opens of a brand-new file can still fail.</b> One of two Opens racing on a
+        file that does not exist yet can fail with <code>database is locked</code>: about 230 of
+        1000 in one process, and 38 of 80 between two processes, all at the write check. The
         failure is loud, the file is left sound, and the next start works. Left as it is: a retry
-        would mean guessing how long to keep trying.</li>
+        would mean guessing how long to keep trying. Why it does not wait is not settled. This page
+        said switching a new file to WAL does not wait for the lock, but the verifier found the
+        driver sets <code>busy_timeout</code> before the switch, whatever order the settings are
+        written in.</li>
     <li><b>Racing an outbox from before the ladder proves nothing.</b> Version 0 with the table
         already present has the same window as a new file, but racing it passed 500 rounds three
         times on the broken <code>migrate</code>, so the case is not in the test. Nothing deployed
@@ -885,9 +935,13 @@ CREATE INDEX events_undelivered
         the begin of the write check without the read-only hint. That the hint depends on
         SQLite&rsquo;s code is pinned by a file that is not a database instead, which fails at the
         same place, quickly.</li>
-    <li><b>The race tests use two pools in one process, not two processes.</b> SQLite&rsquo;s locks
-        work on the file, so the two should behave alike. They pass on Windows too, where the lock
-        calls are different code, but two separate processes have not been raced.</li>
+    <li><b>The race tests use two pools in one process, not two processes.</b> On macOS and
+        Linux that is not the same thing: SQLite keeps one lock table per process, so two pools in
+        one process never reach the operating system&rsquo;s locks between them. The verifier
+        raced two real processes on 21&nbsp;Nov&nbsp;2026, on the Mac: an outbox one version behind
+        opened 120 times in 120, so the fix of 19&nbsp;Nov holds between processes; a new file is
+        the case above. That test is not kept, because it adds about 40&nbsp;s to every run. Two
+        processes have not been raced on Windows.</li>
   </ul>
 </section>
 

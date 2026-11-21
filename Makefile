@@ -179,23 +179,48 @@ cover:
 
 # The crash test has only ever passed, and green is also what it would be if its
 # assertions were vacuous, or if the child never wrote anything. This runs it
-# against a deliberately broken store — one that commits each record on its own
-# instead of the batch as a transaction — and requires it to FAIL. A pass here
-# means the crash test is not testing what it claims to.
+# against two deliberately broken writers and requires it to FAIL on each, on
+# the check written for that break:
 #
-# The break is in the store, not in the test: every assertion is left exactly as
-# it is. A canary that weakened an assertion in order to fail would prove
+#   split  commits each record on its own instead of the batch as a
+#          transaction; the batch check must find it.
+#   early  says a batch is stored one batch before it stores it; the check
+#          that every announced batch is on disk must find it.
+#
+# The break is in the writer, not in the test: every assertion is left exactly
+# as it is. A canary that weakened an assertion in order to fail would prove
 # nothing at all.
 #
+# The output is read, not only the exit status. Until 21 Nov 2026 any failure
+# counted: a build error, a timeout or a package that does not exist all
+# printed "failed as it must". Now only the check's own message does; a pass,
+# or a failure of any other kind, fails this target and shows the output. The
+# two messages are in internal/store/crash_test.go, and must not change
+# without this.
+#
 # It is part of check because a proof nobody runs stops being one. It costs
-# about half a second.
-crash-canary:
-	@if go test -tags crashcanary -count=1 -run TestCrashMidWriteLosesNothing $(STOREPKG) >/dev/null 2>&1; then \
-		echo "crash-canary: the crash test PASSED against a deliberately broken store."; \
+# about a second.
+CANARY_RUN = go test -tags crashcanary -count=1 -v -run '^TestCrashMidWriteLosesNothing$$' $(STOREPKG)
+
+# $(call canary,writer,the message its check prints)
+define canary
+	@out=$$(ALUMIA_CRASH_CANARY=$(1) $(CANARY_RUN) 2>&1); \
+	if printf '%s\n' "$$out" | grep -q -- '$(2)'; then \
+		echo "crash-canary $(1): the crash test failed as it must"; \
+	elif printf '%s\n' "$$out" | grep -q -- '--- PASS: TestCrashMidWriteLosesNothing'; then \
+		echo "crash-canary $(1): the crash test PASSED against a deliberately broken writer."; \
 		echo "              its assertions are not reaching the thing they describe."; \
 		exit 1; \
+	else \
+		printf '%s\n' "$$out" | tail -n 30; \
+		echo "crash-canary $(1): the crash test did not fail on its check, so it proved nothing (output above)."; \
+		exit 1; \
 	fi
-	@echo "crash-canary: the crash test failed as it must"
+endef
+
+crash-canary:
+	$(call canary,split,a transaction committed part of itself)
+	$(call canary,early,was acknowledged and is not on disk)
 
 # Deliberately not part of check. Fuzzing is unbounded, so how long it runs is
 # a choice rather than a fact, and a check that sometimes fails for want of
