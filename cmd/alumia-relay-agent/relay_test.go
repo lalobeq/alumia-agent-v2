@@ -911,7 +911,7 @@ func TestAFailedRotationKeepsTheLogGoing(t *testing.T) {
 	if n := strings.Count(all, "WHILE-ROTATION-FAILS"); n != 20 {
 		t.Errorf("%d of 20 lines written while the rename failed reached a file", n)
 	}
-	if n := strings.Count(all, "log rotation failed"); n != 1 {
+	if n := strings.Count(all, "writing the log failed"); n != 1 {
 		t.Errorf("the failure is reported %d times, want once:\n%s", n, lastLines(all, 5))
 	}
 }
@@ -960,7 +960,7 @@ func TestRotationIsTriedAgainAndResumes(t *testing.T) {
 	if !strings.Contains(string(current), "AFTER-THE-RETRY") || !strings.Contains(string(current), "works again") {
 		t.Errorf("the new file does not start with the line after the retry and a note:\n%s", current)
 	}
-	for _, want := range []string{"BEFORE-THE-RETRY", "log rotation failed"} {
+	for _, want := range []string{"BEFORE-THE-RETRY", "writing the log failed"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("%q is in no file", want)
 		}
@@ -968,8 +968,95 @@ func TestRotationIsTriedAgainAndResumes(t *testing.T) {
 	if n := strings.Count(all, "WHILE-ROTATION-FAILS"); n != 20 {
 		t.Errorf("%d of 20 lines reached a file", n)
 	}
-	if n := strings.Count(all, "log rotation failed"); n != 1 {
+	if n := strings.Count(all, "writing the log failed"); n != 1 {
 		t.Errorf("the failure is reported %d times across a failed retry, want once", n)
+	}
+}
+
+// A write that fails for a reason other than a rename, a full disk say, left
+// lumberjack's file open at the position its own writes had reached. The lines
+// that came next were added to the end through a second handle, and after the
+// retry lumberjack wrote at its old position, over all of them. The note saying
+// why was lost too, written while nothing fitted. Found by the verifier on 21
+// Nov 2026, on a disk that was really full.
+func TestAFullDiskDoesNotCostTheLinesAfterIt(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "relay.log")
+	now := time.Now()
+	w := &keepLogging{
+		rotating: &lumberjack.Logger{Filename: name, MaxSize: 1, MaxBackups: 2},
+		now:      func() time.Time { return now },
+		note: func(w io.Writer, msg string, args ...any) {
+			fmt.Fprintln(w, append([]any{msg}, args...)...)
+		},
+	}
+	defer w.Close()
+
+	io.WriteString(w, "FIRST\n")
+	free := fillDisk(t, name)
+	_, err := io.WriteString(w, "WHILE-THE-DISK-IS-FULL\n")
+	free()
+	if err == nil {
+		t.Fatal("a write with the disk full did not fail, so this proves nothing")
+	}
+	for i := range 5 {
+		fmt.Fprintf(w, "AFTER-SPACE-WAS-FREED-%d\n", i)
+	}
+	now = now.Add(rotationRetry + time.Second)
+	for i := range 5 {
+		fmt.Fprintf(w, "AFTER-THE-RETRY-%d\n", i)
+	}
+	w.Close()
+
+	all, _ := logFiles(t, dir)
+	want := []string{"FIRST"}
+	for i := range 5 {
+		want = append(want, fmt.Sprintf("AFTER-SPACE-WAS-FREED-%d", i))
+	}
+	for i := range 5 {
+		want = append(want, fmt.Sprintf("AFTER-THE-RETRY-%d", i))
+	}
+	want = append(want, "writing the log failed", "works again")
+	for _, line := range want {
+		if !strings.Contains(all, line) {
+			t.Errorf("%q is in no file:\n%s", line, all)
+		}
+	}
+	if !strings.Contains(all, "file too large") {
+		t.Errorf("the note does not say why writing failed:\n%s", all)
+	}
+}
+
+// A disk full for the whole minute lets no line through to say why writing
+// failed. It is said when writing works again, before saying that it does.
+func TestAFailureNoLineGotPastIsSaidWhenWritingWorks(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "relay.log")
+	now := time.Now()
+	w := &keepLogging{
+		rotating: &lumberjack.Logger{Filename: name, MaxSize: 1, MaxBackups: 2},
+		now:      func() time.Time { return now },
+		note: func(w io.Writer, msg string, args ...any) {
+			fmt.Fprintln(w, append([]any{msg}, args...)...)
+		},
+	}
+	defer w.Close()
+
+	io.WriteString(w, "FIRST\n")
+	free := fillDisk(t, name)
+	_, err := io.WriteString(w, "WHILE-THE-DISK-IS-FULL\n")
+	now = now.Add(rotationRetry + time.Second)
+	free()
+	if err == nil {
+		t.Fatal("a write with the disk full did not fail, so this proves nothing")
+	}
+	io.WriteString(w, "AFTER-THE-RETRY\n")
+	w.Close()
+
+	all, _ := logFiles(t, dir)
+	failed, works := strings.Index(all, "writing the log failed"), strings.Index(all, "works again")
+	if failed < 0 || works < failed || !strings.Contains(all, "file too large") {
+		t.Errorf("want why writing failed, then that it works again:\n%s", all)
 	}
 }
 

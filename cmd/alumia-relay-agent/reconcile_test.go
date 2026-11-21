@@ -48,6 +48,10 @@ func TestDifference(t *testing.T) {
 		{"server has none", []string{"a", "b"}, nil, []string{"a", "b"}, nil},
 		{"agent has none", nil, []string{"a"}, nil, []string{"a"}},
 		{"both empty", nil, nil, nil, nil},
+		// Listed once, as missing is: a passing the server holds twice is one
+		// passing, and heldTwice says the rest. Found by the verifier on 21 Nov
+		// 2026, when it was counted and listed twice.
+		{"an extra held twice", []string{"a"}, []string{"a", "x", "x"}, nil, []string{"x"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -602,6 +606,78 @@ func TestBothEndsAreAskedFromTheSameMoment(t *testing.T) {
 		var out strings.Builder
 		report(&out, cfg.AgentID, res)
 		t.Errorf("the two ends were asked about different windows:\n%s", out.String())
+	}
+}
+
+// The agent goes on storing and sending while reconcile runs, and the run
+// takes as long as the server takes to answer. The outbox was read first, so a
+// passing stored and delivered while the server was being asked was held by
+// both sides and reported as one the server has and this agent does not, and
+// the command failed. Found by the verifier on 21 Nov 2026. The server is asked
+// first now. The handler stands in for the running agent: while reconcile waits
+// for the answer, a passing is stored in the same outbox, and the server holds
+// it.
+func TestAPassingStoredWhileTheServerIsAskedIsNotExtra(t *testing.T) {
+	var path string
+	var known []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		st, err := store.Open(path)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer st.Close()
+		rec := protocol.Record{"c": "0000099", "t": "13:12:00.001"}
+		if _, err := st.Append(context.Background(), "10KM", protocol.FuncPassing, []protocol.Record{rec}, nil); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		ids := append(append([]string{}, known...), store.EventID("10KM", protocol.FuncPassing, rec))
+		json.NewEncoder(w).Encode(map[string]any{"ids": ids})
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg, ids := outboxWith(t, 3, srv.URL)
+	path, known = cfg.Store.Path, ids
+
+	res, err := reconcile(context.Background(), cfg,
+		reconcileOptions{Window: time.Hour, IDsURL: srv.URL, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if len(res.Extra) != 0 {
+		var out strings.Builder
+		report(&out, cfg.AgentID, res)
+		t.Errorf("a passing both sides hold was reported as extra:\n%s", out.String())
+	}
+}
+
+// A timeout of zero is no timeout at all to http.Client, so -timeout 0 waited
+// for ever on a server that took the request and never answered. Found by the
+// verifier on 21 Nov 2026; the uploader's sender already refused it.
+func TestReconcileRefusesNoTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	defer srv.CloseClientConnections()
+	cfg, _ := outboxWith(t, 1, srv.URL)
+
+	for _, timeout := range []time.Duration{0, -time.Second} {
+		done := make(chan error, 1)
+		go func() {
+			_, err := reconcile(context.Background(), cfg,
+				reconcileOptions{Window: time.Hour, IDsURL: srv.URL, Timeout: timeout})
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), "-timeout") {
+				t.Errorf("timeout %s: reconcile = %v, want a refusal naming -timeout", timeout, err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Errorf("timeout %s: reconcile was still waiting after 3s", timeout)
+		}
 	}
 }
 

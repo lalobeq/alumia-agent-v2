@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -466,6 +467,55 @@ func TestAKeyTheServerRepeatsBackIsBlankedOut(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), key[:6]) {
 				t.Errorf("the key, or the start of it, is in the refusal: %v", err)
+			}
+		})
+	}
+}
+
+// A token in the endpoint's query string is a credential too, and a server
+// whose error page repeats the request line repeats it. Found by the verifier
+// on 21 Nov 2026: the key was blanked out and the token was not, so it reached
+// the status page and the health ping, which can go to another host. Blanked
+// as the request carried it and decoded, and in full even where the cut falls
+// inside it.
+func TestATokenInTheEndpointIsBlankedOut(t *testing.T) {
+	// Longer than the key, so that reading only a key's length past the
+	// bound would cut it.
+	const token = "tok-not-real/7e2a+b/0123456789abcdef0123456789"
+	for _, tc := range []struct {
+		name string
+		body func(r *http.Request) string
+	}{
+		{"the request line", func(r *http.Request) string {
+			return "cannot parse the body of POST " + r.URL.RequestURI()
+		}},
+		{"the query, decoded", func(r *http.Request) string {
+			q, _ := url.QueryUnescape(r.URL.RawQuery)
+			return "unexpected parameters " + q
+		}},
+		{"cut at the limit", func(r *http.Request) string {
+			return strings.Repeat("x", 220) + " " + r.URL.RequestURI() // the token starts at byte 240
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, tc.body(r))
+			}))
+			defer srv.Close()
+
+			h, err := NewHTTPSender(testConfig(srv.URL+"/v1/passings?token="+url.QueryEscape(token)), quietLog())
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = h.Send(context.Background(), onePayload())
+			if !errors.Is(err, ErrRejected) {
+				t.Fatalf("Send returned %v, want a refusal", err)
+			}
+			for _, part := range []string{"tok-not", url.QueryEscape(token)[:9]} {
+				if strings.Contains(err.Error(), part) {
+					t.Errorf("the token, or the start of it, is in the refusal: %v", err)
+				}
 			}
 		})
 	}

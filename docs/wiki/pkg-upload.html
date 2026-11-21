@@ -59,7 +59,7 @@
     <span><b>Status</b> batches, drains, sends, and quarantines what cannot go</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/upload</span>
     <span><b>Files</b> payload.go, uploader.go, http.go</span>
-    <span><b>Coverage</b> 96.0% of statements, measured 21 Nov 2026</span>
+    <span><b>Coverage</b> 96.1% of statements, measured 21 Nov 2026</span>
   </div>
 </header>
 
@@ -469,10 +469,15 @@
       <tr><td>A network error</td><td>Retried. So is a timeout.</td></tr>
       <tr><td>400, 413, 422</td><td><code>ErrRejected</code>, immediately, with no retry. About
         <em>these events</em>, so the drain bisects and quarantines. The error carries the first
-        256 bytes of what the server said, on one line, with the API key blanked out: a server or
-        proxy that repeats the request back repeats the key, and the error becomes the quarantine
-        reason, a log line and the status page. The key is blanked before the cut, so one that
-        began just inside the 256 bytes does not leave its start behind.</td></tr>
+        256 bytes of what the server said, on one line, with the API key and the endpoint&rsquo;s
+        query string blanked out: a server or proxy that repeats the request back repeats them,
+        and the error becomes the quarantine reason, a log line and the status page, which the
+        health ping can post to another host. The query is blanked as the request carried it and
+        decoded; a token in it was not blanked until the verifier found it on
+        21&nbsp;Nov&nbsp;2026. Not a password in the endpoint&rsquo;s user part: the request never
+        carries it, because Go sends one only when no <code>Authorization</code> header is set. Each
+        is blanked before the cut, so one that began just inside the 256 bytes does not leave its
+        start behind.</td></tr>
       <tr><td>3xx</td><td><code>ErrMisconfigured</code>, immediately, with no retry, saying where
         the server pointed, without any password, query or fragment in that address. The redirect
         is not followed.</td></tr>
@@ -590,6 +595,10 @@
     <li><b>A real server to talk to.</b> <code>devserver</code> and <code>fakefeed</code> exist
         and the loop has been broken and watched recover, but every server this package has ever
         met was written in this repository. The venue's own endpoint is still unmet.</li>
+    <li><b>One query value on its own is not blanked.</b> The query string is blanked whole, as
+        sent and decoded. A server that repeats only the value of one parameter, the token without
+        <code>token=</code>, would show it. Blanking each value would blank every place a short
+        one, a version number say, appears in the refusal. No test server here does it.</li>
     <li><b>No version field, on purpose.</b> The server does not exist, so a negotiation nobody has
         specified would be invention. The struct is small and cheap to change instead.</li>
   </ul>

@@ -127,6 +127,14 @@ func idsURL(cfg config.Config, override string) string {
 func reconcile(ctx context.Context, cfg config.Config, opts reconcileOptions) (reconcileResult, error) {
 	res := reconcileResult{Window: opts.Window}
 
+	// A timeout of zero is no timeout at all to http.Client: a server that
+	// took the request and never answered kept the command waiting for ever.
+	// Found by the verifier on 21 Nov 2026.
+	if opts.Timeout <= 0 {
+		return res, fmt.Errorf("-timeout %s: it has to be more than zero, or a server that "+
+			"never answers is waited for for ever", opts.Timeout)
+	}
+
 	// Passings older than the retention have been pruned here, so a window
 	// reaching further back would report every one the server still holds as
 	// one this agent does not.
@@ -166,14 +174,25 @@ func reconcile(ctx context.Context, cfg config.Config, opts reconcileOptions) (r
 	// server is sent: RFC 3339 as the contract's example writes it. The outbox
 	// was asked to the millisecond, so a passing in between was one "the server
 	// has and this agent does not". Found by the verifier on 20 Nov 2026.
+	//
+	// The server first, then the outbox. The agent goes on storing and
+	// sending while this runs, so whichever side is read second can hold
+	// passings the first did not. Read first, the outbox missed a passing
+	// stored and delivered while the server was answering, and the report
+	// called it one the server has and this agent does not: false, and a
+	// failure. Read second, such a passing can only show as one the server
+	// does not have, which was true when it was asked, as it is for any
+	// passing still waiting to be sent. With -resend it is sent again, and the
+	// server absorbs the repeat, because every passing is named by what it
+	// says. Found by the verifier on 21 Nov 2026.
 	since := time.Now().Add(-opts.Window).Truncate(time.Second)
-	mine, err := st.IDsSince(ctx, since)
+	theirs, err := fetchIDs(ctx, noRedirects(opts.Timeout), ask,
+		cfg.Upload.APIKey.Reveal(), cfg.AgentID, since)
 	if err != nil {
 		return res, err
 	}
 
-	theirs, err := fetchIDs(ctx, noRedirects(opts.Timeout), ask,
-		cfg.Upload.APIKey.Reveal(), cfg.AgentID, since)
+	mine, err := st.IDsSince(ctx, since)
 	if err != nil {
 		return res, err
 	}
@@ -227,7 +246,10 @@ type reconcileOptions struct {
 	Force   bool
 }
 
-// difference is the whole idea, in six lines.
+// difference is the whole idea. Each id is listed once: the outbox holds each
+// passing once, and a passing the server holds twice is still one passing it
+// has, which heldTwice reports. An extra one held twice was listed, and
+// counted, twice. Found by the verifier on 21 Nov 2026.
 func difference(mine, theirs []string) (missing, extra []string) {
 	m := make(map[string]bool, len(mine))
 	for _, id := range mine {
@@ -246,6 +268,7 @@ func difference(mine, theirs []string) (missing, extra []string) {
 	for _, id := range theirs {
 		if !m[id] {
 			extra = append(extra, id)
+			m[id] = true // listed now; a second copy is not a second passing
 		}
 	}
 	sort.Strings(missing)

@@ -231,6 +231,12 @@ level = "info"</code></pre>
     No line is lost. Close the program, or use one that does not hold the file, such as
     <code>Get-Content -Tail 20</code> without <code>-Wait</code>.
   </p>
+  <p class="note">
+    <b>A full disk stops the log too.</b> The lines that the agent writes while the disk is full are
+    lost, because there is no space for them. When there is space again, the agent goes on in the
+    same way as above: it writes the next lines to the same file, and one line that gives the
+    reason of the failure, for example that the disk was full.
+  </p>
 </section>
 
 <section>
@@ -488,7 +494,8 @@ alumia-relay-agent.exe service start</code></pre>
   </div>
   <p>
     The service registration contains the path of the file, not a specific copy. So the upgrade is
-    only a replacement of the file. You do not need to install the service again. <b>Windows does
+    only a replacement of the file. You do not need to install the service again, with one
+    exception, below. <b>Windows does
     not let you overwrite the .exe while the service runs.</b> This is a useful safety check, not a
     problem. If the copy fails with a sharing violation, the service did not stop.
   </p>
@@ -497,6 +504,24 @@ alumia-relay-agent.exe service start</code></pre>
     the agent migrates a database that has collected events since March. The agent does not leave
     the database behind without a warning. Events that the server has not accepted at the time of
     the upgrade stay in the queue. The agent sends them when it starts again.
+  </p>
+  <p class="note">
+    <b>Exception: a service installed before 20 November 2026.</b> An agent from before that date
+    did not tell Windows to start the service again after a failure (Step 6, item 6). Only
+    <code>service install</code> gives Windows that instruction, and a replacement of the file does
+    not. So if you installed the service with an older agent, install it again one time: after you
+    copy the new file, and in place of <code>service start</code> above. In an
+    <b>Administrator</b> prompt:
+  </p>
+  <div class="scroll">
+<pre><code>cd C:\Alumia
+alumia-relay-agent.exe service remove
+alumia-relay-agent.exe service install -config alumia.toml
+alumia-relay-agent.exe service start</code></pre>
+  </div>
+  <p>
+    The database and the log stay. If you do not know when the service was installed, install it
+    again: it is safe to do.
   </p>
 </section>
 

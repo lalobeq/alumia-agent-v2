@@ -101,12 +101,13 @@ func logger(cfg config.Config, console io.Writer) (*slog.Logger, io.Closer) {
 }
 
 // rotationRetry is how long the log appends past its size limit after a
-// rotation fails, before rotating is tried again. Not on every line: each try
-// is a rename, and a file held open stays held for minutes, not milliseconds.
+// write fails, before writing the usual way is tried again. Not on every line:
+// each try can be a rename, and a file held open stays held for minutes, not
+// milliseconds.
 const rotationRetry = time.Minute
 
 // keepLogging is the log file: lumberjack's rotation, with somewhere for the
-// lines to go when the rotation fails.
+// lines to go when a write fails.
 //
 // lumberjack closes the file before it renames it, and when the rename fails
 // it has no file open, so every later line fails too until a rename works; slog
@@ -116,16 +117,24 @@ const rotationRetry = time.Minute
 // reached the file.
 //
 // So when a write fails, the line is appended to the file as it is, past its
-// size limit, and rotation is tried again after rotationRetry. Each time this
-// starts and stops is said once, in the log. While it lasts the log is not
+// size limit, and the usual way is tried again after rotationRetry. Each time
+// this starts and stops is said once, in the log. While it lasts the log is not
 // bounded, and grows only as fast as the agent writes to it; losing the lines
 // is the worse trade, because they are the record of the race.
+//
+// Any other failed write, a full disk say, leaves lumberjack's file open at the
+// position its own writes have reached. It is closed before the file is opened
+// to append to: left open, its first write after the retry landed at that old
+// position, over every line appended in the meantime. Closed, it opens the file
+// again on that write, and adds to the end. Found by the verifier on 21 Nov
+// 2026, on a disk that was really full.
 type keepLogging struct {
 	mu       sync.Mutex
 	rotating *lumberjack.Logger
-	fallback *os.File  // open only while rotation is failing
-	retryAt  time.Time // when to try rotating again
-	failing  bool      // whether the failure has been said
+	fallback *os.File  // open only while writing is failing
+	retryAt  time.Time // when to try the usual way again
+	cause    error     // why writing failed; nil while it works
+	said     bool      // whether cause has reached the file
 	now      func() time.Time
 	note     func(w io.Writer, msg string, args ...any)
 }
@@ -136,7 +145,7 @@ func (w *keepLogging) Write(p []byte) (int, error) {
 
 	if w.fallback != nil {
 		if w.now().Before(w.retryAt) {
-			return w.fallback.Write(p)
+			return w.appendLine(p)
 		}
 		// Closed before the retry: on Windows this handle of the agent's own
 		// would be enough to stop the rename.
@@ -146,25 +155,53 @@ func (w *keepLogging) Write(p []byte) (int, error) {
 
 	n, err := w.rotating.Write(p)
 	if err == nil {
-		if w.failing {
-			w.failing = false
-			w.note(w.rotating, "log rotation works again", "file", w.rotating.Filename)
+		if w.cause != nil {
+			w.sayFailed(w.rotating)
+			w.note(w.rotating, "writing the log works again", "file", w.rotating.Filename)
+			w.cause, w.said = nil, false
 		}
 		return n, nil
 	}
 
+	if w.cause == nil {
+		w.cause = err
+	}
+	// Whatever failed; see the type's comment.
+	w.rotating.Close()
 	f, ferr := os.OpenFile(w.rotating.Filename, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
 	if ferr != nil {
-		return 0, err // nowhere at all to write; the original reason is the useful one
+		return n, err // nowhere at all to write; the original reason is the useful one
 	}
 	w.fallback, w.retryAt = f, w.now().Add(rotationRetry)
-	if !w.failing {
-		w.failing = true
-		w.note(f, "log rotation failed; writing on to the same file past its size limit, "+
-			"and trying again once a minute. Another program holding the file open is the usual cause",
-			"file", w.rotating.Filename, "err", err)
+	// Only what lumberjack did not write: a full disk can take part of a line.
+	m, err := w.appendLine(p[n:])
+	return n + m, err
+}
+
+// appendLine writes to the file opened to append to, and says why writing
+// failed with the first line that gets there.
+//
+// After the line rather than before it, because part of the line may be in the
+// file already, and the note would split it. Not until a line has got there,
+// because on a full disk the note was written while nothing fitted, and lost,
+// and nothing in the log then said why lines were missing.
+func (w *keepLogging) appendLine(p []byte) (int, error) {
+	n, err := w.fallback.Write(p)
+	if err == nil {
+		w.sayFailed(w.fallback)
 	}
-	return f.Write(p)
+	return n, err
+}
+
+// sayFailed writes, once, why writing the log failed.
+func (w *keepLogging) sayFailed(to io.Writer) {
+	if w.said {
+		return
+	}
+	w.said = true
+	w.note(to, "writing the log failed; adding to the same file, past its size limit if need be, "+
+		"and trying again once a minute to write it the usual way",
+		"file", w.rotating.Filename, "err", w.cause)
 }
 
 func (w *keepLogging) Close() error {

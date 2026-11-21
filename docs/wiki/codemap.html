@@ -76,9 +76,9 @@
 │   │   ├── eventlog_windows.go <i>the only place a failed start can speak</i>
 │   │   ├── eventlog_other.go  <i>a nil reporter, which is the whole of it</i>
 │   │   ├── main_test.go       <i>every exit path, in process</i>
-│   │   ├── relay_test.go      <i>a passing from socket to web server, what stops it, and a rotation that fails</i>
-│   │   ├── logblock_windows_test.go <i>a rename stopped the venue's way: the file held open</i>
-│   │   ├── logblock_other_test.go   <i>a rename stopped the Mac's way: a folder that cannot be written</i>
+│   │   ├── relay_test.go      <i>a passing from socket to web server, what stops it, and a log write that fails</i>
+│   │   ├── logblock_windows_test.go <i>a rename stopped the venue's way: the file held open; no full disk</i>
+│   │   ├── logblock_other_test.go   <i>a rename stopped the Mac's way, a folder that cannot be written; a full disk, as a file size limit</i>
 │   │   ├── status_test.go     <i>every word, and a page that answers with the disk broken</i>
 │   │   ├── ping_test.go       <i>where the credential goes, and what a failure must not do</i>
 │   │   ├── reconcile_test.go  <i>equal counts that are not agreement</i>

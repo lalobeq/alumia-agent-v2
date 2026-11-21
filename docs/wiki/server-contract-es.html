@@ -336,7 +336,8 @@ footer a { color: var(--ink-2); }
     <code>upload.endpoint</code> y <code>status.endpoint</code> son las URLs que el operador escribe
     en la configuración del agente. Cada solicitud lleva el encabezado
     <code>Authorization: Bearer &lt;clave de API&gt;</code>. Excepción: el aviso de estado lleva la
-    clave solo si su URL tiene el mismo host y el mismo puerto que <code>upload.endpoint</code>.
+    clave solo si su URL tiene el mismo esquema (<code>https</code> o <code>http</code>), el mismo
+    host y el mismo puerto que <code>upload.endpoint</code>.
   </p>
 </section>
 

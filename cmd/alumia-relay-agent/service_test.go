@@ -504,3 +504,39 @@ func TestAServiceThatStartsServesUntilAsked(t *testing.T) {
 	}
 	st.logFile.Close()
 }
+
+// A stop asked for while the service was still preparing: the relay never
+// served, and the Event Log said "relaying" after Windows had asked it to stop.
+// Found by the verifier on 21 Nov 2026. It says nothing about starting, and
+// comes back at once; cmdRunAsService then says stopped.
+func TestAStopDuringStartUpIsNotReportedAsStarted(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "alumia.toml")
+	writeFile(t, path, goodConfig(t)+"\n[log]\nfile = \"relay.log\"\n")
+
+	ids := make(chan uint32, 8)
+	report := func(id uint32, _ string) { ids <- id }
+	var st started
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // before prepare has finished, since it has not begun
+	done := make(chan error, 1)
+	go func() { done <- serviceRelay([]string{"-config", path}, io.Discard, io.Discard, report, &st)(ctx) }()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("a stop during start-up returned %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a relay stopped before it was serving had not returned after 10s")
+	}
+	close(ids)
+	for id := range ids {
+		if id == eventStarted {
+			t.Errorf("the Event Log says started, after the stop was asked for")
+		}
+	}
+	if st.logFile != nil {
+		st.logFile.Close()
+	}
+}

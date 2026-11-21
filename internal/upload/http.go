@@ -124,7 +124,7 @@ func rejectsContent(code int) bool {
 // excerptLimit is how much of what the server said is kept.
 const excerptLimit = 256
 
-// excerpt is what the server said, bounded, with the API key blanked out, and
+// excerpt is what the server said, bounded, with the secrets blanked out, and
 // flattened onto one line.
 //
 // A quarantine reason of "400 Bad Request" tells whoever finds it nothing at
@@ -132,25 +132,54 @@ const excerptLimit = 256
 // it. The bound is because the answer may be a proxy's HTML rather than a
 // sentence; the flattening is because the reason ends up in a log line.
 //
-// The key is blanked because a server or a proxy whose error page repeats the
-// request back repeats the Authorization header with it, and the reason is
-// kept on disk, logged, and shown on the status page, which can be posted to
-// another host. It is read a key's length past the bound and blanked before
-// the cut: cut first, a key that began just inside the bound left its start
-// behind, and the start of a secret is part of it.
-func excerpt(r io.Reader, key string) string {
-	b, err := io.ReadAll(io.LimitReader(r, int64(excerptLimit+len(key))))
+// The secrets are blanked because a server or a proxy whose error page repeats
+// the request back repeats them with it, and the reason is kept on disk,
+// logged, and shown on the status page, which can be posted to another host.
+// They are the ones secretsOf lists. The text is read the longest secret's
+// length past the bound and blanked before the cut: cut first, a secret that
+// began just inside the bound left its start behind, and the start of a secret
+// is part of it.
+func excerpt(r io.Reader, secrets []string) string {
+	longest := 0
+	for _, secret := range secrets {
+		longest = max(longest, len(secret))
+	}
+	b, err := io.ReadAll(io.LimitReader(r, int64(excerptLimit+longest)))
 	if err != nil || len(b) == 0 {
 		return ""
 	}
 	s := string(b)
-	if key != "" {
-		s = strings.ReplaceAll(s, key, "[redacted]")
+	for _, secret := range secrets {
+		if secret != "" {
+			s = strings.ReplaceAll(s, secret, "[redacted]")
+		}
 	}
 	if len(s) > excerptLimit {
 		s = s[:excerptLimit]
 	}
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// secretsOf is what excerpt blanks out: the API key, and the endpoint's query
+// string, which can carry a token. The query both as the request carried it,
+// which is what a repeated request line shows, and decoded, which is what a
+// server that lists the parameters it did not expect shows. Found by the
+// verifier on 21 Nov 2026: only the key was blanked, and a token in the query
+// reached the status page and the health ping.
+//
+// Not the password in the endpoint's user part: the request never carries it,
+// because Go sends it only when no Authorization header is set, and this one
+// always is. Not each parameter's value on its own either: a short one, a
+// version number say, would blank every place that number appears.
+func secretsOf(key string, endpoint *url.URL) []string {
+	secrets := []string{key}
+	if q := endpoint.RawQuery; q != "" {
+		secrets = append(secrets, q)
+		if decoded, err := url.QueryUnescape(q); err == nil && decoded != q {
+			secrets = append(secrets, decoded)
+		}
+	}
+	return secrets
 }
 
 // HTTPConfig is what the sender needs. main maps config.Upload onto it, which
@@ -166,9 +195,10 @@ type HTTPConfig struct {
 
 // HTTPSender posts payloads to the server.
 type HTTPSender struct {
-	cfg    HTTPConfig
-	client *http.Client
-	log    *slog.Logger
+	cfg     HTTPConfig
+	secrets []string // what excerpt blanks out; see secretsOf
+	client  *http.Client
+	log     *slog.Logger
 
 	// sleep is how pause waits: for d, or until ctx ends, whichever is first.
 	// It is a field so a test can record the waits instead of timing them.
@@ -210,8 +240,9 @@ func NewHTTPSender(cfg HTTPConfig, log *slog.Logger) (*HTTPSender, error) {
 		log = slog.Default()
 	}
 	return &HTTPSender{
-		sleep: sleepUntil,
-		cfg:   cfg,
+		sleep:   sleepUntil,
+		cfg:     cfg,
+		secrets: secretsOf(cfg.APIKey, u),
 		client: &http.Client{
 			// A timeout per attempt rather than one shared across all of them,
 			// or the first slow attempt eats the whole budget and the retries
@@ -322,7 +353,7 @@ func (h *HTTPSender) attempt(ctx context.Context, body []byte) error {
 		return fmt.Errorf("%w: %s, pointing to %s; redirects are not followed, so set "+
 			"upload.endpoint to where the server is", ErrMisconfigured, resp.Status, redirectTarget(resp))
 	case rejectsContent(resp.StatusCode):
-		if d := excerpt(resp.Body, h.cfg.APIKey); d != "" {
+		if d := excerpt(resp.Body, h.secrets); d != "" {
 			return fmt.Errorf("%w: %s: %s", ErrRejected, resp.Status, d)
 		}
 		return fmt.Errorf("%w: %s", ErrRejected, resp.Status)

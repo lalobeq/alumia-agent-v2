@@ -69,9 +69,12 @@
 <section>
   <h2>What it does today</h2>
   <p>
-    Two subcommands. Both load the file named by <code>-config</code>, print it back with the API
-    key redacted, and validate it. <code>run</code> then assembles the relay and serves until a
-    signal.
+    Four subcommands: <code>run</code>, <code>validate</code>, <code>reconcile</code> and
+    <code>service</code>. <code>run</code> and <code>validate</code> load the file named by
+    <code>-config</code>, print it back with the API key redacted, and validate it.
+    <code>run</code> then assembles the relay and serves until a signal, or, started by Windows,
+    until the Service Control Manager stops it. <code>reconcile</code> and <code>service</code>
+    have sections of their own below.
   </p>
 
   <div class="api">
@@ -114,32 +117,33 @@
   <div class="api">
     <span class="sig">func <b>cmdRun</b>(ctx context.Context, args []string, stdout, stderr io.Writer) int</span>
     <span class="sig">func <b>cmdValidate</b>(args []string, stdout, stderr io.Writer) int</span>
-    <p class="role">The two verbs, repeating each other's opening on purpose. They are about to
-      diverge &mdash; <code>run</code> acquires signal handling, a listener, a store and an
-      uploader, <code>validate</code> acquires none of them &mdash; and eight duplicated lines are
-      cheaper than a helper shaped around a similarity that expires in part&nbsp;11.</p>
+    <p class="role">The two verbs, repeating each other's opening on purpose: load, print the dump,
+      validate. <code>run</code>'s opening is in <code>prepare</code>, which goes on to open the
+      log, the outbox, the listener and the uploader; <code>validate</code> stops there. A few
+      duplicated lines are cheaper than a helper shaped around a similarity that ends after
+      three of them.</p>
     <p class="role"><code>run</code> refuses to start on an invalid configuration. That is not a
       contradiction of "validation is strict, runtime is lenient": startup <em>is</em> validation
       time, because someone is standing there who can fix the file.</p>
-    <p class="role">Once the configuration is good, <code>cmdRun</code> blocks on
-      <code>&lt;-ctx.Done()</code> and exits 0 when it returns &mdash; a stop that was asked for is
-      not a failure. There is nothing to shut down yet, which is exactly why this was the cheap
-      moment to put the wait in place: later parts start their work inside a wait that already
-      exists rather than rearranging one that does not.</p>
+    <p class="role">Once the configuration is good, <code>cmdRun</code> runs the relay until
+      <code>ctx</code> ends, and exits 0 when it has stopped cleanly &mdash; a stop that was asked
+      for is not a failure. A relay that reports an error on the way out, closing the outbox say,
+      exits 1 with the error on stderr. Started by the Service Control Manager, it hands over to
+      <code>cmdRunAsService</code> instead; see the service section.</p>
   </div>
 
   <h3>Streams and exit codes</h3>
   <p>
-    stdout carries the redacted dump; stderr carries problems, and usage when usage is an error.
-    So <code>validate -config x &gt; seen.txt</code> captures what the agent would actually use
-    while the faults still appear on the terminal.
+    stdout carries the redacted dump; stderr carries problems, usage when usage is an error, and,
+    for <code>run</code>, the log. So <code>validate -config x &gt; seen.txt</code> captures what
+    the agent would actually use while the faults still appear on the terminal.
   </p>
   <div class="scroll">
   <table>
     <thead><tr><th>Situation</th><th>Exit</th><th>stdout</th><th>stderr</th></tr></thead>
     <tbody>
       <tr><td>valid config, <code>validate</code></td><td class="nowrap">0</td><td>the dump, then <code>&hellip; is valid.</code></td><td>empty</td></tr>
-      <tr><td>valid config, <code>run</code></td><td class="nowrap">0 <i>on signal</i></td><td>the dump, then a waiting line, then <code>stopping.</code></td><td>empty</td></tr>
+      <tr><td>valid config, <code>run</code></td><td class="nowrap">0 <i>on signal</i></td><td>the dump, then <code>relaying. listening on &hellip;</code>, then <code>stopped.</code></td><td>the log, which also goes to <code>log.file</code> if one is set</td></tr>
       <tr><td>config with faults</td><td class="nowrap">1</td><td>the dump</td><td>the count, then one problem per line</td></tr>
       <tr><td>file missing or unreadable</td><td class="nowrap">1</td><td>empty</td><td>the error, naming the absolute path tried</td></tr>
       <tr><td>no <code>-config</code></td><td class="nowrap">1</td><td>empty</td><td>which flag is missing, and that there is no default</td></tr>
@@ -180,7 +184,17 @@
     <code>Execute</code>, and have not run. Each
     fix was then broken on purpose, 38 ways, and a test caught every one, on the Mac. The Windows-only code could not be broken that way: the
     restart settings, the exit codes and the handle closed before a retried rename are checked
-    only by CI on Windows. Coverage of the package is 85.1%.
+    only by CI on Windows.
+  </p>
+  <p>
+    <b>From the verifier's second run, 21&nbsp;Nov&nbsp;2026.</b> Five new test functions and a new
+    case in <code>TestDifference</code>: a passing stored while the server is asked, a zero
+    timeout, a stop during start-up, and two for a full disk under the log. Four of the functions,
+    and the new case, were seen failing against the code as it was. The fifth, a full disk that
+    lets no line through before the retry, was added while breaking the log fix, because no other
+    test caught that break. The log fix was broken three ways and a test caught each. The two
+    full-disk tests stand a limit on file size in for the disk, which Windows does not have, so
+    they skip there. Coverage of the package is 85.9%.
   </p>
   <div class="callout trap">
     <span class="label">What this package still lacks</span>
@@ -194,6 +208,15 @@
           LocalSystem, through <code>log.file</code> (possible work).</li>
       <li><code>reconcile</code> opens the outbox for writing, and could migrate a live one if the
           store's layout changed (possible work).</li>
+      <li>When a full disk lets <code>lumberjack</code> write part of a line, only the rest is
+          appended. No test reaches that: the limit that stands in for the disk refuses the rest
+          too, so the code is right by reading, not by test.</li>
+      <li>A start-up failure is reported to Windows as exit code 1 of its own, and Windows' System
+          log shows that as &ldquo;Incorrect function&rdquo;. Reasoned from the service library,
+          not seen; the Event Log entry, id&nbsp;1, has the real reason (possible work).</li>
+      <li>A stop and a start-up failure in the same instant are told apart at random, so a service
+          somebody has just stopped can exit 1 and be started again. Reasoned, not seen, and
+          narrow (possible work).</li>
       <li>Restarts after a failure at start rely on Windows counting a service that reported itself
           running and then stopped with exit code 1 as a failure. The CI step that holds the port
           checks exactly that, and passed on 20&nbsp;Nov&nbsp;2026. A process that exits before it
@@ -458,8 +481,11 @@ upload.Wake(wake)</code></pre>
       hands it <code>serviceRelay</code>: <code>prepare</code> and <code>relay.Run</code> again,
       inside the service. When <code>prepare</code> fails, <code>serviceRelay</code> returns
       <code>errStartFailed</code>, so the id&nbsp;1 entry already written is not followed by an
-      id&nbsp;4 for the same failure. <code>serviceRelay</code> needs no Windows, and two tests
-      run it on any system.</p>
+      id&nbsp;4 for the same failure. A stop asked for while <code>prepare</code> ran writes no
+      started entry: the relay never serves, and <code>relay.Run</code> runs only to close what
+      <code>prepare</code> opened, and returns at once. Until 21&nbsp;Nov&nbsp;2026 it wrote
+      id&nbsp;2, &ldquo;relaying&rdquo;, after the stop had been asked for; the verifier found it.
+      <code>serviceRelay</code> needs no Windows, and three tests run it on any system.</p>
   </div>
 
   <p class="note">
@@ -548,11 +574,12 @@ upload.Wake(wake)</code></pre>
       gets it too if there is one.</p>
   </div>
   <div class="api">
-    <span class="sig">type <b>keepLogging</b> struct{ /* rotating *lumberjack.Logger, the file appended to while rotation fails, when to try again */ }</span>
+    <span class="sig">type <b>keepLogging</b> struct{ /* rotating *lumberjack.Logger, the file appended to while writing fails, when to try again, why it failed, whether that was said */ }</span>
     <span class="sig">func (w *keepLogging) <b>Write</b>(p []byte) (int, error)</span>
     <span class="sig">const <b>rotationRetry</b> = time.Minute</span>
     <p class="role">The log file: <code>lumberjack</code>'s rotation, with somewhere for the lines
-      to go when the rotation fails. Added 20&nbsp;Nov&nbsp;2026; see the rotation trap below.</p>
+      to go when a write fails. Added 20&nbsp;Nov&nbsp;2026, changed 21&nbsp;Nov; see the rotation
+      trap below.</p>
   </div>
   <p>
     Both rather than either: a person in a terminal wants to watch it happening <em>and</em> wants
@@ -626,11 +653,24 @@ upload.Wake(wake)</code></pre>
     </p>
     <p>
       <code>keepLogging</code> is the part that is ours. When a write fails it appends the line to
-      the file as it is, past its size limit, and tries rotating again after a minute, closing its
-      own handle first, since on Windows that handle alone would stop the rename. It writes one
-      line when rotation fails and one when it works again, in the log's own format. While it
-      lasts the log is not bounded, and grows only as fast as the agent writes; losing the lines is
-      the worse trade, because they are the record of the race.
+      the file as it is, past its size limit, and tries the usual way again after a minute,
+      closing its own handle first, since on Windows that handle alone would stop the rename. It
+      writes one line saying why writing failed, with the first line that reaches the file, and
+      one when it works again, in the log's own format. While it lasts the log is not bounded, and
+      grows only as fast as the agent writes; losing the lines is the worse trade, because they
+      are the record of the race.
+    </p>
+    <p>
+      <b>A full disk, found by the verifier on 21&nbsp;Nov&nbsp;2026.</b> A rename that fails
+      leaves <code>lumberjack</code> with no file open; any other failed write, a full disk say,
+      leaves its file open at the position its own writes had reached. The lines that came next
+      were appended through a second handle, and after the retry <code>lumberjack</code> wrote at
+      its old position, over all of them: every line written after space was freed was lost. The
+      note saying why was lost too, because it was written while nothing fitted. Now
+      <code>lumberjack</code>'s file is closed whatever failed, so its next write opens the file
+      again and adds to the end; only the part of the line it did not write is appended; and the
+      note waits for a line that gets through, or, if none does before the retry, is written when
+      writing works again. Lines written while the disk is still full are lost, as they must be.
     </p>
   </div>
 
@@ -723,6 +763,24 @@ upload.Wake(wake)</code></pre>
     sent. No redirect is followed, for the uploader's reason (see the health ping), and an error
     never quotes the URL, which can carry a token in its query.
   </p>
+  <div class="callout trap">
+    <span class="label">Trap &middot; three more the verifier found, 21 Nov 2026</span>
+    <ul class="plain">
+      <li><b>A passing the agent stored while the server was answering read as extra.</b> The agent
+          goes on storing and sending while <code>reconcile</code> runs, and the outbox was read
+          first: a passing stored and delivered in between was held by both sides, reported as one
+          &ldquo;the server has and this agent does not&rdquo;, and the run exited 1. The server is
+          asked first now. Such a passing can then only show as one the server does not have,
+          which was true when it was asked, as it is for any passing still waiting to be sent; with
+          <code>-resend</code> it is sent again, and the server absorbs the repeat.</li>
+      <li><b><code>-timeout 0</code> waited for ever.</b> A timeout of zero is no timeout at all to
+          Go's HTTP client, so a server that took the request and never answered kept the command
+          waiting. A timeout of zero or less is refused, as the uploader's sender refuses one.</li>
+      <li><b>An extra passing held twice was listed, and counted, twice.</b>
+          <code>difference</code> now lists each id once; <code>heldTwice</code> reports the second
+          copy.</li>
+    </ul>
+  </div>
   <div class="callout trap">
     <span class="label">Trap &middot; four wrong answers the verifier found, 20 Nov 2026</span>
     <ul class="plain">

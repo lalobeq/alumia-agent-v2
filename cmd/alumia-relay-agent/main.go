@@ -324,6 +324,15 @@ func serviceRelay(args []string, stdout, stderr io.Writer, report eventReporter,
 		}
 		st.log, st.logFile = log, logFile
 
+		// A stop asked for while prepare ran: the relay never serves, and a
+		// started entry would come after the request to stop. Run still runs,
+		// to close what prepare opened, and returns at once. Found by the
+		// verifier on 21 Nov 2026.
+		if ctx.Err() != nil {
+			log.Info("stopped by the Service Control Manager before it was serving", "service", serviceName)
+			return r.Run(ctx)
+		}
+
 		log.Info("started by the Service Control Manager", "service", serviceName)
 		if report != nil {
 			// A started entry is not decoration. Without it, an Event Log
