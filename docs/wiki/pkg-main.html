@@ -194,9 +194,11 @@
           LocalSystem, through <code>log.file</code> (possible work).</li>
       <li><code>reconcile</code> opens the outbox for writing, and could migrate a live one if the
           store's layout changed (possible work).</li>
-      <li>Restarts after a failure at start assume Windows counts a process that exits before it
-          connects to the Service Control Manager as a failure. The CI step that holds the port
-          checks exactly that <span class="tag planned">not yet run: needs a push</span>.</li>
+      <li>Restarts after a failure at start rely on Windows counting a service that reported itself
+          running and then stopped with exit code 1 as a failure. The CI step that holds the port
+          checks exactly that <span class="tag planned">not yet run: needs a push</span>. A process
+          that exits before it has connected is not restarted; CI showed that on
+          20&nbsp;Nov&nbsp;2026.</li>
     </ul>
   </div>
 </section>
@@ -412,8 +414,37 @@ upload.Wake(wake)</code></pre>
       <code>Execute</code> directly, and the CI service job asks Windows for the restart settings,
       checks that a stopped service stays stopped, and makes the agent fail at start by holding its
       port, then waits for Windows to start it again and for it to come up once the port is free.
-      <span class="tag planned">not yet run: needs a push</span>
+      The first three passed on Windows on 20&nbsp;Nov&nbsp;2026, with the two tests.
     </p>
+    <p>
+      <b>The held port did not.</b> The agent then read its config and assembled the relay before
+      connecting to the Service Control Manager, so a failed start was a process that exited
+      before it had connected. Windows reported &ldquo;The service did not respond to the start or
+      control request in a timely fashion&rdquo;, wrote one failed start, and did not try again in
+      the next 53 seconds: it treats that as a start that never answered, not as a failure to
+      restart after. So the case the restarts were for, a cable not yet in at boot, was the one
+      they did not cover. Now the agent connects first, reports itself running, and prepares
+      inside the service; a failure there is a service that stopped with exit code 1, which is
+      what the restart settings act on <span class="tag planned">not yet run: needs a push</span>.
+      The cost is that <code>service start</code> reports success for a start that then fails a
+      moment later; the Event Log has the reason, as id&nbsp;1, and <code>service status</code>
+      shows it stopped.
+    </p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func <b>prepare</b>(args []string, stdout, stderr io.Writer, report eventReporter) (r *relay, log *slog.Logger, logFile io.Closer, code int)</span>
+    <span class="sig">func <b>cmdRunAsService</b>(ctx context.Context, args []string, stdout, stderr io.Writer) int</span>
+    <span class="sig">func <b>serviceRelay</b>(args []string, stdout, stderr io.Writer, report eventReporter, st *started) func(context.Context) error</span>
+    <p class="role"><code>prepare</code> is everything that can fail before a passing arrives:
+      load, validate, open the log, write the dump to it, assemble. The foreground
+      <code>run</code> calls it and then <code>relay.Run</code>. A service calls
+      <code>cmdRunAsService</code>, which connects to Windows through <code>runService</code> and
+      hands it <code>serviceRelay</code>: <code>prepare</code> and <code>relay.Run</code> again,
+      inside the service. When <code>prepare</code> fails, <code>serviceRelay</code> returns
+      <code>errStartFailed</code>, so the id&nbsp;1 entry already written is not followed by an
+      id&nbsp;4 for the same failure. <code>serviceRelay</code> needs no Windows, and two tests
+      run it on any system.</p>
   </div>
 
   <p class="note">
@@ -942,6 +973,12 @@ upload.Wake(wake)</code></pre>
   </p>
 
   <h3>Startup order</h3>
+  <p>
+    Started by Windows, the agent first connects to the Service Control Manager and reports
+    itself running, and does the steps below inside the service, in <code>serviceRelay</code>.
+    Started by a person, it does them straight away. Both run the same <code>prepare</code> and
+    <code>relay.Run</code>.
+  </p>
   <ol class="steps">
     <li><b>Parse the command line.</b> An unknown verb or a missing <code>-config</code> is a usage
         error, not a crash.</li>
@@ -952,7 +989,8 @@ upload.Wake(wake)</code></pre>
         <code>msg=config</code>. Until 20 Nov 2026 this step did not exist and the dump went only
         to stdout, which a Windows service does not have.</li>
     <li><b>Assemble.</b> The reply name, then the outbox, then the sender, and the sockets last.
-        Everything that can fail, fails before a port is held.</li>
+        Everything that can fail, fails before a port is held. A failure here is written to the
+        log file as well as to stderr and the Event Log.</li>
     <li><b>Run.</b> The acceptor, the drain loop and the pruner, until a signal.</li>
     <li><b>Shut down</b> in the reverse order: stop accepting, wait for every connection in flight,
         then close the outbox.</li>
@@ -966,10 +1004,13 @@ upload.Wake(wake)</code></pre>
   <div class="callout trap">
     <span class="label">Trap · signals are not portable</span>
     <p>
-      <code>syscall.SIGTERM</code> compiles on Windows and is never delivered there, so the
-      portability problem reports itself as nothing at all. Both are registered;
-      <code>os.Interrupt</code> is the one Windows actually sends. The Windows half of stopping is
-      the service control handler in Phase&nbsp;7.
+      Both <code>os.Interrupt</code> and <code>syscall.SIGTERM</code> are registered, and both
+      arrive on Windows: Go delivers Ctrl+C as <code>os.Interrupt</code>, and the console window
+      closing, the user logging off and the machine shutting down as SIGTERM. This trap said until
+      20&nbsp;Nov&nbsp;2026 that SIGTERM is never delivered there, which the verifier showed was
+      wrong. A service is stopped by the service control handler, not by a signal; what the
+      handler being installed does to a service when somebody logs off is on the possible work
+      list.
     </p>
     <p>
       What has been demonstrated: a real process, sent a real <code>SIGINT</code> and a real

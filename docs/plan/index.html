@@ -1486,6 +1486,17 @@
         automatic start was considered and left out: the restarts already cover a network that
         comes up late, and a delay would hold back every start, including the ones that work.
       </p>
+      <p>
+        <b>Amended the same day, after CI on Windows.</b> The restarts did not cover a failure at
+        start. The agent prepared, config to sockets, before it connected to the Service Control
+        Manager, so a port it could not bind made it exit before connecting; Windows called that a
+        start that never answered and did not try again. The author chose to connect first and
+        prepare inside the service, so the same failure is a service that stopped with exit code 1.
+        Retrying the failing step inside the agent was the other way, and was turned down: it
+        means a service reporting itself running while it cannot listen, and a retry loop of our
+        own. The cost of the choice is that <code>service start</code> reports success for a start
+        that fails a moment later; the Event Log says why.
+      </p>
       <span class="stamp">20 Nov 2026</span>
     </div>
 
@@ -3695,6 +3706,25 @@
           in a service, limits on the status page server, the folders a service reads from, and a
           read-only outbox for <code>reconcile</code>. The setup page no longer offers
           <code>setx /M</code> for the key.
+        </td>
+      </tr>
+      <tr>
+        <td>20 Nov 2026</td>
+        <td>
+          Pushed the three parts. On Windows, the restart settings, a stopped service staying
+          stopped, both rotation tests with the file held open, and both <code>Execute</code> tests
+          passed. The held-port step failed: Windows wrote one failed start, &ldquo;did not respond
+          to the start or control request in a timely fashion&rdquo;, and did not restart the
+          service in 53 seconds, because the agent exited before it had connected to the Service
+          Control Manager. Asked the author, who chose to connect first and prepare inside the
+          service (see Decisions). <code>cmdRun</code>'s start-up became <code>prepare</code>,
+          shared by the foreground run and the service; <code>serviceRelay</code> is the service's
+          part, and two tests run it off Windows: a taken port and an invalid config each give one
+          id&nbsp;1 entry and <code>errStartFailed</code>, and a good config says started and serves
+          until asked. Each of five breaks to the new code was caught, after one test case was
+          added for the invalid config, whose Event Log entry no test had covered. A start-up
+          failure now also goes to the log file. The signals trap on the main page still said
+          SIGTERM never arrives on Windows; corrected.
         </td>
       </tr>
     </tbody>

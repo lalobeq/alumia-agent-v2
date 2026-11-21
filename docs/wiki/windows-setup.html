@@ -543,8 +543,11 @@ alumia-relay-agent.exe service remove</code></pre>
         <td>Look in the Event Log, source <code>AlumiaRelayAgent</code>, event id&nbsp;1. This one
             entry contains the full reason. The cause is nearly always one of these: the config
             path, a port that is already in use, or an address on a network that is not connected
-            yet. Windows tries again after 5 seconds, then 30, then every 2 minutes, with one more
-            entry each time. Fix the cause, and the service starts by itself at the next try.</td>
+            yet. <code>service start</code> says the service started even then, because the agent
+            reports itself running before it reads its configuration; <code>service status</code>
+            shows it stopped a moment later. Windows tries again after 5 seconds, then 30, then
+            every 2 minutes, with one more entry each time. Fix the cause, and the service starts by
+            itself at the next try.</td>
       </tr>
       <tr>
         <td class="k">"upload.api_key is required" from a service that works in the foreground</td>

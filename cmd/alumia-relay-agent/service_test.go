@@ -3,11 +3,15 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lalobeq/alumia-agent-v2/internal/config"
 )
@@ -403,4 +407,100 @@ func TestInstallRefusesAKeyOnlyTheInstallerHas(t *testing.T) {
 	if strings.Contains(out+errs, key) {
 		t.Errorf("the refusal shows the key")
 	}
+}
+
+// A service prepares inside the service, after it has connected to Windows,
+// so that a failure to start is a service that stopped with exit code 1, which
+// Windows restarts. Prepared before connecting, as it was until CI on Windows
+// showed it on 20 Nov 2026, the same failure was a start that never answered,
+// and Windows did not restart it. serviceRelay is that inside part, and needs
+// no Windows to run.
+func TestAServiceThatCannotStartSaysSoOnceAndFails(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "alumia.toml")
+	writeFile(t, path, fmt.Sprintf(`agent_id = "venue-oslo-01"
+
+[[source]]
+name = "start-finish"
+listen = %q
+
+[status]
+listen = ""
+
+[upload]
+endpoint = "https://api.alumia.example/v1/passings"
+api_key = "sk-PRETEND"
+
+[log]
+file = "relay.log"
+`, taken.Addr().String()))
+
+	var rec recorder
+	var st started
+	err = serviceRelay([]string{"-config", path}, io.Discard, io.Discard, rec.report, &st)(context.Background())
+	if !errors.Is(err, errStartFailed) {
+		t.Fatalf("serviceRelay = %v, want errStartFailed", err)
+	}
+	if len(rec.ids) != 1 || rec.ids[0] != eventStartFailed {
+		t.Errorf("Event Log entries %v, want one id %d", rec.ids, eventStartFailed)
+	}
+	if st.log != nil || st.logFile != nil {
+		t.Errorf("a relay that never started handed back a log to use")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "relay.log")); !strings.Contains(string(b), "could not start") {
+		t.Errorf("the log file does not say why it could not start:\n%s", b)
+	}
+
+	// A configuration that does not validate fails the same way, with its
+	// problems in the one entry.
+	invalid := filepath.Join(dir, "invalid.toml")
+	writeFile(t, invalid, strings.Replace(goodConfig(t), `agent_id = "venue-oslo-01"`, "", 1))
+	rec = recorder{}
+	err = serviceRelay([]string{"-config", invalid}, io.Discard, io.Discard, rec.report, &st)(context.Background())
+	if !errors.Is(err, errStartFailed) {
+		t.Fatalf("serviceRelay on an invalid config = %v, want errStartFailed", err)
+	}
+	if len(rec.ids) != 1 || rec.ids[0] != eventStartFailed || !strings.Contains(rec.msgs[0], "agent_id") {
+		t.Errorf("Event Log entries %v %q, want one id %d naming agent_id", rec.ids, rec.msgs, eventStartFailed)
+	}
+}
+
+// And with a configuration that works, it says started, serves until the
+// context ends, and hands back the log it opened for the stop to be logged to.
+func TestAServiceThatStartsServesUntilAsked(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "alumia.toml")
+	writeFile(t, path, goodConfig(t)+"\n[log]\nfile = \"relay.log\"\n")
+
+	ids := make(chan uint32, 8)
+	report := func(id uint32, _ string) { ids <- id }
+	var st started
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serviceRelay([]string{"-config", path}, io.Discard, io.Discard, report, &st)(ctx) }()
+
+	select {
+	case id := <-ids:
+		if id != eventStarted {
+			t.Fatalf("first Event Log entry is id %d, want %d", id, eventStarted)
+		}
+	case err := <-done:
+		t.Fatalf("returned before starting: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("no started entry")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("an asked-for stop returned %v", err)
+	}
+	if st.log == nil || st.logFile == nil {
+		t.Fatalf("the log it opened was not handed back")
+	}
+	st.logFile.Close()
 }

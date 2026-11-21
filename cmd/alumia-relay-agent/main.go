@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
@@ -147,29 +148,50 @@ func cmdValidate(args []string, stdout, stderr io.Writer) int {
 // uploader, and validate acquires none of them — and eight duplicated lines
 // are cheaper to read than a helper shaped around a similarity that is
 // temporary.
+//
+// Started by a person it prepares and serves until a signal. Started by
+// Windows it connects to the Service Control Manager first, and prepares
+// inside the service; see cmdRunAsService for why the order differs.
 func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	// First, before anything that can fail.
-	//
-	// Started by Windows there is no console, no log file yet and no status
-	// page, so a failure between here and the moment the relay is serving has
-	// exactly one place to go. Deciding that late would mean the earliest
-	// failures — the ones hardest to diagnose — were the ones with nowhere to
-	// be reported.
-	asService := runningAsService()
-	var report eventReporter
-	if asService {
-		var closeLog func()
-		report, closeLog = eventLogReporter(serviceName)
-		defer closeLog()
+	if runningAsService() {
+		return cmdRunAsService(ctx, args, stdout, stderr)
 	}
 
+	r, _, logFile, code := prepare(args, stdout, stderr, nil)
+	if r == nil {
+		return code
+	}
+	defer logFile.Close()
+
+	// Run is the program. It serves until something cancels ctx and then shuts
+	// down in the reverse of the order things were started; see relay.Run for
+	// why the order matters and why there is no final flush.
+	if err := r.Run(ctx); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+
+	// A stop that was asked for is not a failure.
+	fmt.Fprintln(stdout, "stopped.")
+	return 0
+}
+
+// prepare reads the configuration, checks it, opens the log and assembles the
+// relay: everything that can fail, before a socket is held or a passing
+// arrives. A relay that starts halfway is worse than one that refuses and says
+// why.
+//
+// On a failure it has already said why, on stderr and to the Event Log when
+// there is one, and r is nil; code is the exit code. On -h, r is nil and code
+// is 0.
+func prepare(args []string, stdout, stderr io.Writer, report eventReporter) (r *relay, log *slog.Logger, logFile io.Closer, code int) {
 	cfg, path, err := loadConfig("run", args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		fmt.Fprint(stdout, usage)
-		return 0
+		return nil, nil, nil, 0
 	case err != nil:
-		return startupFailure(stderr, report, "%v", err)
+		return nil, nil, nil, startupFailure(stderr, report, "%v", err)
 	}
 
 	fmt.Fprint(stdout, cfg.Redacted())
@@ -185,11 +207,10 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			// needs the whole answer in it.
 			report(eventStartFailed, fmt.Sprintf("%s is not valid: %v", path, err))
 		}
-		return 1
+		return nil, nil, nil, 1
 	}
 
-	log, logFile := logger(cfg, stderr)
-	defer logFile.Close()
+	log, logFile = logger(cfg, stderr)
 
 	// The dump again, into the log, now that there is one. The copy on stdout
 	// above is for a person at a console; a service has no console, and until
@@ -200,31 +221,109 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		log.Info("config", "line", line)
 	}
 
-	// Everything that can fail, fails here — before a socket is held or a
-	// passing arrives. A relay that starts halfway is worse than one that
-	// refuses and says why.
-	r, err := assemble(cfg, log)
+	r, err = assemble(cfg, log)
 	if err != nil {
-		return startupFailure(stderr, report, "%s: %v", path, err)
+		// In the log as well, now that there is one: a service restarted
+		// every two minutes leaves the reason beside the dump that explains it.
+		log.Error("could not start", "err", err)
+		logFile.Close()
+		return nil, nil, nil, startupFailure(stderr, report, "%s: %v", path, err)
 	}
 
 	fmt.Fprintf(stdout, "\nrelaying. listening on %s\n", strings.Join(r.Addrs(), ", "))
+	return r, log, logFile, 0
+}
 
-	// Run is the program. It serves until something cancels ctx and then shuts
-	// down in the reverse of the order things were started; see relay.Run for
-	// why the order matters and why there is no final flush.
-	//
-	// Who does the cancelling is the only thing the service changes. Started by
-	// a person, it is a signal; started by Windows, it is the Service Control
-	// Manager, and runService owns the context instead — which is why the
-	// signal context above is ignored in that branch rather than combined with
-	// it. Two things able to stop the relay would be two things able to stop it
-	// halfway.
-	//
-	// This is the decision from 25 Aug arriving: the service verbs drive the
-	// same code path as run, the lifecycle owner changes, the program does not.
-	serve := r.Run
-	if asService {
+// errStartFailed is what the service's relay returns when prepare failed. The
+// reason has already been reported, as event id 1, so the caller must not
+// report it again as a service that stopped by itself.
+var errStartFailed = errors.New("the agent could not start; the reason is in the Event Log, id 1")
+
+// cmdRunAsService connects to the Service Control Manager first, and prepares
+// the relay inside the service, after.
+//
+// The other order was the first one, and CI on Windows showed what it cost on
+// 20 Nov 2026. A service that failed while preparing, its listen port taken,
+// exited before it had connected; Windows called that a start that never
+// answered, and did not apply the restarts install sets. That is the race-day
+// case they are for: a timing PC that boots before its network cable is in
+// cannot bind an address on that network. Prepared inside the service, the
+// same failure is a service that stopped with exit code 1, which Windows
+// counts as a failure and restarts.
+//
+// Who does the cancelling is the other thing the service changes. Started by
+// a person, it is a signal; started by Windows, it is the Service Control
+// Manager, and runService owns the context instead — which is why the signal
+// context is ignored here rather than combined with it. Two things able to
+// stop the relay would be two things able to stop it halfway.
+func cmdRunAsService(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	// First, before anything that can fail. A service has no console, no log
+	// file yet and no status page, so a failure before the relay is serving
+	// has exactly one place to go.
+	report, closeLog := eventLogReporter(serviceName)
+	defer closeLog()
+
+	var st started
+	asked, err := runService(ctx, serviceName, serviceRelay(args, stdout, stderr, report, &st))
+	if st.logFile != nil {
+		defer st.logFile.Close()
+	}
+	logError := func(msg string, err error) {
+		if st.log != nil {
+			st.log.Error(msg, "err", err)
+		}
+	}
+
+	switch {
+	case errors.Is(err, errStartFailed):
+		// Said already, as id 1, and Windows starts it again: the exit code
+		// was not zero.
+		return 1
+	case !asked:
+		// Windows did not ask, so it is a failure, and Windows starts it
+		// again after a few seconds, as install set it to.
+		if report != nil {
+			report(eventDiedAlone, fmt.Sprintf("the service stopped by itself: %v", err))
+		}
+		logError("the service stopped by itself", err)
+		return 1
+	case err != nil:
+		// Asked for, and something went wrong on the way out. Not id 4:
+		// the stop is what was asked for. The error is in the entry so
+		// that it is not only in a log file nobody opens.
+		if report != nil {
+			report(eventStopped, fmt.Sprintf("stopped, and stopping reported: %v", err))
+		}
+		logError("stopping reported an error", err)
+		return 1
+	}
+	if report != nil {
+		report(eventStopped, "stopped")
+	}
+	return 0
+}
+
+// started is what the service's relay opened, for cmdRunAsService to log to
+// and close once the service has stopped.
+type started struct {
+	log     *slog.Logger
+	logFile io.Closer
+}
+
+// serviceRelay is the relay as the service runs it: prepare, then serve until
+// the Service Control Manager cancels ctx. It returns errStartFailed when
+// prepare failed, which has said why already.
+//
+// The service verbs drive the same code as run, the decision from 25 Aug:
+// prepare and relay.Run, in both. Only the order around them differs.
+func serviceRelay(args []string, stdout, stderr io.Writer, report eventReporter, st *started) func(context.Context) error {
+	return func(ctx context.Context) error {
+		r, log, logFile, _ := prepare(args, stdout, stderr, report)
+		if r == nil {
+			return errStartFailed
+		}
+		st.log, st.logFile = log, logFile
+
 		log.Info("started by the Service Control Manager", "service", serviceName)
 		if report != nil {
 			// A started entry is not decoration. Without it, an Event Log
@@ -234,41 +333,8 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			report(eventStarted, fmt.Sprintf("relaying, listening on %s",
 				strings.Join(r.Addrs(), ", ")))
 		}
-
-		asked, err := runService(ctx, serviceName, serve)
-		switch {
-		case !asked:
-			// Windows did not ask, so it is a failure, and Windows starts it
-			// again after a few seconds, as install set it to.
-			if report != nil {
-				report(eventDiedAlone, fmt.Sprintf("the service stopped by itself: %v", err))
-			}
-			log.Error("the service stopped by itself", "err", err)
-			return 1
-		case err != nil:
-			// Asked for, and something went wrong on the way out. Not id 4:
-			// the stop is what was asked for. The error is in the entry so
-			// that it is not only in a log file nobody opens.
-			if report != nil {
-				report(eventStopped, fmt.Sprintf("stopped, and stopping reported: %v", err))
-			}
-			log.Error("stopping reported an error", "err", err)
-			return 1
-		}
-		if report != nil {
-			report(eventStopped, "stopped")
-		}
-		return 0
+		return r.Run(ctx)
 	}
-
-	if err := serve(ctx); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-
-	// A stop that was asked for is not a failure.
-	fmt.Fprintln(stdout, "stopped.")
-	return 0
 }
 
 // reportProblems writes the count and then the problems themselves. The count
