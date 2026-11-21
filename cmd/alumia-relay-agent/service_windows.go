@@ -4,8 +4,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/windows/svc"
@@ -47,6 +49,27 @@ func runningAsService() bool {
 type handler struct {
 	relay func(context.Context) error
 	errCh chan error
+
+	// How it stopped, for runService's caller: whether Windows asked, and
+	// what the relay returned. Execute only returns an exit code, and svc.Run
+	// returns nil after a normal Execute, so without these the relay's error
+	// was dropped and the Event Log entry for a service that stopped by itself
+	// could never be written. Found by the verifier on 20 Nov 2026.
+	mu    sync.Mutex
+	asked bool
+	err   error
+}
+
+func (h *handler) stopped(asked bool, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.asked, h.err = asked, err
+}
+
+func (h *handler) outcome() (asked bool, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.asked, h.err
 }
 
 func (h *handler) Execute(args []string, r <-chan svc.ChangeRequest, s chan<- svc.Status) (bool, uint32) {
@@ -64,15 +87,16 @@ func (h *handler) Execute(args []string, r <-chan svc.ChangeRequest, s chan<- sv
 	for {
 		select {
 		case err := <-h.errCh:
-			// The relay stopped on its own, which is a failure: nothing asked
-			// it to. Windows restarts the service on a non-zero exit if it has
-			// been told to, and either way this is the exit code an operator
-			// sees in `sc query`.
-			s <- svc.Status{State: svc.Stopped}
-			if err != nil {
-				return false, 1
+			// The relay stopped on its own, which is a failure whatever it
+			// returned: nothing asked it to. The exit code is not zero so that
+			// Windows restarts it, as install sets it to, and so that `sc
+			// query` shows it.
+			if err == nil {
+				err = errors.New("the relay returned without an error, and nothing had asked it to stop")
 			}
-			return false, 0
+			h.stopped(false, err)
+			s <- svc.Status{State: svc.Stopped}
+			return false, 1
 
 		case c := <-r:
 			switch c.Cmd {
@@ -112,10 +136,13 @@ func (h *handler) drain(cancel context.CancelFunc, s chan<- svc.Status) (bool, u
 	for {
 		select {
 		case err := <-h.errCh:
+			// Zero whatever the relay returned, because the stop was asked
+			// for. Windows restarts the service after a non-zero exit, as
+			// install sets it to, and a service that starts itself again after
+			// an operator stopped it is one nobody can stop. The error still
+			// reaches the log and the Event Log, through runService.
+			h.stopped(true, err)
 			s <- svc.Status{State: svc.Stopped}
-			if err != nil {
-				return false, 1
-			}
 			return false, 0
 
 		case <-t.C:
@@ -129,8 +156,14 @@ func (h *handler) drain(cancel context.CancelFunc, s chan<- svc.Status) (bool, u
 	}
 }
 
-func runService(ctx context.Context, name string, relay func(context.Context) error) error {
-	return svc.Run(name, &handler{relay: relay, errCh: make(chan error, 1)})
+// runService runs the relay under the Service Control Manager until it stops,
+// and says how: whether Windows asked it to, and what the relay returned.
+func runService(ctx context.Context, name string, relay func(context.Context) error) (asked bool, err error) {
+	h := &handler{relay: relay, errCh: make(chan error, 1)}
+	if err := svc.Run(name, h); err != nil {
+		return false, fmt.Errorf("talking to the Service Control Manager: %w", err)
+	}
+	return h.outcome()
 }
 
 // serviceInstall registers the service, told exactly which binary and which
@@ -166,7 +199,33 @@ func serviceInstall(name, display, desc, configPath string) error {
 	}
 	defer s.Close()
 
+	// Restarted after a failure, which Windows does only when told. Without
+	// this a service that failed once stayed down until somebody noticed: a
+	// timing PC that boots before its network cable is in fails to bind a
+	// listen address on that network, and nothing tried again. Found by the
+	// verifier on 20 Nov 2026.
+	//
+	// After 5 seconds, then 30, then every 2 minutes, which Windows repeats
+	// for every later failure; the count starts again after a day without one.
+	// A configuration that can never work becomes a slow restart loop with an
+	// Event Log entry for each try, which is what somebody looking for the
+	// reason needs to see. A non-zero exit counts as a failure as well as a
+	// crash, so a relay that stops by itself is restarted too.
+	if err := s.SetRecoveryActions(restartActions, uint32((24 * time.Hour).Seconds())); err != nil {
+		s.Delete()
+		return fmt.Errorf("setting the service to restart after a failure: %w", err)
+	}
+	if err := s.SetRecoveryActionsOnNonCrashFailures(true); err != nil {
+		s.Delete()
+		return fmt.Errorf("setting the service to restart after a failure: %w", err)
+	}
 	return nil
+}
+
+var restartActions = []mgr.RecoveryAction{
+	{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
+	{Type: mgr.ServiceRestart, Delay: 30 * time.Second},
+	{Type: mgr.ServiceRestart, Delay: 2 * time.Minute},
 }
 
 func withService(name string, do func(*mgr.Service) error) error {

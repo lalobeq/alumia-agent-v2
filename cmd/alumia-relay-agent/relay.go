@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,14 @@ func logger(cfg config.Config, console io.Writer) (*slog.Logger, io.Closer) {
 		level = slog.LevelError
 	}
 
+	opts := &slog.HandlerOptions{Level: level}
+	handler := func(w io.Writer) slog.Handler {
+		if strings.EqualFold(cfg.Log.Format, "json") {
+			return slog.NewJSONHandler(w, opts)
+		}
+		return slog.NewTextHandler(w, opts)
+	}
+
 	var out io.Writer = console
 	var closer io.Closer = noopCloser{}
 
@@ -60,6 +69,9 @@ func logger(cfg config.Config, console io.Writer) (*slog.Logger, io.Closer) {
 		// the one platform this ships to and the one nothing here can test.
 		// A hundred lines of our own file-renaming code, unverified on the
 		// only system that runs it, is the worse risk.
+		//
+		// What lumberjack does when its rename fails is the part it gets
+		// wrong for us, and keepLogging is the part that is ours; see there.
 		rotating := &lumberjack.Logger{
 			Filename:   cfg.Log.File,
 			MaxSize:    cfg.Log.MaxSizeMB,
@@ -69,15 +81,100 @@ func logger(cfg config.Config, console io.Writer) (*slog.Logger, io.Closer) {
 			// one is already bounded by size and count.
 			Compress: false,
 		}
-		out = logWriter{record: rotating, console: console}
-		closer = rotating
+		file := &keepLogging{
+			rotating: rotating,
+			now:      time.Now,
+			// The two lines it writes about itself, in the log's own format,
+			// and on the console too when there is one.
+			note: func(w io.Writer, msg string, args ...any) {
+				slog.New(handler(w)).Warn(msg, args...)
+				if console != nil {
+					slog.New(handler(console)).Warn(msg, args...)
+				}
+			},
+		}
+		out = logWriter{record: file, console: console}
+		closer = file
 	}
 
-	opts := &slog.HandlerOptions{Level: level}
-	if strings.EqualFold(cfg.Log.Format, "json") {
-		return slog.New(slog.NewJSONHandler(out, opts)), closer
+	return slog.New(handler(out)), closer
+}
+
+// rotationRetry is how long the log appends past its size limit after a
+// rotation fails, before rotating is tried again. Not on every line: each try
+// is a rename, and a file held open stays held for minutes, not milliseconds.
+const rotationRetry = time.Minute
+
+// keepLogging is the log file: lumberjack's rotation, with somewhere for the
+// lines to go when the rotation fails.
+//
+// lumberjack closes the file before it renames it, and when the rename fails
+// it has no file open, so every later line fails too until a rename works; slog
+// drops each error, and a service has no console. On Windows the rename fails
+// whenever another program holds the file open, as a log viewer, an editor or
+// a virus scan does. In the verifier's run on 20 Nov 2026, 7 of 20 error lines
+// reached the file.
+//
+// So when a write fails, the line is appended to the file as it is, past its
+// size limit, and rotation is tried again after rotationRetry. Each time this
+// starts and stops is said once, in the log. While it lasts the log is not
+// bounded, and grows only as fast as the agent writes to it; losing the lines
+// is the worse trade, because they are the record of the race.
+type keepLogging struct {
+	mu       sync.Mutex
+	rotating *lumberjack.Logger
+	fallback *os.File  // open only while rotation is failing
+	retryAt  time.Time // when to try rotating again
+	failing  bool      // whether the failure has been said
+	now      func() time.Time
+	note     func(w io.Writer, msg string, args ...any)
+}
+
+func (w *keepLogging) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.fallback != nil {
+		if w.now().Before(w.retryAt) {
+			return w.fallback.Write(p)
+		}
+		// Closed before the retry: on Windows this handle of the agent's own
+		// would be enough to stop the rename.
+		w.fallback.Close()
+		w.fallback = nil
 	}
-	return slog.New(slog.NewTextHandler(out, opts)), closer
+
+	n, err := w.rotating.Write(p)
+	if err == nil {
+		if w.failing {
+			w.failing = false
+			w.note(w.rotating, "log rotation works again", "file", w.rotating.Filename)
+		}
+		return n, nil
+	}
+
+	f, ferr := os.OpenFile(w.rotating.Filename, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
+	if ferr != nil {
+		return 0, err // nowhere at all to write; the original reason is the useful one
+	}
+	w.fallback, w.retryAt = f, w.now().Add(rotationRetry)
+	if !w.failing {
+		w.failing = true
+		w.note(f, "log rotation failed; writing on to the same file past its size limit, "+
+			"and trying again once a minute. Another program holding the file open is the usual cause",
+			"file", w.rotating.Filename, "err", err)
+	}
+	return f.Write(p)
+}
+
+func (w *keepLogging) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.fallback != nil {
+		w.fallback.Close()
+		w.fallback = nil
+	}
+	return w.rotating.Close()
 }
 
 // logWriter sends every line to the record, and then, as a courtesy, to the

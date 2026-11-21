@@ -1487,3 +1487,28 @@ func TestLoadRefusesAKeyNotWrittenInLowerCase(t *testing.T) {
 		}
 	}
 }
+
+// APIKeyInFile says whether the file itself holds a key, which is the only key
+// a Windows service sees: it does not get the environment of whoever
+// installed it. Asked for by service install, 20 Nov 2026.
+func TestAPIKeyInFileSaysWhatAServiceWillSee(t *testing.T) {
+	noKey := strings.Replace(minimalConfig, `api_key = "sk-PRETEND"`, "", 1)
+	for _, tc := range []struct {
+		name, env, body string
+		want            bool
+	}{
+		{"in the file", "", minimalConfig, true},
+		{"in the environment only", "sk-FROM-ENV", noKey, false},
+		{"in both", "sk-FROM-ENV", minimalConfig, true},
+		{"nowhere", "", noKey, false},
+	} {
+		t.Setenv(EnvAPIKey, tc.env)
+		cfg, err := Load(writeConfig(t, tc.body))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := cfg.APIKeyInFile(); got != tc.want {
+			t.Errorf("%s: APIKeyInFile = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

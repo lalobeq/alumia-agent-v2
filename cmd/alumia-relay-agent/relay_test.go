@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -736,10 +737,11 @@ func TestTheRotationSettingsAreCarried(t *testing.T) {
 	_, closer := logger(cfg, io.Discard)
 	defer closer.Close()
 
-	rotating, ok := closer.(*lumberjack.Logger)
+	file, ok := closer.(*keepLogging)
 	if !ok {
-		t.Fatalf("the closer is %T, not the rotating writer", closer)
+		t.Fatalf("the closer is %T, not the log file", closer)
 	}
+	rotating := file.rotating
 	if rotating.MaxSize != cfg.Log.MaxSizeMB {
 		t.Errorf("max size %d, want %d", rotating.MaxSize, cfg.Log.MaxSizeMB)
 	}
@@ -845,4 +847,136 @@ func TestTheSinkReportsWhatWasAlreadyHeld(t *testing.T) {
 	if v.Passings != 0 {
 		t.Errorf("the sink is counting passings itself; that is watchSink's job (got %d)", v.Passings)
 	}
+}
+
+// fillLog writes to the log until the file is just short of 1MB, so that the
+// next few lines make it rotate.
+func fillLog(t *testing.T, write func(), file string) {
+	t.Helper()
+	for {
+		write()
+		fi, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Size() > (1<<20)-8*1024 {
+			return
+		}
+	}
+}
+
+// logFiles reads every file in dir: the log, and any old ones rotation made.
+func logFiles(t *testing.T, dir string) (all string, backups int) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Write(data)
+		if e.Name() != "relay.log" {
+			backups++
+		}
+	}
+	return b.String(), backups
+}
+
+// One failed rotation silenced the log file. The rotation library closes the
+// file before it renames it, and if the rename fails, every later write fails
+// until a rename works; slog drops each error, and a service has no console.
+// On Windows the rename fails while another program holds the file open.
+// Found by the verifier, 20 Nov 2026: 7 of 20 error lines were written.
+func TestAFailedRotationKeepsTheLogGoing(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Log.File = filepath.Join(t.TempDir(), "relay.log")
+	cfg.Log.MaxSizeMB = 1
+	cfg.Log.Keep = 2
+	log, closer := logger(cfg, io.Discard)
+	defer closer.Close()
+
+	pad := strings.Repeat("x", 1000)
+	fillLog(t, func() { log.Info("filler", "pad", pad) }, cfg.Log.File)
+	release := blockRename(t, cfg.Log.File)
+	for range 20 {
+		log.Error("a passing could not be stored", "marker", "WHILE-ROTATION-FAILS", "pad", pad)
+	}
+	release()
+
+	all, _ := logFiles(t, filepath.Dir(cfg.Log.File))
+	if n := strings.Count(all, "WHILE-ROTATION-FAILS"); n != 20 {
+		t.Errorf("%d of 20 lines written while the rename failed reached a file", n)
+	}
+	if n := strings.Count(all, "log rotation failed"); n != 1 {
+		t.Errorf("the failure is reported %d times, want once:\n%s", n, lastLines(all, 5))
+	}
+}
+
+// After a failed rotation it is tried again, not on every line but once a
+// minute, and the file it was appending to is closed first: on Windows the
+// agent's own handle would otherwise be the one stopping the rename.
+func TestRotationIsTriedAgainAndResumes(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "relay.log")
+	now := time.Now()
+	w := &keepLogging{
+		rotating: &lumberjack.Logger{Filename: name, MaxSize: 1, MaxBackups: 2},
+		now:      func() time.Time { return now },
+		note: func(w io.Writer, msg string, args ...any) {
+			fmt.Fprintln(w, append([]any{msg}, args...)...)
+		},
+	}
+	defer w.Close()
+
+	line := strings.Repeat("x", 1000) + "\n"
+	fillLog(t, func() { io.WriteString(w, line) }, name)
+	release := blockRename(t, name)
+	for range 10 {
+		io.WriteString(w, "WHILE-ROTATION-FAILS "+line)
+	}
+	// A retry that fails too goes on appending, and says nothing new.
+	now = now.Add(rotationRetry + time.Second)
+	for range 10 {
+		io.WriteString(w, "WHILE-ROTATION-FAILS "+line)
+	}
+	release()
+
+	io.WriteString(w, "BEFORE-THE-RETRY\n")
+	if _, backups := logFiles(t, dir); backups != 0 {
+		t.Errorf("rotated before the retry was due")
+	}
+	now = now.Add(rotationRetry + time.Second)
+	io.WriteString(w, "AFTER-THE-RETRY\n")
+
+	all, backups := logFiles(t, dir)
+	if backups != 1 {
+		t.Errorf("%d old files after the retry, want 1: rotation did not resume", backups)
+	}
+	current, _ := os.ReadFile(name)
+	if !strings.Contains(string(current), "AFTER-THE-RETRY") || !strings.Contains(string(current), "works again") {
+		t.Errorf("the new file does not start with the line after the retry and a note:\n%s", current)
+	}
+	for _, want := range []string{"BEFORE-THE-RETRY", "log rotation failed"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("%q is in no file", want)
+		}
+	}
+	if n := strings.Count(all, "WHILE-ROTATION-FAILS"); n != 20 {
+		t.Errorf("%d of 20 lines reached a file", n)
+	}
+	if n := strings.Count(all, "log rotation failed"); n != 1 {
+		t.Errorf("the failure is reported %d times across a failed retry, want once", n)
+	}
+}
+
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }

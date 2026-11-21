@@ -96,9 +96,9 @@ listen = ":5000"    # every interface on this machine, port 5000
 # exported in a shell, or set for one command, is a variable the service will
 # never see. It will refuse to start and say so in the Event Log.
 #
-# For a service, either write api_key here and protect the file, or set the
-# variable machine-wide (setx /M ALUMIA_UPLOAD_API_KEY ...) so that it is part
-# of the environment services inherit.
+# For a service, write api_key here, in single quotes, and let only
+# administrators read the file. `service install` refuses a key that comes only
+# from the environment, because the service will not have it.
 
 # Upper bound on events in a single request. At most 200, which is what the
 # server is promised.

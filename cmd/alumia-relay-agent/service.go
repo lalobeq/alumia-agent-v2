@@ -190,6 +190,21 @@ func cmdServiceInstall(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	// The key has to be in the file. The checks above ran in this shell's
+	// environment, and the service does not get it: Windows starts it as
+	// LocalSystem, with the machine's environment and nothing from the
+	// session that installed it. A key only this shell had passed here and
+	// was missing at every start, and the Event Log then advised setting the
+	// variable that had been set. Found by the verifier on 20 Nov 2026.
+	if !cfg.APIKeyInFile() {
+		fmt.Fprintf(stderr, "%s has no upload.api_key, and the key checked here came from %s in "+
+			"this shell.\nThe service will not see it: Windows starts a service as LocalSystem, "+
+			"without the environment of whoever installed it.\nWrite the key into the file, and "+
+			"let only administrators read it:\n\n  [upload]\n  api_key = 'your-key'\n\n"+
+			"then run this again.\n", abs, config.EnvAPIKey)
+		return 1
+	}
+
 	// Printed before the attempt, not after it. The path being wrong is the
 	// classic way a Windows service fails, and it fails at start rather than at
 	// install — by which time nobody remembers what was typed. Saying it here

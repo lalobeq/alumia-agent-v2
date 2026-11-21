@@ -73,7 +73,7 @@
     <li><b>Administrator rights.</b> You need them for every <code>service</code> command
         (<code>install</code>, <code>start</code>, <code>stop</code>, <code>status</code>,
         <code>remove</code>), because each one connects to the Service Control Manager. You also
-        need them for the firewall rule in Step 5 and for <code>setx /M</code> in Step 2.</li>
+        need them for the firewall rule in Step 5.</li>
     <li><b>The API key</b> for the Alumia server, and the endpoint URL where the agent sends
         events.</li>
     <li><b>The port that the exporter sends to.</b> The exporter is the part of MYLAPS Timing &amp;
@@ -199,18 +199,17 @@ level = "info"</code></pre>
       Log.
     </p>
     <p>
-      So you have two options, and no third option. Option 1: write <code>api_key</code> in the file,
-      and restrict the permissions of the file. Option 2: set the variable for the <em>whole
-      machine</em>, so that services inherit it:
+      So for a service, write <code>api_key</code> in the file, in single quotes, and restrict the
+      permissions of the file. <code>service install</code> refuses a key that comes only from the
+      environment, and says why: it would pass the check in your prompt and be missing at every
+      start. Setting the variable for the whole machine with <code>setx /M</code> was once offered
+      here as a second option. A service gets the machine environment as it was when Windows started,
+      so that only works after a restart of the PC, and install now refuses it anyway (decided
+      20&nbsp;Nov&nbsp;2026).
     </p>
-    <div class="scroll">
-<pre><code>setx /M ALUMIA_UPLOAD_API_KEY "sk-live-..."
-<i># /M writes to the machine environment. A service reads it when the service starts.</i>
-<i># A service that is already running does not see it until it starts again.</i></code></pre>
-    </div>
     <p>
-      If you put the key in the file, restrict access to the file immediately. This command removes
-      the inherited permissions. It gives read access to SYSTEM and full access to Administrators:
+      Restrict access to the file immediately. This command removes the inherited permissions. It
+      gives read access to SYSTEM and full access to Administrators:
     </p>
     <div class="scroll">
 <pre><code>icacls C:\Alumia\alumia.toml /inheritance:r /grant SYSTEM:R /grant Administrators:F</code></pre>
@@ -223,6 +222,14 @@ level = "info"</code></pre>
     between "started" and "stopped" would go nowhere. For example: a quarantined event, a refused
     batch, or the reason why the page shows HOLDING. By default, the log rotates automatically at
     approximately 60&nbsp;MB in total.
+  </p>
+  <p class="note">
+    <b>A program that keeps the log file open can stop the rotation.</b> Rotating renames the file,
+    and Windows refuses to rename a file that another program holds open, as some log viewers and
+    editors do. The agent then goes on writing to the same file, past its size limit, and writes one
+    line saying so. It tries to rotate again once a minute, and writes a second line when that works.
+    No line is lost. Close the program, or use one that does not hold the file, such as
+    <code>Get-Content -Tail 20</code> without <code>-Wait</code>.
   </p>
 </section>
 
@@ -337,12 +344,23 @@ start it with:  alumia-relay-agent service start</code></pre>
   <ol>
     <li>It validates the file.</li>
     <li>It refuses to continue if <code>log.file</code> is not set.</li>
+    <li>It refuses to continue if <code>upload.api_key</code> is not in the file (see Step 2).</li>
     <li>It registers the Event Log source.</li>
     <li>It creates the service with the start type <b>Automatic</b>.</li>
+    <li>It tells Windows to start the service again when it fails: after 5 seconds, then after
+        30 seconds, then every 2 minutes. The count of failures starts again after a day without
+        one.</li>
   </ol>
   <p>
     The start type is Automatic because somebody turns on the timing PC in the morning, and nobody
     logs in to start programs.
+  </p>
+  <p>
+    The restarts are for the morning too. A timing PC that starts before its network cable is in
+    cannot listen on an address of that network, and the agent fails to start. Windows then tries
+    again every 2 minutes, and the agent comes up by itself at the first try after the cable is in.
+    A stop that you ask for, with <code>service stop</code>, is not a failure, and Windows does not
+    start the service again after it.
   </p>
 </section>
 
@@ -386,8 +404,10 @@ alumia-relay-agent.exe service status     <i># -&gt; AlumiaRelayAgent: running</
         later message will explain a problem.</li>
     <li><b>The Windows Event Log</b>: Application, source <code>AlumiaRelayAgent</code>. The agent
         writes only four types of entry: <code>1</code> failed to start, <code>2</code> started,
-        <code>3</code> stopped, <code>4</code> stopped by itself. All other messages go to the log
-        file.</li>
+        <code>3</code> stopped, <code>4</code> stopped by itself. Windows starts the service again
+        after a <code>1</code> or a <code>4</code>, so a cause that does not go away shows as one
+        entry for each try. A <code>3</code> also carries any error from stopping. All other
+        messages go to the log file.</li>
   </ul>
   <div class="scroll">
 <pre><code>Get-Content C:\ProgramData\Alumia\relay.log -Tail 20
@@ -522,13 +542,15 @@ alumia-relay-agent.exe service remove</code></pre>
         <td class="k">The service starts and immediately stops</td>
         <td>Look in the Event Log, source <code>AlumiaRelayAgent</code>, event id&nbsp;1. This one
             entry contains the full reason. The cause is nearly always one of these: the config
-            path, a port that is already in use, or an API key that the LocalSystem process does
-            not get.</td>
+            path, a port that is already in use, or an address on a network that is not connected
+            yet. Windows tries again after 5 seconds, then 30, then every 2 minutes, with one more
+            entry each time. Fix the cause, and the service starts by itself at the next try.</td>
       </tr>
       <tr>
         <td class="k">"upload.api_key is required" from a service that works in the foreground</td>
-        <td>See the environment variable trap in Step 2. Use <code>setx /M</code>, or put the key in
-            the file.</td>
+        <td>See the environment variable trap in Step 2. Put the key in the file.
+            <code>service install</code> refuses a key that is not in the file, so this means the key
+            was taken out of the file after the install.</td>
       </tr>
       <tr>
         <td class="k">No log file appears at all</td>

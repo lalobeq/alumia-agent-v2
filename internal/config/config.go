@@ -336,6 +336,14 @@ func (c Config) Redacted() string {
 	return b.String()
 }
 
+// APIKeyInFile reports whether the config file itself holds an upload key,
+// whatever the environment then did to it. service install asks, because a
+// Windows service does not get the environment of whoever installed it: a key
+// that came only from there is a key the service will not have.
+func (c Config) APIKeyInFile() bool {
+	return c.apiKeySource == keyFromFile || c.apiKeySource == keyFromEnvOverFile
+}
+
 // apiKeyOrigin annotates the redacted key with where it came from. Empty when
 // there is no key: Secret already prints [not set], and "[not set] (from
 // nowhere)" says the same thing twice.

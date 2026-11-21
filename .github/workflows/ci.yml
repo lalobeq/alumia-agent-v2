@@ -247,6 +247,23 @@ jobs:
           grep -qE 'registering .* with config C:' out.txt || {
             echo "install did not report an absolute config path"; exit 1; }
 
+      # Windows restarts a service after a failure only when told to, and until
+      # 20 Nov 2026 install did not tell it: a service that failed once stayed
+      # down. Asked of Windows itself, because nothing off Windows can.
+      - name: install told Windows to restart it after a failure
+        run: |
+          set -eu
+          sc.exe qfailure AlumiaRelayAgent > out.txt 2>&1 || { cat out.txt; exit 1; }
+          cat out.txt
+          [ "$(grep -c 'RESTART' out.txt)" -eq 3 ] || {
+            echo "expected three restart actions"; exit 1; }
+          grep -q 'RESET_PERIOD.*86400' out.txt || {
+            echo "expected the failure count to start again after a day"; exit 1; }
+          sc.exe qfailureflag AlumiaRelayAgent > out.txt 2>&1 || { cat out.txt; exit 1; }
+          cat out.txt
+          grep -q 'TRUE' out.txt || {
+            echo "a non-zero exit would not count as a failure"; exit 1; }
+
       - name: installed and stopped
         run: |
           set -u
@@ -346,6 +363,61 @@ jobs:
           if curl -fsS --max-time 3 http://127.0.0.1:8090/api/status > /dev/null 2>&1; then
             echo "the status page still answers after the service stopped"; exit 1
           fi
+
+      # A stop that was asked for exits 0, so Windows does not restart it. The
+      # first restart would come 5 seconds after a failure.
+      - name: an asked-for stop stays stopped
+        run: |
+          set -u
+          sleep 10
+          if /c/alumia-ci/alumia-relay-agent.exe service status > out.txt 2>&1; then
+            echo "Windows started it again after it was asked to stop"; cat out.txt; exit 1
+          fi
+          cat out.txt
+
+      # The race-day case: the agent fails at start, here because its source's
+      # port is taken, as a listen address on a network whose cable is not in
+      # yet would fail. Windows has to start it again, and once the port is
+      # free it has to come up by itself. Two failed starts in the Event Log
+      # (id 1) are Windows trying a second time.
+      - name: Windows starts it again after it fails
+        run: |
+          set -u
+          python -c "import socket,time; s=socket.socket(); s.bind(('127.0.0.1',3097)); s.listen(); time.sleep(600)" &
+          holder=$!
+          sleep 3
+          winpid=$(cat /proc/$holder/winpid)
+          free_the_port() { taskkill //F //PID "$winpid" > /dev/null 2>&1 || true; }
+          trap free_the_port EXIT
+
+          /c/alumia-ci/alumia-relay-agent.exe service start > out.txt 2>&1 || true
+          cat out.txt
+
+          failed_starts() {
+            powershell -NoProfile -Command "@(Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='AlumiaRelayAgent'; Id=1} -ErrorAction SilentlyContinue).Count" | tr -d '\r'
+          }
+          n=0
+          for i in $(seq 1 40); do
+            n=$(failed_starts)
+            [ "$n" -ge 2 ] && break
+            sleep 1
+          done
+          echo "failed starts in the Event Log: $n"
+          [ "$n" -ge 2 ] || { echo "Windows did not start it again after it failed"; exit 1; }
+
+          # With the port free, the next restart, 30 seconds after the second
+          # failure, has to reach running.
+          free_the_port
+          for i in $(seq 1 60); do
+            if /c/alumia-ci/alumia-relay-agent.exe service status | grep -qi running; then
+              /c/alumia-ci/alumia-relay-agent.exe service stop
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "it never came back once the port was free:"
+          /c/alumia-ci/alumia-relay-agent.exe service status || true
+          exit 1
 
       - name: remove
         run: |

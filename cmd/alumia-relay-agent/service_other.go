@@ -32,6 +32,6 @@ func serviceStatus(name string) (string, error) { return "", notWindows("status"
 // have one shape on both.
 func runningAsService() bool { return false }
 
-func runService(ctx context.Context, name string, relay func(context.Context) error) error {
-	return notWindows("run")
+func runService(ctx context.Context, name string, relay func(context.Context) error) (asked bool, err error) {
+	return false, notWindows("run")
 }

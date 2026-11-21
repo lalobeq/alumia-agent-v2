@@ -17,11 +17,13 @@ import (
 )
 
 func main() {
-	// Ctrl+C on every platform, and SIGTERM where the operating system sends
-	// it. Windows does not: syscall.SIGTERM compiles there and simply never
-	// arrives, which is the kind of portability problem that reports itself as
-	// nothing at all. The Windows half of stopping is the service control
-	// handler in Phase 7, not this line.
+	// Ctrl+C on every platform, and SIGTERM. On Windows, Go delivers three
+	// console events as SIGTERM: the console window closing, the user logging
+	// off, and the machine shutting down. A comment here said SIGTERM never
+	// arrives on Windows, which was wrong; the verifier found it on 20 Nov
+	// 2026. A service is stopped through the service control handler, not
+	// through this line, and what this line does to a service when somebody
+	// logs off is on the possible work list.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
 	// Deliberately not `defer stop()`: main calls os.Exit, which skips
@@ -233,12 +235,24 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				strings.Join(r.Addrs(), ", ")))
 		}
 
-		err := runService(ctx, serviceName, serve)
-		if err != nil {
+		asked, err := runService(ctx, serviceName, serve)
+		switch {
+		case !asked:
+			// Windows did not ask, so it is a failure, and Windows starts it
+			// again after a few seconds, as install set it to.
 			if report != nil {
-				report(eventDiedAlone, fmt.Sprintf("the service stopped: %v", err))
+				report(eventDiedAlone, fmt.Sprintf("the service stopped by itself: %v", err))
 			}
-			log.Error("the service stopped", "err", err)
+			log.Error("the service stopped by itself", "err", err)
+			return 1
+		case err != nil:
+			// Asked for, and something went wrong on the way out. Not id 4:
+			// the stop is what was asked for. The error is in the entry so
+			// that it is not only in a log file nobody opens.
+			if report != nil {
+				report(eventStopped, fmt.Sprintf("stopped, and stopping reported: %v", err))
+			}
+			log.Error("stopping reported an error", "err", err)
 			return 1
 		}
 		if report != nil {

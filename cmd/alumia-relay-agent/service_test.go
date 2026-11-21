@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/lalobeq/alumia-agent-v2/internal/config"
 )
 
 func writeFile(t *testing.T, path, body string) {
@@ -374,5 +376,31 @@ func TestInstallAcceptsAConfigWithALogFile(t *testing.T) {
 	}
 	if !strings.Contains(errs, "Windows") {
 		t.Errorf("it stopped before reaching the platform: %q", errs)
+	}
+}
+
+// install checks the configuration in the installer's own environment, and the
+// service does not run in it: Windows starts it as LocalSystem, with the
+// machine's environment and nothing from the session that installed it. A key
+// that only the installing shell had passed here and was missing at every
+// start, and the Event Log then advised setting the variable that had been set.
+// Found by the verifier, 20 Nov 2026.
+func TestInstallRefusesAKeyOnlyTheInstallerHas(t *testing.T) {
+	const key = "sk-only-in-this-shell"
+	t.Setenv(config.EnvAPIKey, key)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "alumia.toml")
+	body := strings.Replace(goodConfig(t), "api_key = \"sk-PRETEND\"\n", "", 1)
+	writeFile(t, path, body+"\n[log]\nfile = \"relay.log\"\n")
+
+	code, out, errs := serviceCmd(t, "install", "-config", path)
+	if code == 0 || strings.Contains(out, "registering") {
+		t.Fatalf("install went on with a key the service will not have.\nstdout: %s\nstderr: %s", out, errs)
+	}
+	if !strings.Contains(errs, "api_key") || !strings.Contains(errs, config.EnvAPIKey) {
+		t.Errorf("the refusal does not name the setting and the variable: %q", errs)
+	}
+	if strings.Contains(out+errs, key) {
+		t.Errorf("the refusal shows the key")
 	}
 }
