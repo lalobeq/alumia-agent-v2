@@ -585,3 +585,26 @@ func TestAtInfoTheWireIsNotRecorded(t *testing.T) {
 		t.Errorf("the wire reached the log at info level:\n%s", out)
 	}
 }
+
+// The warning that an unreadable record is being kept was logged before the
+// sink ran, so it said "keeping it as it arrived" when the write then failed
+// and nothing was kept. Found by the verifier on 21 Nov 2026. It is said once
+// the record is stored, and not when it is not.
+func TestAnUnreadableRecordIsSaidToBeKeptOnlyOnceItIs(t *testing.T) {
+	h := start(t, func(context.Context, Batch) error {
+		return errors.New("disk full")
+	}, time.Minute)
+
+	io.WriteString(h.client, "10KM@Passing@c=1@c=2|garbage@1016@$")
+	replies, logs := h.finish(t)
+
+	if replies != "" {
+		t.Errorf("replied %q to a message that was not stored", replies)
+	}
+	if strings.Contains(logs, "keeping it as it arrived") {
+		t.Errorf("the log says the unreadable record is kept, and the write failed:\n%s", logs)
+	}
+	if !strings.Contains(logs, "not acknowledging") {
+		t.Errorf("the failed write is not in the log:\n%s", logs)
+	}
+}

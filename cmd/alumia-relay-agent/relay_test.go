@@ -980,3 +980,51 @@ func lastLines(s string, n int) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// Two different Markers, each sent once. The operator typed the same name with
+// an @ in it, Lap@B, at two moments, and the format cannot carry the @: each
+// message arrives as a readable part, its time and Lap, and a leftover, B. An
+// unreadable record was named by its text alone, so the second message's B was
+// taken for the first's and not stored, although its message was acknowledged,
+// and the page said "already held" on a race where nothing was sent twice.
+// Found by the verifier on 21 Nov 2026. Each is now named by the message it
+// came in and its place there; a resend of the same bytes is still one row.
+func TestTwoMessagesKeepTheirOwnUnreadableRecords(t *testing.T) {
+	web, _ := webServer(t, http.StatusOK)
+	cfg := testConfig(t, web.URL)
+	cfg.Status.Listen = "127.0.0.1:0"
+	r, addr := start(t, cfg)
+
+	send := func(ts *exporter, msg, ack string) {
+		t.Helper()
+		ts.send(msg)
+		if got, ok := ts.reply(5 * time.Second); !ok || got != ack {
+			t.Fatalf("sent %q, answered %q (ok=%v), want %q", msg, got, ok, ack)
+		}
+	}
+	ts := dialAgent(t, addr)
+	ts.handshake()
+	send(ts, "Start@Marker@t=10:00:00.000|n=Lap@B@41@$", "venue-42@AckMarker@41")
+	send(ts, "Start@Marker@t=10:05:00.000|n=Lap@B@42@$", "venue-42@AckMarker@42")
+
+	ctx := context.Background()
+	if n, err := r.store.Quarantined(ctx); err != nil || n != 2 {
+		t.Errorf("%d unreadable records on disk (%v), want 2: both messages were acknowledged, "+
+			"and each carried one", n, err)
+	}
+	if v := r.health.view("venue-42", time.Now()); v.Duplicates != 0 {
+		t.Errorf("the status page says %d already held, and nothing was sent twice", v.Duplicates)
+	}
+
+	// The same message again, its acknowledgement lost: still one row each.
+	again := dialAgent(t, addr)
+	again.handshake()
+	send(again, "Start@Marker@t=10:05:00.000|n=Lap@B@42@$", "venue-42@AckMarker@42")
+	if n, err := r.store.Quarantined(ctx); err != nil || n != 2 {
+		t.Errorf("%d unreadable records after a resend (%v), want still 2", n, err)
+	}
+	if v := r.health.view("venue-42", time.Now()); v.Duplicates != 2 {
+		t.Errorf("the page says %d already held after one message of two records was resent, want 2",
+			v.Duplicates)
+	}
+}

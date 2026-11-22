@@ -28,8 +28,10 @@ ON CONFLICT(id) DO NOTHING`
 // the moment it arrived: never claimed, never sent, never pruned, and counted
 // on the status page with the other quarantined events. Its record column holds
 // the raw text, which is the one place that column is not canonical key=value
-// pairs; the uploader already quarantines anything it cannot parse, so a
-// Release that put one back in the queue would only see it quarantined again.
+// pairs. Nothing must put one back in the queue. The uploader quarantines
+// anything it cannot parse, but an empty field parses, as a record with no
+// pairs, so a Release of one would send the server an event with nothing in
+// it. Nothing calls Release today.
 const insertUnreadable = `
 INSERT INTO events (id, location, function, record, received_at, quarantined_at, quarantine_reason)
 VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -72,6 +74,21 @@ func (s *Store) Append(ctx context.Context, location, function string, recs []pr
 		return 0, nil
 	}
 
+	// A stop that has arrived is reported as the stop, before anything is
+	// written. One that arrives once the write has begun lets it finish: cut
+	// short, it failed with whatever the database library said once the stop
+	// had undone it, "transaction has already been committed or rolled back"
+	// or "statement is closed", which do not say it was the stop, and the
+	// listener and the status page then reported a disk failure, about once
+	// in fifty stops during traffic. Found by the verifier on 21 Nov 2026.
+	// Finishing costs a stop at most one write: the lock wait, up to
+	// busy_timeout, and one flush. A real failure during a stop is still a
+	// failure.
+	if err := ctx.Err(); err != nil {
+		return 0, fmt.Errorf("store: beginning a write: %w", err)
+	}
+	ctx = context.WithoutCancel(ctx)
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("store: beginning a write: %w", err)
@@ -113,7 +130,7 @@ func (s *Store) Append(ctx context.Context, location, function string, recs []pr
 			reason += u.Err.Error()
 		}
 		res, err := tx.ExecContext(ctx, insertUnreadable,
-			UnreadableID(location, function, u.Raw), location, function, u.Raw,
+			UnreadableID(location, function, u), location, function, u.Raw,
 			received, received, truncate(reason, maxReason))
 		if err != nil {
 			return 0, fmt.Errorf("store: writing unreadable record %d of %d: %w", i+1, len(unreadable), err)

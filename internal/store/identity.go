@@ -7,6 +7,7 @@ import (
 	"hash"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 )
@@ -44,23 +45,40 @@ func EventID(location, function string, r protocol.Record) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// UnreadableID is the identity of a record that could not be read, derived from
-// its raw text as EventID is from a readable record's fields, and for the same
-// reason: the sender resends the message unchanged, and the resend must land
-// on the same row.
+// UnreadableID is the identity of a record that could not be read: its
+// location and function, the message it came in, its place in that message,
+// and its own text. Derived from content as EventID is, and for the same
+// reason: the sender resends a message unchanged, and the resend must land on
+// the same row.
+//
+// The message and the place are what tell two apart. Until 21 Nov 2026 the
+// text alone named one, and the text of a leftover is often the same in many
+// messages: a name typed as Lap@B leaves B behind in each one, and Lap@ leaves
+// an empty field. A second message's leftover was taken for the first's and
+// not stored, although its message was acknowledged; two empty fields in one
+// message were one row. Found by the verifier. The message carries what the
+// leftover lacks, the time beside it.
+//
+// The cost, if the sender ever regrouped records into different messages when
+// it resent them: a leftover would get a second row. A copy kept, never one
+// lost. Timing & Scoring is not known to regroup; it resends the same bytes.
 //
 // It must never equal an EventID. If it could, an unreadable record could be
 // taken for a readable one already held, or the reverse, and the second would
 // be dropped as a duplicate. The number of fields keeps them apart: this hashes
-// three, and EventID always an even number — location, function, then a key
+// five, and EventID always an even number — location, function, then a key
 // and a value for each pair. writeField puts each field's length in front, so a
-// stream of fields can be read back only one way, and three fields can never
-// produce the same bytes as an even number of them.
-func UnreadableID(location, function, raw string) string {
+// stream of fields can be read back only one way, and an odd number of fields
+// can never produce the same bytes as an even number of them. The text is
+// hashed although the message and place determine it, because without it the
+// count would be four.
+func UnreadableID(location, function string, u protocol.Unreadable) string {
 	h := sha256.New()
 	writeField(h, location)
 	writeField(h, function)
-	writeField(h, raw)
+	writeField(h, u.Message)
+	writeField(h, strconv.Itoa(u.Index))
+	writeField(h, u.Raw)
 	return hex.EncodeToString(h.Sum(nil))
 }
 

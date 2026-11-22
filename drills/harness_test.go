@@ -164,11 +164,21 @@ func run(t *testing.T, name string, args ...string) *proc {
 
 // stop asks politely, then insists. A drill that leaves a process holding a
 // port makes the next drill fail for a reason that has nothing to do with it.
-func (p *proc) stop() {
+//
+// It returns the error from asking, if asking failed. On Windows it always
+// does: Go cannot send an interrupt to another process there, and returns an
+// error, so the process is killed at once. That was ignored until 21 Nov 2026,
+// and a drill of the polite stop would have been a second drill of the kill;
+// found by the verifier. Clean-up does not mind; stopAgent does.
+func (p *proc) stop() error {
 	if p.cmd.Process == nil {
-		return
+		return nil
 	}
-	p.cmd.Process.Signal(os.Interrupt)
+	if err := p.cmd.Process.Signal(os.Interrupt); err != nil {
+		p.cmd.Process.Kill()
+		p.cmd.Wait()
+		return err
+	}
 
 	done := make(chan struct{})
 	go func() { p.cmd.Wait(); close(done) }()
@@ -178,6 +188,7 @@ func (p *proc) stop() {
 		p.cmd.Process.Kill()
 		<-done
 	}
+	return nil
 }
 
 // world is one drill's worth of running system.
@@ -261,9 +272,14 @@ func (w *world) startAgent() {
 	waitForTCP(w.t, fmt.Sprintf("127.0.0.1:%d", w.agentPort))
 }
 
+// stopAgent stops the agent politely, as a person at the keyboard or Windows
+// stopping a service does, and skips the drill where that cannot be done.
 func (w *world) stopAgent() {
 	w.t.Helper()
-	w.agent.stop()
+	if err := w.agent.stop(); err != nil {
+		w.t.Skipf("the agent could not be asked to stop (%v), so it was killed instead: this "+
+			"drill is of a polite stop, which Go cannot send to another process on this system", err)
+	}
 }
 
 // killAgent takes the process away without warning: no signal handler, no

@@ -306,7 +306,7 @@
   </div>
 
   <div class="api">
-    <span class="sig">type <b>Unreadable</b> struct { Raw string; Err error }</span>
+    <span class="sig">type <b>Unreadable</b> struct { Raw string; Err error; Message string; Index int }</span>
     <span class="sig">func (m Message) <b>Records</b>() (recs []Record, unreadable []Unreadable, number string, err error)</span>
     <p class="role">Splits a <code>Passing</code> or <code>Marker</code> — the two functions shaped
       as records followed by a message number — into its records and that number. Called on any
@@ -326,6 +326,13 @@
       <code>ParseRecord("")</code> still returns an empty record and no error, because the uploader
       reads stored records back with it; the rule is in <code>Records</code>, where fields come off
       the wire. The reference refuses an empty record too, in its record parser.</p>
+    <p class="role"><b>Each unreadable record carries its message and its place in it.</b>
+      <code>Message</code> is every record of the message it came in, as they arrived, with the
+      <code>@</code> between them, and <code>Index</code> its place among them, from 0. The store
+      names it by both, with its text. The text alone did not tell two apart: a name typed as
+      <code>Lap@B</code> leaves the same <code>B</code> in every message that carries it, so a
+      second message&rsquo;s leftover was taken for the first&rsquo;s and not stored, although its
+      message was acknowledged. Found by the verifier on 21&nbsp;Nov&nbsp;2026.</p>
     <p class="role"><code>err</code> is only for a message whose records cannot be told from its
       number: the wrong function, no records, or a last field that cannot be a number at all.
       That is an empty one, or one containing <code>=</code>, which is a record sitting where the

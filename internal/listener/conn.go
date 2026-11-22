@@ -50,6 +50,14 @@ type Sink func(ctx context.Context, b Batch) error
 // writer goroutine, so there is no lock and no question about what order two
 // replies reach the wire in.
 func Handle(sink Sink, enc *protocol.Encoder, idle time.Duration, log *slog.Logger) Handler {
+	return handle(sink, enc, idle, messageLimitFloor, log)
+}
+
+// handle is Handle with the message limit's floor given, so that the tests of
+// the limit can bring it down to an idle timeout of a few hundred
+// milliseconds. Everything else, the program and every other test, goes
+// through Handle and gets the floor it has in production.
+func handle(sink Sink, enc *protocol.Encoder, idle, floor time.Duration, log *slog.Logger) Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -68,7 +76,7 @@ func Handle(sink Sink, enc *protocol.Encoder, idle time.Duration, log *slog.Logg
 		// with a buffer that starts small and grows only if a large Passing
 		// actually arrives. idleConn carries the time bounds: the silence
 		// limit, and the looser message limit.
-		ic := &idleConn{Conn: conn, idle: idle, limit: messageLimitFactor * idle}
+		ic := &idleConn{Conn: conn, idle: idle, limit: max(messageLimitFactor*idle, floor)}
 		sc := protocol.NewScanner(ic)
 
 		// ic.waiting runs after every message, the continue below included, so
@@ -168,16 +176,6 @@ func (s *session) store(ctx context.Context, m protocol.Message) bool {
 		return survivable(s.log, s.peer, err)
 	}
 
-	// Logged here, where the message number is known, so the line can be
-	// matched to what Timing & Scoring shows. A warning, not an error: the
-	// record is not lost, it is stored with its raw text and counted with the
-	// quarantined events, but nothing will ever send it to the server.
-	for _, u := range unreadable {
-		s.log.Warn("a record could not be read; keeping it as it arrived, and it will not be sent",
-			"peer", s.peer, "location", m.Source, "function", m.Function,
-			"number", number, "record", u.Raw, "err", u.Err)
-	}
-
 	b := Batch{Location: m.Source, Function: m.Function, Records: recs, Unreadable: unreadable}
 	if err := s.sink(ctx, b); err != nil {
 		// The write failed because the agent is stopping, not because the
@@ -199,6 +197,18 @@ func (s *session) store(ctx context.Context, m protocol.Message) bool {
 			"peer", s.peer, "location", m.Source, "function", m.Function,
 			"records", len(recs)+len(unreadable), "err", err)
 		return true
+	}
+
+	// Logged here, where the message number is known, so the line can be
+	// matched to what Timing & Scoring shows, and once the sink has stored
+	// it: logged before, it said the record was kept when the write then
+	// failed. A warning, not an error: the record is not lost, it is stored
+	// with its raw text and counted with the quarantined events, but nothing
+	// will ever send it to the server.
+	for _, u := range unreadable {
+		s.log.Warn("a record could not be read; keeping it as it arrived, and it will not be sent",
+			"peer", s.peer, "location", m.Source, "function", m.Function,
+			"number", number, "record", u.Raw, "err", u.Err)
 	}
 
 	ack, err := s.acknowledgement(m.Function, number)

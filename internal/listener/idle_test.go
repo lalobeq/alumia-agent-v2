@@ -2,6 +2,7 @@ package listener
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -19,6 +20,15 @@ import (
 // these is what happens when nothing is said at all.
 func watch(t *testing.T, idle time.Duration, sink Sink) (client *net.TCPConn, logs *syncBuf, done <-chan struct{}) {
 	t.Helper()
+	return watchWithFloor(t, idle, messageLimitFloor, sink)
+}
+
+// watchWithFloor is watch with the message limit's floor given. The tests of
+// the limit pass 0, so that it is four times their idle timeout; with the
+// floor of production they would wait ten minutes, or pass without testing
+// anything.
+func watchWithFloor(t *testing.T, idle, floor time.Duration, sink Sink) (client *net.TCPConn, logs *syncBuf, done <-chan struct{}) {
+	t.Helper()
 
 	logs = &syncBuf{}
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -28,7 +38,7 @@ func watch(t *testing.T, idle time.Duration, sink Sink) (client *net.TCPConn, lo
 	go func() {
 		defer close(finished)
 		defer server.Close()
-		Handle(sink, testEncoder(t), idle, log)(context.Background(), server)
+		handle(sink, testEncoder(t), idle, floor, log)(context.Background(), server)
 	}()
 	return c, logs, finished
 }
@@ -141,11 +151,12 @@ func TestClosingFromThisSideIsNotAFailure(t *testing.T) {
 	}
 }
 
-// Setting the deadline is itself a call that can fail, and it happens before
-// the read rather than during it — so a connection closed between one message
-// and the next surfaces there. It must be reported, not read past: carrying on
-// without a deadline is how a watchdog silently stops being one.
-func TestWatchdogReportsAFailedDeadline(t *testing.T) {
+// A connection closed from this side while a message is being handled, here
+// from inside the sink, is not a failure: the reply's deadline call fails on
+// it, and that is not logged as an error. This test was named for the read's
+// deadline call and never reached it, since the reply comes first; that one is
+// TestAFailedReadDeadlineIsReturnedNotReadPast.
+func TestAConnectionClosedWhileHandlingIsNotAFailure(t *testing.T) {
 	logs := &syncBuf{}
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
@@ -259,7 +270,7 @@ func TestWatchdogBoundsRepliesToo(t *testing.T) {
 // says which limit it was.
 func TestWatchdogClosesAPeerThatNeverFinishesAMessage(t *testing.T) {
 	const idle = 100 * time.Millisecond
-	client, logs, done := watch(t, idle, noSink)
+	client, logs, done := watchWithFloor(t, idle, 0, noSink)
 	defer client.Close()
 
 	stop := make(chan struct{})
@@ -302,7 +313,7 @@ func TestWatchdogClosesAPeerThatNeverFinishesAMessage(t *testing.T) {
 func TestTheMessageLimitRestartsWithEachMessage(t *testing.T) {
 	const idle = 100 * time.Millisecond
 	var batches atomic.Int32
-	client, logs, done := watch(t, idle, func(context.Context, Batch) error {
+	client, logs, done := watchWithFloor(t, idle, 0, func(context.Context, Batch) error {
 		batches.Add(1)
 		return nil
 	})
@@ -335,7 +346,7 @@ func TestTheMessageLimitRestartsWithEachMessage(t *testing.T) {
 func TestTheAgentsOwnWorkDoesNotCountAgainstTheSender(t *testing.T) {
 	const idle = 100 * time.Millisecond
 	var batches atomic.Int32
-	client, logs, done := watch(t, idle, func(context.Context, Batch) error {
+	client, logs, done := watchWithFloor(t, idle, 0, func(context.Context, Batch) error {
 		if batches.Add(1) == 1 {
 			time.Sleep(5 * idle) // a slow disk
 		}
@@ -356,5 +367,64 @@ func TestTheAgentsOwnWorkDoesNotCountAgainstTheSender(t *testing.T) {
 	if n := batches.Load(); n != 2 {
 		t.Errorf("the sink saw %d messages, want 2: the slow write was counted against the sender:\n%s",
 			n, logs.String())
+	}
+}
+
+// The message limit has a floor, so a short idle timeout does not make it a
+// limit on how long a healthy message may take. Four times idle_timeout was
+// all it was: at a 10 s setting, which the drills use, 40 s, while a 50 KB
+// message at 1 KB/s needs 50. The sender resends the same bytes at the same
+// speed, so the cut came back on every connection and the message never
+// arrived. Found by the verifier on 21 Nov 2026. Through Handle, with the floor
+// it has in production; scaled down, a message over twice the old limit whose
+// bytes never pause for a third of the idle timeout.
+func TestAShortIdleTimeoutDoesNotCutASlowHealthyMessage(t *testing.T) {
+	const idle = 100 * time.Millisecond
+	var batches atomic.Int32
+	client, logs, done := watch(t, idle, func(context.Context, Batch) error {
+		batches.Add(1)
+		return nil
+	})
+	defer client.Close()
+	go io.Copy(io.Discard, client)
+
+	msg := "10KM@Passing@t=13:11:30.904|c=0000041@1016@$"
+	for _, chunk := range splitInto(msg, 25) { // about 25 × 33 ms, over twice 4 × idle
+		if _, err := io.WriteString(client, chunk); err != nil {
+			t.Fatalf("writing: %v\n%s", err, logs.String())
+		}
+		time.Sleep(idle / 3)
+	}
+	client.CloseWrite()
+	mustReturn(t, done, "a handler fed one slow, healthy message")
+
+	if n := batches.Load(); n != 1 {
+		t.Errorf("the sink saw %d messages, want 1: a healthy message was cut:\n%s", n, logs.String())
+	}
+}
+
+// deadlineFails is a connection whose read deadline cannot be set.
+type deadlineFails struct {
+	net.Conn
+	reads int
+}
+
+func (c *deadlineFails) SetReadDeadline(time.Time) error { return errors.New("deadline refused") }
+func (c *deadlineFails) Read([]byte) (int, error)        { c.reads++; return 0, io.EOF }
+
+// Setting the deadline is itself a call that can fail, and it happens before
+// the read. Its error must be returned, not read past: reading on without a
+// deadline is how a watchdog silently stops being one. No test reached this
+// branch until the verifier found it unrun on 21 Nov 2026.
+func TestAFailedReadDeadlineIsReturnedNotReadPast(t *testing.T) {
+	c := &deadlineFails{}
+	ic := &idleConn{Conn: c, idle: time.Minute, limit: time.Hour}
+	ic.waiting()
+	_, err := ic.Read(make([]byte, 8))
+	if err == nil || !strings.Contains(err.Error(), "deadline refused") {
+		t.Errorf("Read = %v, want the deadline's error", err)
+	}
+	if c.reads != 0 {
+		t.Errorf("read %d times on a connection whose deadline was not set", c.reads)
 	}
 }

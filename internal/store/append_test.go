@@ -2,10 +2,12 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lalobeq/alumia-agent-v2/internal/protocol"
 )
@@ -355,14 +357,122 @@ func TestAnUnreadableRecordIsKeptQuarantined(t *testing.T) {
 // would be dropped as a duplicate of the other. "c=1" is both: readable as
 // {c: 1}, and the raw text a sink could be handed as unreadable.
 func TestAnUnreadableIdentityIsNeverAReadableOne(t *testing.T) {
-	raw := UnreadableID("10KM", protocol.FuncPassing, "c=1")
+	u := protocol.Unreadable{Raw: "c=1", Message: "c=1", Index: 0}
+	raw := UnreadableID("10KM", protocol.FuncPassing, u)
 	if raw == EventID("10KM", protocol.FuncPassing, protocol.Record{"c": "1"}) {
 		t.Errorf("UnreadableID and EventID agree for c=1")
 	}
-	if raw != UnreadableID("10KM", protocol.FuncPassing, "c=1") {
+	if raw != UnreadableID("10KM", protocol.FuncPassing, u) {
 		t.Errorf("UnreadableID is not stable")
 	}
-	if raw == UnreadableID("5KM", protocol.FuncPassing, "c=1") {
+	if raw == UnreadableID("5KM", protocol.FuncPassing, u) {
 		t.Errorf("the same text at two locations shares an identity")
+	}
+}
+
+// An unreadable record is named by the message it came in and its place there,
+// as well as its text. The text alone gave the leftover of Lap@B the same name
+// in every message, so a second message's B was taken for the first's and not
+// stored; and two empty fields in one message were one row. A resend of the
+// same bytes is still one row. Found by the verifier on 21 Nov 2026.
+func TestEachUnreadableRecordIsItsOwn(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	store := func(message string, unreadable ...protocol.Unreadable) int {
+		t.Helper()
+		for i := range unreadable {
+			unreadable[i].Message = message
+		}
+		n, err := s.Append(ctx, "Start", protocol.FuncMarker, nil, unreadable)
+		if err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+		return n
+	}
+
+	if n := store("t=10:00:00.000|n=Lap@B", protocol.Unreadable{Raw: "B", Index: 1}); n != 1 {
+		t.Errorf("the first B: %d new, want 1", n)
+	}
+	if n := store("t=10:05:00.000|n=Lap@B", protocol.Unreadable{Raw: "B", Index: 1}); n != 1 {
+		t.Errorf("a second message's B: %d new, want 1: taken for the first message's", n)
+	}
+	if n := store("t=10:05:00.000|n=Lap@B", protocol.Unreadable{Raw: "B", Index: 1}); n != 0 {
+		t.Errorf("the second message resent: %d new, want 0", n)
+	}
+	if n := store("t=10:10:00.000|n=Lap@@", protocol.Unreadable{Raw: "", Index: 1},
+		protocol.Unreadable{Raw: "", Index: 2}); n != 2 {
+		t.Errorf("two empty fields in one message: %d new, want 2", n)
+	}
+	if got := quarantined(t, s); got != 4 {
+		t.Errorf("%d quarantined, want 4", got)
+	}
+}
+
+// A stop that arrives while a write is under way lets it finish. Cut short,
+// the write failed with whatever the database library said once the stop had
+// undone it, "transaction has already been committed or rolled back" or
+// "statement is closed", neither of which says it was the stop; the listener
+// logged ERROR, and the status page said FAILING, "Check the disk", about once
+// in fifty stops during traffic. Found by the verifier on 21 Nov 2026. Here the
+// write waits for a lock another connection holds, the stop arrives while it
+// waits, and the lock is then let go.
+func TestAStopDoesNotCutAWriteUnderWay(t *testing.T) {
+	s := open(t)
+	other, err := Open(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	bg := context.Background()
+	conn, err := other.db.Conn(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(bg, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("taking the write lock: %v", err)
+	}
+
+	ctx, stop := context.WithCancel(bg)
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Append(ctx, "10KM", protocol.FuncPassing,
+			[]protocol.Record{{"c": "0000041", "t": "13:11:30.904"}}, nil)
+		done <- err
+	}()
+	time.Sleep(200 * time.Millisecond) // the write is waiting for the lock
+	stop()
+	time.Sleep(100 * time.Millisecond)
+	if _, err := conn.ExecContext(bg, "ROLLBACK"); err != nil {
+		t.Fatalf("letting go of the lock: %v", err)
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("a write under way when the stop came returned %v, want it finished", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the write had not returned 10 s after the lock was let go")
+	}
+	if n := count(t, s); n != 1 {
+		t.Errorf("%d stored, want the 1 the write was given", n)
+	}
+}
+
+// A stop that has arrived before a write begins is reported as the stop, with
+// nothing written, so the listener and the status page can tell it from a
+// failure.
+func TestAStopBeforeAWriteIsReportedAsTheStop(t *testing.T) {
+	s := open(t)
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	_, err := s.Append(ctx, "10KM", protocol.FuncPassing,
+		[]protocol.Record{{"c": "0000041", "t": "13:11:30.904"}}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Append after the stop returned %v, want the cancellation", err)
+	}
+	if n := count(t, s); n != 0 {
+		t.Errorf("%d stored after the stop, want 0", n)
 	}
 }

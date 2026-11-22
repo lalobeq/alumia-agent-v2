@@ -369,3 +369,31 @@ func TestAnUnreadableRecordDoesNotCostTheMessage(t *testing.T) {
 		})
 	}
 }
+
+// Each unreadable record carries the message it came in and its place there,
+// which is what the store names it by. Its text alone gave the leftover of a
+// name typed as Lap@B the same name in every message. Found by the verifier on
+// 21 Nov 2026.
+func TestAnUnreadableRecordCarriesItsMessageAndPlace(t *testing.T) {
+	m, err := ParseMessage("Start@Marker@t=10:05:00.000|n=Lap@B@@42")
+	if err != nil {
+		t.Fatalf("ParseMessage: %v", err)
+	}
+	_, unreadable, _, err := m.Records()
+	if err != nil {
+		t.Fatalf("Records: %v", err)
+	}
+	want := []Unreadable{
+		{Raw: "B", Message: "t=10:05:00.000|n=Lap@B@", Index: 1},
+		{Raw: "", Message: "t=10:05:00.000|n=Lap@B@", Index: 2},
+	}
+	if len(unreadable) != len(want) {
+		t.Fatalf("%d unreadable, want %d: %+v", len(unreadable), len(want), unreadable)
+	}
+	for i, u := range unreadable {
+		if u.Raw != want[i].Raw || u.Message != want[i].Message || u.Index != want[i].Index {
+			t.Errorf("unreadable %d = {Raw %q, Message %q, Index %d}, want {Raw %q, Message %q, Index %d}",
+				i, u.Raw, u.Message, u.Index, want[i].Raw, want[i].Message, want[i].Index)
+		}
+	}
+}

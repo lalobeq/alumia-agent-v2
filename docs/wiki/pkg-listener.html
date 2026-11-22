@@ -61,7 +61,7 @@
     <span><b>Status</b> complete — Phase 2 and its gate are done</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/listener</span>
     <span><b>Files</b> listener.go, conn.go, idle.go</span>
-    <span><b>Coverage</b> 99.1% of statements</span>
+    <span><b>Coverage</b> 99.3% of statements, measured 21 Nov 2026</span>
   </div>
 </header>
 
@@ -140,7 +140,8 @@
     <p class="role"><b>The promise includes the records that could not be read.</b> They are in
       <code>Unreadable</code>, with their text as it arrived, and the acknowledgement covers the
       whole message, so a sink must keep them too. Each one is logged as a warning with the
-      message number. A message is refused whole, neither stored nor acknowledged, only when its
+      message number, once the sink has stored it: logged before, until 21&nbsp;Nov&nbsp;2026, it
+      said the record was kept when the write then failed. A message is refused whole, neither stored nor acknowledged, only when its
       records cannot be told from its number: no records, or a last field that cannot be a number.
       A number that can be read but not written back, such as <code>10|16</code>, is the other
       way round: the batch is stored, the reply is refused, and the error log says so. The sender
@@ -265,12 +266,13 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
   <p>
     <code>idle.go</code>. One wrapper around the connection, refreshing the read deadline before
     every read. Two limits, and each read&rsquo;s deadline is whichever ends first: the silence
-    limit, <code>idle_timeout</code> after now, and the message limit, four times that after the
-    agent last began waiting for a message.
+    limit, <code>idle_timeout</code> after now, and the message limit, four times that and never
+    less than ten minutes, after the agent last began waiting for a message.
   </p>
 
   <div class="api">
-    <span class="sig">const <b>messageLimitFactor</b> = 4  <i>&nbsp;// unexported</i></span>
+    <span class="sig">const ( <b>messageLimitFactor</b> = 4; <b>messageLimitFloor</b> = 10 * time.Minute )  <i>&nbsp;// unexported</i></span>
+    <span class="sig">func <b>handle</b>(sink Sink, enc *protocol.Encoder, idle, floor time.Duration, log *slog.Logger) Handler  <i>&nbsp;// unexported</i></span>
     <span class="sig">type <b>idleConn</b> struct { net.Conn; idle time.Duration; limit time.Duration; since time.Time; byLimit bool }  <i>&nbsp;// unexported</i></span>
     <span class="sig">func (c *idleConn) <b>waiting</b>()  <i>&nbsp;// unexported</i></span>
     <p class="role">Because the deadline is set before <em>each</em> read, what it bounds is the
@@ -280,7 +282,13 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
     <p class="role">Setting the deadline is itself a call that can fail, and it happens before the
       read rather than during it. A connection closed between one message and the next surfaces
       there, and the error is returned rather than read past: carrying on without a deadline is how
-      a watchdog silently stops being one.</p>
+      a watchdog silently stops being one. No test reached that branch until
+      21&nbsp;Nov&nbsp;2026: the one named for it left through the reply&rsquo;s deadline instead.
+      <code>TestAFailedReadDeadlineIsReturnedNotReadPast</code> now drives it directly.</p>
+    <p class="role"><code>Handle</code> is <code>handle</code> with the floor it has in
+      production. The tests of the message limit call <code>handle</code> with a floor of zero, so
+      the limit is four times their idle timeout of 100&nbsp;ms; with the real floor they would
+      wait ten minutes, or pass without testing anything.</p>
     <p class="role"><code>waiting</code> restarts the message limit. The read loop calls it when
       the connection opens and after each message has been <em>handled</em>, not when it arrived,
       so time the agent spends on its own work, a slow disk, never counts against the sender. A
@@ -301,8 +309,16 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
       The message limit is a bound on message length, which is the trap below, so it is a second
       limit and never a replacement: four times the idle timeout, 12 minutes by default, far
       beyond any healthy message. One is at most 256&nbsp;KB, and even 50&nbsp;KB at 1&nbsp;KB/s
-      arrives in under a minute. A mistaken cut costs a reconnect; the sender resends what it has
-      not had acknowledged.
+      arrives in under a minute.
+    </p>
+    <p>
+      <b>Never less than ten minutes.</b> Four times alone made a short idle timeout a short limit
+      on message length: at 10&nbsp;s, which the drills use, 40&nbsp;s, while 50&nbsp;KB at
+      1&nbsp;KB/s needs 50. This page said a mistaken cut costs a reconnect. It costs the message:
+      the sender resends the same bytes at the same speed, so the cut comes back on every
+      connection. Found by the verifier on 21&nbsp;Nov&nbsp;2026. The cost of the floor: at a short
+      idle timeout, a peer that never finishes a message holds a connection slot for up to ten
+      minutes.
     </p>
   </div>
 
@@ -496,7 +512,8 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
       <tr><td>Abrupt close</td><td>A reset part-way through a Passing.</td><td>Nothing stored, that connection lost, the agent still serving.</td></tr>
       <tr><td>Half-open</td><td>The peer closes its writing side but keeps reading.</td><td>The acknowledgement it is already owed still arrives.</td></tr>
       <tr><td>Garbage</td><td>4KB of random bytes.</td><td>No reply, nothing stored, no wedge.</td></tr>
-      <tr><td>Structured nonsense</td><td>Eight things shaped like the protocol and wrong in different ways.</td><td>None answered, none stored — these reach the parser rather than dying at the boundary.</td></tr>
+      <tr><td>Structured nonsense</td><td>Seven things shaped like the protocol and wrong in different ways, none of which can be acknowledged.</td><td>None answered, none stored — these reach the parser rather than dying at the boundary.</td></tr>
+      <tr><td>Unreadable records</td><td>Four Passings and Markers with a usable number and a record that cannot be read: nothing but separators, a duplicate key, one bad among good, a typed <code>|</code>.</td><td>Each acknowledged, and the sink handed the bad record with the good ones.</td></tr>
       <tr><td>Truncation</td><td>A message one terminator short.</td><td>The connection goes; there is no resynchronisation marker to recover with.</td></tr>
       <tr><td>Two at once</td><td>Two exporters live together, traffic interleaved, twenty passings each.</td><td>Every acknowledgement correct, every batch stored once.</td></tr>
       <tr><td>One bad, one good</td><td>One peer resets mid-garbage while another is mid-conversation.</td><td>The good one notices nothing.</td></tr>

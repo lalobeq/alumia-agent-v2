@@ -331,14 +331,24 @@ CREATE INDEX events_undelivered
   <h2>Identity</h2>
   <div class="api">
     <span class="sig">func <b>EventID</b>(location, function string, r protocol.Record) string</span>
-    <span class="sig">func <b>UnreadableID</b>(location, function, raw string) string</span>
+    <span class="sig">func <b>UnreadableID</b>(location, function string, u protocol.Unreadable) string</span>
     <p class="role">An event is named by what it says, not by when it arrived. SHA-256 over the
       location, the function and the record&rsquo;s pairs, hex encoded.</p>
     <p class="role"><code>UnreadableID</code> names a record that could not be read the same way,
-      from its raw text, so the sender&rsquo;s resend lands on the same row. It can never equal an
-      <code>EventID</code>: it hashes three fields and <code>EventID</code> always an even number,
-      and since every field is written with its length first, the bytes can be read back only one
-      way.</p>
+      from content: its location and function, the message it came in, its place in that message,
+      and its own text. The sender&rsquo;s resend of the same bytes lands on the same row. It can
+      never equal an <code>EventID</code>: it hashes five fields and <code>EventID</code> always an
+      even number, and since every field is written with its length first, the bytes can be read
+      back only one way. The text is hashed although the message and the place decide it, because
+      without it the count would be four.</p>
+    <p class="role"><b>The message and the place since 21&nbsp;Nov&nbsp;2026.</b> The text alone
+      named one before, and the text of a leftover is often the same in many messages: a name
+      typed as <code>Lap@B</code> leaves <code>B</code> in each, and <code>Lap@</code> an empty
+      field. A second message&rsquo;s leftover was taken for the first&rsquo;s and not stored,
+      although its message had been acknowledged, and the status page counted it as already held;
+      two empty fields in one message were one row. Found by the verifier. If the sender ever
+      regrouped records into different messages when it resent them, a leftover would get a
+      second row: a copy kept, never one lost. Timing &amp; Scoring is not known to regroup.</p>
   </div>
 
   <div class="callout rule">
@@ -413,6 +423,16 @@ CREATE INDEX events_undelivered
       transaction, because one connection per source appends at once, and comparing
       <code>Count</code> before and after would credit another connection&rsquo;s records to this
       batch.</p>
+    <p class="role"><b>A stop does not cut a write that has begun.</b> A stop that has already
+      arrived is returned as the stop, carrying the cancellation, with nothing written. One that
+      arrives once the write has begun lets it finish. Cut short, the write failed with whatever
+      the database library said once the stop had undone it, &ldquo;transaction has already been
+      committed or rolled back&rdquo; or &ldquo;statement is closed&rdquo;, which do not say it was
+      the stop, so the listener logged ERROR and the status page said FAILING, &ldquo;Check the
+      disk&rdquo;, about once in fifty stops during traffic. Found by the verifier on
+      21&nbsp;Nov&nbsp;2026. Finishing costs a stop at most one write: the wait for the lock, up to
+      <code>busy_timeout</code>, and one flush. A real failure during a stop is still a
+      failure.</p>
     <p class="role"><code>unreadable</code> are the records in the same message that could not be
       read. They go in the same transaction, as events quarantined from the moment they arrive:
       the raw text in <code>record</code>, and a reason beginning <code>unreadable when
@@ -424,7 +444,7 @@ CREATE INDEX events_undelivered
       an empty field (see <a href="pkg-protocol.html"><code>Records</code></a>):
       <code>ParseRecord("")</code> reads it as a record with no pairs, so a released empty row
       would be sent as an event with nothing in it. Nothing calls <code>Release</code> yet; whatever
-      first does, in Phase&nbsp;6, has to account for it.</p>
+      first does has to account for it.</p>
     <p class="role">It takes the parts rather than a <code>listener.Batch</code> so this package
       does not import the listener: the dependency would run the wrong way, since sockets are
       built on storage and not the reverse. Both know <code>protocol</code>, and

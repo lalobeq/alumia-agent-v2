@@ -38,6 +38,17 @@ const structural = fieldSep + pairSep + "$"
 type Unreadable struct {
 	Raw string // the record exactly as it arrived, between its two separators
 	Err error  // why ParseRecord refused it
+
+	// Message is every record of the message it came in, as they arrived,
+	// with the separator between them, and Index is its place among them,
+	// from 0. The store names it by both, and by Raw: its text alone did not
+	// tell two apart. A name typed as Lap@B leaves the same B in every message
+	// that carries it, and the empty field of Lap@ is the same everywhere, so
+	// a second message's leftover was taken for the first's and not stored,
+	// although its message was acknowledged. Found by the verifier on 21 Nov
+	// 2026.
+	Message string
+	Index   int
 }
 
 // Records splits a Passing or Marker into its records and the message number
@@ -102,19 +113,25 @@ func (m Message) Records() (recs []Record, unreadable []Unreadable, number strin
 
 	fields := m.Data[:len(m.Data)-1]
 	recs = make([]Record, 0, len(fields))
-	for _, f := range fields {
+	for i, f := range fields {
 		if f == "" {
-			unreadable = append(unreadable, Unreadable{Raw: f, Err: fmt.Errorf(
+			unreadable = append(unreadable, Unreadable{Raw: f, Index: i, Err: fmt.Errorf(
 				"%w: an empty record, which is what a value ending in %q looks like from here",
 				ErrMalformed, fieldSep)})
 			continue
 		}
 		r, err := ParseRecord(f)
 		if err != nil {
-			unreadable = append(unreadable, Unreadable{Raw: f, Err: err})
+			unreadable = append(unreadable, Unreadable{Raw: f, Index: i, Err: err})
 			continue
 		}
 		recs = append(recs, r)
+	}
+	if len(unreadable) > 0 {
+		whole := strings.Join(fields, fieldSep)
+		for i := range unreadable {
+			unreadable[i].Message = whole
+		}
 	}
 	return recs, unreadable, number, nil
 }

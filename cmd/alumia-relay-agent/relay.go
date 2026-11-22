@@ -403,6 +403,12 @@ func sink(st *store.Store, h *health, wake chan struct{}) listener.Sink {
 		if err != nil {
 			return err
 		}
+		// The unreadable records count here too, and are not among the
+		// passings stored, which the page shows apart as quarantined. Since 21
+		// Nov 2026 each is named by the message it came in, so one is already
+		// held only when its message is sent again: a resend, as for the rest.
+		// Named by its text alone, two messages that left the same leftover
+		// raised this on a race where nothing was resent.
 		h.deduplicated(len(b.Records) + len(b.Unreadable) - inserted)
 
 		// After the store, never before: a wake sent first would start a drain

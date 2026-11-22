@@ -8,17 +8,27 @@ import (
 	"time"
 )
 
-// messageLimitFactor sets the message limit: how long a connection may go
-// without completing a message, as a multiple of the idle timeout. 12 minutes
-// at the default of 3.
+// messageLimitFactor and messageLimitFloor set the message limit: how long a
+// connection may go without completing a message. Four times the idle
+// timeout, and never less than ten minutes: 12 minutes at the default of 3.
 //
 // It is a second bound, looser by design, and not a replacement for the
 // silence limit: a deadline on message length is the trap the silence limit
-// exists to avoid, because it cuts a slow, healthy Passing. Four times is far
-// beyond any healthy message. One is at most 256 KB, and even 50 KB at 1 KB/s
-// arrives in under a minute. Derived rather than configured, so there is no
-// second setting to get wrong, and it scales with the first.
-const messageLimitFactor = 4
+// exists to avoid, because it cuts a slow, healthy Passing. One is at most
+// 256 KB, and even 50 KB at 1 KB/s arrives in under a minute. Derived rather
+// than configured, so there is no second setting to get wrong.
+//
+// The floor because the multiple alone made a short idle timeout a short
+// limit on message length. At 10 s, which the drills use, the limit was 40 s,
+// and a 50 KB message at 1 KB/s needs 50; the sender resends the same bytes at
+// the same speed, so the cut came back on every connection and the message
+// never arrived. Found by the verifier on 21 Nov 2026. The cost: at a short
+// idle timeout, a peer that never finishes a message holds a connection slot
+// for up to ten minutes.
+const (
+	messageLimitFactor = 4
+	messageLimitFloor  = 10 * time.Minute
+)
 
 // errNoMessage marks a connection closed by the message limit, so the log can
 // say so: the peer is not silent, which is what the other limit reports, it is

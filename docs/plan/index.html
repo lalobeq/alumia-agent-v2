@@ -1344,7 +1344,26 @@
         considered and rejected: nothing available confirms numbers are always digits, and being
         wrong would refuse every message.
       </p>
-      <span class="stamp">19 Nov 2026</span>
+      <p>
+        <b>Changed on 21 Nov: named by its message and its place there, not its text alone.</b>
+        The text of a leftover is often the same in many messages: a name typed as
+        <code>Lap@B</code> leaves <code>B</code> in each. A second message&rsquo;s leftover was
+        taken for the first&rsquo;s and not stored, although its message had been acknowledged, and
+        the status page counted it as already held on a race where nothing was resent. The second
+        listener pass showed it. <code>Records</code> now gives each unreadable record the text of
+        its message and its index, and <code>UnreadableID</code> hashes those with the location,
+        the function and its text: five fields, still odd against <code>EventID</code>&rsquo;s
+        even number. A resend of the same bytes still lands on the same row. If the sender ever
+        regrouped records into different messages when it resent them, a leftover would get a
+        second row: a copy kept, never one lost. The verifier proposed the field before the
+        leftover instead, which carries its time; the whole message covers that and two
+        identical leftovers in one message as well. Its other proposal, sorting the pieces so a
+        resend with its pairs reordered lands on the same row, was not taken: Timing &amp; Scoring
+        resends the same bytes, and a cut record reordered splits in different places, so sorting
+        would not make them match. No rescue code for rows named the old way: no venue runs the
+        agent yet.
+      </p>
+      <span class="stamp">19 Nov 2026, changed 21 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -1367,7 +1386,40 @@
         it. That would need authentication, which is out of scope; a cap on connections per
         address is listed as possible work.
       </p>
-      <span class="stamp">19 Nov 2026</span>
+      <p>
+        <b>Changed on 21 Nov: never less than ten minutes.</b> Derived from the silence limit, the
+        message limit became short whenever <code>idle_timeout</code> was: at 10&nbsp;s, which the
+        drills use, 40&nbsp;s, while 50&nbsp;KB at 1&nbsp;KB/s needs 50. And a wrong cut does not
+        cost one reconnect, as this decision said: the sender resends the same bytes at the same
+        speed, so the cut comes back on every connection and the message never arrives. The second
+        listener pass showed it. The limit is now four times <code>idle_timeout</code> or ten
+        minutes, whichever is longer; at the default it is still 12 minutes. The cost: at a short
+        idle timeout, a peer that never finishes a message holds a slot for up to ten minutes.
+      </p>
+      <span class="stamp">19 Nov 2026, changed 21 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>A stop lets a write that has begun finish</h3>
+      <p>
+        A stop that landed inside <code>Append</code> was reported as a disk failure about once in
+        fifty: the listener logged ERROR, &ldquo;these passings are not stored&rdquo;, and the status
+        page said FAILING, &ldquo;Check the disk&rdquo;, at the moment somebody reads the log to see
+        whether the agent stopped cleanly. The fix of 19 Nov told the stop from a failure by the
+        error carrying the cancellation, and once the stop had undone a write, the database library
+        said &ldquo;transaction has already been committed or rolled back&rdquo; or &ldquo;statement
+        is closed&rdquo;, neither of which carries it. Found by the second listener pass.
+      </p>
+      <p>
+        <b>Finish it, rather than read those errors as the stop.</b> <code>Append</code> returns the
+        stop if it has already arrived, with nothing written, and otherwise runs the write on a
+        context the stop does not cancel. Reading those two errors as the stop was the narrower
+        change, and would have called a real failure in the same moment a stop. The cost: a stop
+        waits for at most one write, the wait for the lock, up to <code>busy_timeout</code>, and
+        one flush. A passing stored during the stop may not be acknowledged; the sender resends it,
+        and the resend is the same row.
+      </p>
+      <span class="stamp">21 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -1493,7 +1545,14 @@
         uploader reads stored records back with <code>ParseRecord</code>. The reference refuses an
         empty record in its record parser; same rule, different place.
       </p>
-      <span class="stamp">20 Nov 2026</span>
+      <p>
+        <b>Changed on 21 Nov: each empty field is its own row.</b> They shared one, named by their
+        content, on the grounds that they carry nothing. But each was half of a value whose other
+        half went into the readable record beside it, so one row lost which message it belonged to,
+        and the page counted every one after the first as already held. Each is now named by its
+        message and its place there, as every unreadable record is; see the decision of 19 Nov.
+      </p>
+      <span class="stamp">20 Nov 2026, changed 21 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -3987,6 +4046,37 @@
           the limit reaches only the log under test. Both tests still catch the break each was
           written for. <code>windows-tests</code> passed on that commit, and both broken crash-test
           writers failed there as they must.
+        </td>
+      </tr>
+      <tr>
+        <td>21 Nov 2026</td>
+        <td>
+          Ran the verifier a second time on <code>internal/listener</code>, against the four
+          commits of 19 Nov that fixed the first pass. The acknowledgement rule held: none before the
+          sink returns nil, none after a failure, none on another connection. Three defects, all
+          fixed (see Decisions):
+          an unreadable leftover was named by its text alone, so a second message&rsquo;s was taken
+          for the first&rsquo;s and not stored, although its message was acknowledged;
+          a stop inside a store write was reported as a disk failure about once in fifty stops;
+          and the message limit cut a slow healthy message, on every resend, when
+          <code>idle_timeout</code> was short.
+          Smaller ones fixed with them: the warning that an unreadable record is kept was logged
+          before the sink ran, and said so when the write then failed; the test named for a failed
+          read deadline never reached that branch, so a new test drives it and the old one is
+          renamed for what it checks; a store comment said a released unreadable row would only be
+          quarantined again, which an empty one would not; the listener page had a stale drill table,
+          count and coverage figure; and on Windows the drills cannot stop the agent politely, since
+          Go cannot send another process an interrupt there, so the harness, which ignored the
+          error and killed it after 5&nbsp;s, now says so and the polite-stop drill skips.
+          Each new test was seen failing first. Each fix was then broken on purpose and caught:
+          the message left out of the name, the place left out of it, <code>Records</code> filling
+          in no message (the first try at that break did not compile, and was redone), the check
+          before a write removed, the read deadline&rsquo;s error read past, and the floor removed.
+          The verifier&rsquo;s stress test of stops, 13&nbsp;s under <code>-race</code>, passed
+          against the fix and was not kept; a test with a write waiting for a lock that another
+          connection holds, stopped while it waits, does the same in a third of a second. Its test
+          of a reordered resend was not adopted, with the reason in Decisions. <code>make
+          drill</code> passed, 59&nbsp;s.
         </td>
       </tr>
     </tbody>
