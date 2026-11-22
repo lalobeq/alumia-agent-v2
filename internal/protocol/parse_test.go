@@ -287,3 +287,20 @@ func TestExcerptLeavesShortInputAlone(t *testing.T) {
 		}
 	}
 }
+
+// excerpt stepped back to the start of a character with no limit, so text
+// whose first 65 bytes were all continuation bytes, which no valid UTF-8 has,
+// came back as "..." and the warning about it quoted none of it. A character
+// is at most utf8.UTFMax bytes, so a start more than three bytes back is not
+// there to find. Found by the verifier on 22 Nov 2026.
+func TestAnExcerptOfBrokenTextKeepsItsBytes(t *testing.T) {
+	broken := strings.Repeat("\x80", 100)
+	for _, s := range []string{
+		broken,
+		"x" + broken, // one start of a character, far back: stepping back to it kept only the x
+	} {
+		if got, want := excerpt(s), s[:excerptMax]+"..."; got != want {
+			t.Errorf("excerpt(%q) = %q, want %q", s, got, want)
+		}
+	}
+}

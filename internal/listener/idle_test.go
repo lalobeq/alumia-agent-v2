@@ -150,7 +150,7 @@ func TestClosingFromThisSideIsNotAFailure(t *testing.T) {
 			testEncoder(t), time.Minute, log)(context.Background(), server)
 	}()
 
-	io.WriteString(client, "10KM@Passing@c=1@1@$")
+	io.WriteString(client, "10KM@Passing@t=13:11:30.904|c=1@1@$")
 	select {
 	case <-delivered:
 	case <-time.After(settle):
@@ -186,7 +186,7 @@ func TestAConnectionClosedWhileHandlingIsNotAFailure(t *testing.T) {
 			testEncoder(t), time.Minute, log)(context.Background(), server)
 	}()
 
-	io.WriteString(client, "10KM@Passing@c=1@1@$T&S@Ping@$")
+	io.WriteString(client, "10KM@Passing@t=13:11:30.904|c=1@1@$T&S@Ping@$")
 	mustReturn(t, done, "a handler whose deadline call failed")
 
 	if out := logs.String(); strings.Contains(out, "level=ERROR") {
@@ -368,13 +368,13 @@ func TestTheAgentsOwnWorkDoesNotCountAgainstTheSender(t *testing.T) {
 	})
 	defer client.Close()
 
-	io.WriteString(client, "10KM@Passing@c=0000041@1016@$")
+	io.WriteString(client, "10KM@Passing@t=13:11:30.904|c=0000041@1016@$")
 	ack := "Test@AckPassing@1016@$"
 	client.SetReadDeadline(time.Now().Add(settle))
 	if _, err := io.ReadFull(client, make([]byte, len(ack))); err != nil {
 		t.Fatalf("reading the first acknowledgement: %v\n%s", err, logs.String())
 	}
-	io.WriteString(client, "10KM@Passing@c=0000042@1017@$")
+	io.WriteString(client, "10KM@Passing@t=13:11:30.904|c=0000042@1017@$")
 	client.CloseWrite()
 	mustReturn(t, done, "a handler behind a slow sink")
 

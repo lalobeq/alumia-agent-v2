@@ -141,6 +141,8 @@ type session struct {
 	idle time.Duration
 	log  *slog.Logger
 	peer string
+
+	warned map[string]bool // the unknown functions already warned about
 }
 
 // dispatch handles one message and reports whether the connection survives it.
@@ -162,10 +164,56 @@ func (s *session) dispatch(ctx context.Context, m protocol.Message) bool {
 		// Valid V2 this agent has no handler for. The specification says a
 		// server should ignore what it does not recognise, so a vendor
 		// addition must not take the connection down.
-		s.log.Debug("ignoring a function this agent does not implement",
-			"peer", s.peer, "function", m.Function)
+		s.unknownFunction(m)
 		return true
 	}
+}
+
+// implemented reports whether dispatch has a case for function. It must list
+// the same functions as dispatch does.
+func implemented(function string) bool {
+	switch function {
+	case protocol.FuncPong, protocol.FuncPing, protocol.FuncPassing, protocol.FuncMarker:
+		return true
+	}
+	return false
+}
+
+// unknownFunctionsWarned bounds how many different unknown functions one
+// connection is warned about. Past it they go to debug, so a peer that sends
+// a new name in every message cannot grow the set without end.
+const unknownFunctionsWarned = 8
+
+// unknownFunction says that m is being ignored: at Warn, once per function on
+// a connection, and at debug after that.
+//
+// Timing & Scoring sends nothing on its own that this agent does not
+// implement, so an unknown function is either the vendor adding one, worth one
+// line, or a location name with an "@" in it. The format cannot escape an
+// "@", so that moves every field one place right: Fin@ish reads as location
+// Fin sending a function called ish, and everything from it is ignored, its
+// Pong included. Nothing is lost, since the sender keeps what is not
+// acknowledged, but the location never reaches the server. At debug only, as
+// this was until 22 Nov 2026, nobody was told why; found by the verifier.
+func (s *session) unknownFunction(m protocol.Message) {
+	if s.warned[m.Function] || len(s.warned) >= unknownFunctionsWarned {
+		s.log.Debug("ignoring a function this agent does not implement",
+			"peer", s.peer, "location", m.Source, "function", m.Function)
+		return
+	}
+	if s.warned == nil {
+		s.warned = make(map[string]bool)
+	}
+	s.warned[m.Function] = true
+
+	if len(m.Data) > 0 && implemented(m.Data[0]) {
+		s.log.Warn("ignoring a location whose name seems to contain an \"@\", which the format "+
+			"cannot carry: nothing from it is answered or stored",
+			"peer", s.peer, "location", m.Source+"@"+m.Function, "function", m.Data[0])
+		return
+	}
+	s.log.Warn("ignoring a function this agent does not implement",
+		"peer", s.peer, "location", m.Source, "function", m.Function)
 }
 
 // store is the one place an acknowledgement for data is produced, and the

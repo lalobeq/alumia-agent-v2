@@ -571,7 +571,7 @@ func TestNothingReachesTheSinkAfterTheStop(t *testing.T) {
 		Handle(sink, testEncoder(t), time.Minute, log)(ctx, server)
 	}()
 
-	io.WriteString(client, "10KM@Passing@c=1@101@$10KM@Passing@c=2@102@$10KM@Passing@c=3@103@$")
+	io.WriteString(client, "10KM@Passing@t=13:11:30.904|c=1@101@$10KM@Passing@t=13:11:30.904|c=2@102@$10KM@Passing@t=13:11:30.904|c=3@103@$")
 	select {
 	case <-entered:
 	case <-time.After(settle):

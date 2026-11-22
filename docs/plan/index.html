@@ -1552,7 +1552,74 @@
         and the page counted every one after the first as already held. Each is now named by its
         message and its place there, as every unreadable record is; see the decision of 19 Nov.
       </p>
-      <span class="stamp">20 Nov 2026, changed 21 Nov 2026</span>
+      <p>
+        <b>Changed on 22 Nov: a case of a wider rule.</b> An empty field has no time in it, and a
+        record with no time is now unreadable, whatever else it holds; see the next decision. The
+        empty field keeps its own branch and its own message in the log, because that message says
+        what it most likely is.
+      </p>
+      <span class="stamp">20 Nov 2026, changed 21 and 22 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>A record with no time is unreadable</h3>
+      <p>
+        The empty-field rule caught a value cut at its end, and an unreadable leftover such as the
+        <code>B</code> of <code>Lap@B</code> was caught already. A leftover that reads was not: a bib
+        text typed as <code>A@x=1</code> left <code>x=1|b=997</code>, in the order the real
+        exporter writes its keys, and that was stored and sent as a passing with a bib, no chip and
+        no time. A marker named <code>Split@km=5</code> sent one of <code>km=5</code>. Nothing was
+        logged, and the server contract does not say a server must refuse a record like that, so
+        the client&rsquo;s server might have kept it as something. Found by the verifier on
+        <code>internal/protocol</code>.
+      </p>
+      <p>
+        <b>Now <code>Records</code> treats a record with no <code>t</code>, or an empty one, as
+        unreadable</b>: stored with its text, quarantined, never sent, as every unreadable record
+        is. A Passing carries <code>t</code> in the default set of keys (vendor manual, printed
+        page 9), the manual&rsquo;s Marker example carries one too (printed page 7), and the agent
+        never asks for fewer keys. A typed <code>@</code> cuts a
+        value into pieces and only the first keeps the <code>t</code>, so every other piece is
+        caught, whatever it looks like.
+      </p>
+      <p>
+        <b>The costs.</b> The protocol package now looks at one key by name, which it avoided on
+        purpose: <code>n</code> means different things in different records, and no other key is
+        interpreted there. A record from some future exporter without a <code>t</code> would be
+        kept and not sent. The first piece still reads, with its value cut short, as
+        <code>Lap@B</code> always did. Typed text that itself carries a <code>t=</code> after the
+        <code>@</code> still gets through. And 43 test messages that carried only a chip now carry a
+        time, so that each test still tests a readable passing.
+      </p>
+      <span class="stamp">22 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>A function the agent does not know is warned about, once per function on a connection</h3>
+      <p>
+        A location name with an <code>@</code> in it moves every field one place right, since the
+        format cannot escape one: <code>Fin@ish</code> reads as location <code>Fin</code> sending a
+        function called <code>ish</code>. The agent ignored everything from it, its Pong included,
+        and said so only at debug, so the location never reached the server and the log at info
+        said nothing. Found by the verifier on <code>internal/protocol</code>. Nothing is lost:
+        the sender keeps what is not acknowledged.
+      </p>
+      <p>
+        <b>Now an unknown function is a warning</b>, once per function on a connection, and at
+        debug after that. When the field after it is a function the agent implements, the warning
+        names the location as <code>Fin@ish</code> and says it seems to contain an <code>@</code>.
+        Timing &amp; Scoring sends nothing on its own that the agent does not implement, so the
+        warning should only ever mean that, or the vendor adding a function, which is worth one
+        line. At most eight different functions are warned about on a connection, so a peer
+        sending a new name in every message cannot grow the list without end.
+      </p>
+      <p>
+        Reading the shifted message as what it was meant to be was the other choice, and it was
+        not taken: it means guessing where the location name ends, and a guess that is wrong files
+        passings under the wrong location. Whether Timing &amp; Scoring allows an <code>@</code> in a
+        location name is not known.
+      </p>
+      <span class="stamp">22 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -4106,6 +4173,33 @@
           <a href="../wiki/server-contract-es.html">server-contract-es.html</a>, with the
           wiki&rsquo;s style copied into the page, and every change to the English page since has
           changed it too; the list was not updated then.
+        </td>
+      </tr>
+      <tr>
+        <td>22 Nov 2026</td>
+        <td>
+          Ran the verifier a second time on <code>internal/protocol</code>, against the two commits
+          that changed it since the first pass: cc9eafe of 20 Nov and 88bb5c4 of 22 Nov. What the
+          store names an unreadable record by held under every attack, including a new fuzz target
+          that ran 17.7 million inputs. Three defects, all fixed (see Decisions for the first two):
+          a typed <code>@</code> followed by text with an <code>=</code> in it left a piece that
+          read, and was stored and sent as a record nobody sent; a location name with an
+          <code>@</code> in it made everything from that location ignored, with nothing said at
+          info; and <code>excerpt</code> stepped back with no limit, so text that was not UTF-8
+          could be quoted as nothing but <code>...</code>. A store comment and the store page said
+          a released unreadable row would only be quarantined again, except an empty one; a record
+          with no time reads too, and both now say so. The protocol page&rsquo;s sentence that an
+          <code>@</code> in a value is reported rather than lost was wrong until today.
+          Each new test was seen failing first. Each fix was then broken on purpose and caught: the
+          time check removed, an empty time let through, the step back unbounded again, the cut at
+          64 removed, the warning back at debug, nothing remembered so every message warns, the
+          <code>@</code> in a location not told apart, and the cap of eight removed. The step back
+          unbounded was not caught at first, because the cut at 64 alone rescues text that is all
+          broken bytes; a second case, one valid letter in front of them, catches it. Two of the
+          verifier&rsquo;s tests were kept, <code>FuzzRecordsLocatesEveryUnreadable</code> and
+          <code>FuzzScanMessagesIgnoresReadBoundaries</code>, and the rest of its tests were not kept.
+          The fuzz targets that go through <code>Records</code> ran 30&nbsp;s each after the
+          change and found nothing. 43 test messages that carried only a chip now carry a time.
         </td>
       </tr>
     </tbody>

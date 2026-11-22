@@ -58,7 +58,7 @@
     thing that a reader can easily miss.
   </p>
   <div class="meta">
-    <span><b>Scope</b> 40 files, 8,923 lines — core logic only</span>
+    <span><b>Scope</b> 40 files, 9,004 lines — core logic only</span>
     <span><b>Order</b> the path of one passing, not the directory listing</span>
     <span><b>Skipped</b> <code>*_test.go</code>, by request</span>
     <span><b>Rewritten</b> 5 Oct 2026, in Simplified Technical English, with the code's words</span>
@@ -205,7 +205,7 @@
 
 <section>
   <h2>Stage 2 · The wire</h2>
-  <p class="note"><b>internal/protocol/</b> — 559 lines, in this order. About 45 minutes.</p>
+  <p class="note"><b>internal/protocol/</b> — 591 lines, in this order. About 45 minutes.</p>
   <ol class="steps">
     <li><b>framing.go</b> — where one message ends. <code>ScanMessages</code> is a
         <code>bufio.SplitFunc</code>. It finds the <code>@$</code> terminator, and it skips the
@@ -246,7 +246,7 @@
 
 <section>
   <h2>Stage 3 · The socket</h2>
-  <p class="note"><b>internal/listener/</b> — 610 lines, in this order. About an hour.</p>
+  <p class="note"><b>internal/listener/</b> — 658 lines, in this order. About an hour.</p>
   <ol class="steps">
     <li><b>listener.go</b> — <code>Bind</code> takes every configured source. It opens all of them
         or none. Then read <code>Serve</code> and <code>accept</code>: one goroutine for each
@@ -289,7 +289,7 @@
 
 <section>
   <h2>Stage 4 · The disk</h2>
-  <p class="note"><b>internal/store/</b> — 1,080 lines, in this order. About an hour.</p>
+  <p class="note"><b>internal/store/</b> — 1,081 lines, in this order. About an hour.</p>
   <ol class="steps">
     <li><b>store.go</b> — start with the <code>pragmas</code> and <code>migrations</code> slices at
         the top. They are the durability argument, in about forty lines. Then read

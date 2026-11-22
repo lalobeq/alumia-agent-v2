@@ -304,7 +304,7 @@ func TestExporterSeesNoAcknowledgementWhenTheSinkFails(t *testing.T) {
 
 	e := dial(t, addr)
 	e.handshake()
-	e.send("10KM@Passing@c=0000041@1016@$")
+	e.send("10KM@Passing@t=13:11:30.904|c=0000041@1016@$")
 	e.expectSilence(300 * time.Millisecond)
 
 	// The connection is still usable, which is the other half of the rule.
@@ -329,13 +329,13 @@ func TestAbruptCloseCostsOnlyThatConnection(t *testing.T) {
 
 	first := dial(t, addr)
 	first.handshake()
-	first.send("10KM@Passing@c=0000041@1016@$")
+	first.send("10KM@Passing@t=13:11:30.904|c=0000041@1016@$")
 	first.expect("Test@AckPassing@1016@$")
 	first.abruptClose()
 
 	second := dial(t, addr)
 	second.handshake()
-	second.send("Finish@Passing@c=0000042@1017@$")
+	second.send("Finish@Passing@t=13:11:30.904|c=0000042@1017@$")
 	second.expect("Test@AckPassing@1017@$")
 
 	mu.Lock()

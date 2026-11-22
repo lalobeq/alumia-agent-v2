@@ -3,6 +3,7 @@ package listener
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -226,7 +227,7 @@ func TestNothingIsAcknowledgedWhenTheSinkFails(t *testing.T) {
 		return errors.New("disk full")
 	}, time.Minute)
 
-	io.WriteString(h.client, "10KM@Passing@c=0000041@1016@$")
+	io.WriteString(h.client, "10KM@Passing@t=13:11:30.904|c=0000041@1016@$")
 	replies, logs := h.finish(t)
 
 	if replies != "" {
@@ -251,7 +252,7 @@ func TestAFailingSinkDoesNotEndTheConnection(t *testing.T) {
 		return errors.New("disk full")
 	}, time.Minute)
 
-	io.WriteString(h.client, "10KM@Passing@c=1@1@$10KM@Passing@c=2@2@$T&S@Ping@$")
+	io.WriteString(h.client, "10KM@Passing@t=13:11:30.904|c=1@1@$10KM@Passing@t=13:11:30.904|c=2@2@$T&S@Ping@$")
 	replies, _ := h.finish(t)
 
 	mu.Lock()
@@ -277,7 +278,7 @@ func TestTheAcknowledgementWaitsForTheSink(t *testing.T) {
 		return nil
 	}, time.Minute)
 
-	io.WriteString(h.client, "10KM@Passing@c=0000041@1016@$")
+	io.WriteString(h.client, "10KM@Passing@t=13:11:30.904|c=0000041@1016@$")
 
 	select {
 	case <-entered:
@@ -305,6 +306,68 @@ func TestUnknownFunctionIsIgnoredWithoutReplying(t *testing.T) {
 
 	if want := "Test@AckPing@$"; replies != want {
 		t.Errorf("replied %q, want the unknown function ignored and the ping answered", replies)
+	}
+}
+
+// Ignored, as the specification asks, but said at Warn, once per function on a
+// connection. Timing & Scoring sends nothing on its own that this agent does
+// not implement, so a function it does not know is either the vendor adding
+// one, worth one line, or a location name with an "@" in it, which the next
+// test is about.
+func TestAnUnknownFunctionIsWarnedOncePerConnection(t *testing.T) {
+	h := start(t, noSink, time.Minute)
+	io.WriteString(h.client, "Finish@Frobnicate@x@$Finish@Frobnicate@y@$T&S@Ping@$")
+	replies, logs := h.finish(t)
+
+	if want := "Test@AckPing@$"; replies != want {
+		t.Errorf("replied %q, want the unknown function ignored and the ping answered", replies)
+	}
+	if n := strings.Count(logs, "level=WARN"); n != 1 {
+		t.Errorf("%d warnings for one unknown function sent twice, want 1:\n%s", n, logs)
+	}
+	if !strings.Contains(logs, "function=Frobnicate") {
+		t.Errorf("the warning does not name the function:\n%s", logs)
+	}
+}
+
+// The functions warned about are remembered for the connection, so a peer
+// that sends a new name in every message would grow that set without end. It
+// stops at unknownFunctionsWarned, and the rest go to debug.
+func TestUnknownFunctionWarningsAreBounded(t *testing.T) {
+	h := start(t, noSink, time.Minute)
+	for i := range unknownFunctionsWarned + 5 {
+		io.WriteString(h.client, fmt.Sprintf("Finish@Frob%d@x@$", i))
+	}
+	_, logs := h.finish(t)
+
+	if n := strings.Count(logs, "level=WARN"); n != unknownFunctionsWarned {
+		t.Errorf("%d warnings for %d different unknown functions, want %d", n, unknownFunctionsWarned+5, unknownFunctionsWarned)
+	}
+}
+
+// A location name with an "@" in it moves every field one place right, since
+// the format cannot escape one: Fin@ish reads as location Fin sending a
+// function called ish. Everything that location sent was ignored, its Pong
+// included, so nothing was answered or stored, and the log said nothing at
+// info. Nothing is lost, since the sender keeps what is not acknowledged, but
+// the location never reached the server and nobody was told why. Found by the
+// verifier on 22 Nov 2026.
+func TestALocationNameWithAnAtIsSaidToHaveOne(t *testing.T) {
+	h := start(t, noSink, time.Minute)
+	io.WriteString(h.client, "Fin@ish@Pong@$Fin@ish@Passing@t=13:11:30.904|c=0000041@7@$")
+	replies, logs := h.finish(t)
+
+	if replies != "" {
+		t.Errorf("replied %q, want nothing: the messages cannot be read as what they are", replies)
+	}
+	var warn string
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.Contains(line, "level=WARN") {
+			warn = line
+		}
+	}
+	if !strings.Contains(warn, "location=Fin@ish") || !strings.Contains(warn, "function=Pong") {
+		t.Errorf("no warning naming the location as Fin@ish and the function as Pong:\n%s", logs)
 	}
 }
 
@@ -371,7 +434,7 @@ func TestHandleAcceptsANilLogger(t *testing.T) {
 			testEncoder(t), time.Minute, nil)(context.Background(), server)
 	}()
 
-	io.WriteString(client, "10KM@Passing@c=1@1@$")
+	io.WriteString(client, "10KM@Passing@t=13:11:30.904|c=1@1@$")
 	client.CloseWrite()
 
 	select {
@@ -425,7 +488,7 @@ func TestPassingWithABadRecordIsStoredWhole(t *testing.T) {
 		return nil
 	}, time.Minute)
 
-	io.WriteString(h.client, "10KM@Passing@c=1@c=2|garbage@c=3@1016@$T&S@Ping@$")
+	io.WriteString(h.client, "10KM@Passing@t=13:11:30.904|c=1@c=2|garbage@t=13:11:30.904|c=3@1016@$T&S@Ping@$")
 	replies, logs := h.finish(t)
 
 	mu.Lock()
@@ -462,7 +525,7 @@ func TestALastFieldThatIsARecordIsNotTakenAsTheNumber(t *testing.T) {
 		return nil
 	}, time.Minute)
 
-	io.WriteString(h.client, "10KM@Passing@c=0000041@c=0000039@$T&S@Ping@$")
+	io.WriteString(h.client, "10KM@Passing@t=13:11:30.904|c=0000041@t=13:11:30.904|c=0000039@$T&S@Ping@$")
 	replies, _ := h.finish(t)
 
 	mu.Lock()
@@ -492,7 +555,7 @@ func TestStoredButUnacknowledgeable(t *testing.T) {
 
 	// The number here is "a$b". It frames cleanly, because the "$" is not
 	// preceded by an "@", but it cannot be written back out.
-	io.WriteString(h.client, "10KM@Passing@c=1@a$b@$")
+	io.WriteString(h.client, "10KM@Passing@t=13:11:30.904|c=1@a$b@$")
 	replies, logs := h.finish(t)
 
 	mu.Lock()
@@ -595,7 +658,7 @@ func TestAnUnreadableRecordIsSaidToBeKeptOnlyOnceItIs(t *testing.T) {
 		return errors.New("disk full")
 	}, time.Minute)
 
-	io.WriteString(h.client, "10KM@Passing@c=1@c=2|garbage@1016@$")
+	io.WriteString(h.client, "10KM@Passing@t=13:11:30.904|c=1@c=2|garbage@1016@$")
 	replies, logs := h.finish(t)
 
 	if replies != "" {

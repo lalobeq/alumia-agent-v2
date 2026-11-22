@@ -182,10 +182,10 @@ func TestMessageRecords(t *testing.T) {
 func TestRecordsLeavesAnUnechoableNumberToTheAcknowledgement(t *testing.T) {
 	e := mustEncoder(t, "Test")
 	for _, tc := range []struct{ in, number string }{
-		{"10KM@Passing@c=1@10|16", "10|16"},
-		{"10KM@Passing@c=1@1$6", "1$6"},
-		{"10KM@Passing@c=1@1$", "1$"},
-		{"Finish@Marker@n=A@4|", "4|"},
+		{"10KM@Passing@t=13:11:30.904|c=1@10|16", "10|16"},
+		{"10KM@Passing@t=13:11:30.904|c=1@1$6", "1$6"},
+		{"10KM@Passing@t=13:11:30.904|c=1@1$", "1$"},
+		{"Finish@Marker@t=11:03:40.347|n=A@4|", "4|"},
 	} {
 		// Through the framer, so that each of these is known to be something
 		// that can arrive, and not only something Records can be handed.
@@ -232,10 +232,10 @@ func TestMessageRecordsRejections(t *testing.T) {
 		{"a function that is not Passing or Marker", "Test@Frobnicate@c=1@1016", Unsupported},
 		{"a Passing with no data at all", "10KM@Passing", Malformed},
 		{"a Passing with a number but no record", "10KM@Passing@1016", Malformed},
-		{"a Passing with an empty message number", "10KM@Passing@c=1@", Malformed},
+		{"a Passing with an empty message number", "10KM@Passing@t=13:11:30.904|c=1@", Malformed},
 		// The number left off, so the last record sits where it goes. Taken as
 		// the number, it was acknowledged and that record was never stored.
-		{"a Passing whose last field is a record, not a number", "10KM@Passing@c=0000041@c=0000039", Malformed},
+		{"a Passing whose last field is a record, not a number", "10KM@Passing@t=13:11:30.904|c=0000041@c=0000039", Malformed},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -319,7 +319,7 @@ func TestAnUnreadableRecordDoesNotCostTheMessage(t *testing.T) {
 		raw      []string // each unreadable record, exactly as sent
 	}{
 		{"one bad record between good ones",
-			"10KM@Passing@c=0000041@c=0000042|garbage@c=0000043@1016",
+			"10KM@Passing@t=13:11:30.904|c=0000041@c=0000042|garbage@t=13:11:30.904|c=0000043@1016",
 			[]string{"0000041", "0000043"}, []string{"c=0000042|garbage"}},
 		{"a Marker whose typed name has a separator in it",
 			"Start@Marker@n=Wave 1|2|t=09:00:00.000@1017",
@@ -328,7 +328,7 @@ func TestAnUnreadableRecordDoesNotCostTheMessage(t *testing.T) {
 			"Finish@Marker@t=11:03:40.347|mt=Marker|n=Lap@@4",
 			[]string{"Lap"}, []string{""}},
 		{"an empty field between good records",
-			"10KM@Passing@c=0000041@@c=0000043@1016",
+			"10KM@Passing@t=13:11:30.904|c=0000041@@t=13:11:30.904|c=0000043@1016",
 			[]string{"0000041", "0000043"}, []string{""}},
 		{"a Passing whose only record is empty",
 			"10KM@Passing@@1016",
@@ -395,5 +395,55 @@ func TestAnUnreadableRecordCarriesItsMessageAndPlace(t *testing.T) {
 			t.Errorf("unreadable %d = {Raw %q, Message %q, Index %d}, want {Raw %q, Message %q, Index %d}",
 				i, u.Raw, u.Message, u.Index, want[i].Raw, want[i].Message, want[i].Index)
 		}
+	}
+}
+
+// A typed "@" followed by text with an "=" in it cut one record into two that
+// both read. The name stopped at the "@", and the rest came back as a record
+// of its own, taking the keys after the name with it. In the order the real
+// exporter writes them the bib comes after the name, so the made-up record was
+// a passing with a bib, no chip and no time, stored and sent like any other,
+// and nothing said so. Every Passing and Marker carries t, and a cut leaves it
+// in only one of the pieces, so a record without one is unreadable. Found by
+// the verifier on 22 Nov 2026.
+func TestARecordWithNoTimeIsUnreadable(t *testing.T) {
+	for _, tc := range []struct {
+		name, msg string
+		readable  int
+		raw       []string
+	}{
+		{"a marker named Split@km=5",
+			"Start@Marker@t=11:03:40.347|mt=Marker|n=Split@km=5@4", 1, []string{"km=5"}},
+		{"a bib text A@x=1, in the real exporter's order",
+			"Start@Passing@c=4600997|ct=UH|t=14:43:12.966|d=260925|l=2|dv=1|re=0|an=-1|g=46|n=A@x=1|b=997@2",
+			1, []string{"x=1|b=997"}},
+		{"two typed in one name",
+			"Start@Marker@t=11:03:40.347|n=A@b=1@c=2@4", 1, []string{"b=1", "c=2"}},
+		{"a time with nothing in it",
+			"10KM@Passing@t=|c=0000041@1016", 0, []string{"t=|c=0000041"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := ParseMessage(tc.msg)
+			if err != nil {
+				t.Fatalf("ParseMessage: %v", err)
+			}
+			recs, unreadable, _, err := m.Records()
+			if err != nil {
+				t.Fatalf("Records: %v", err)
+			}
+			if len(recs) != tc.readable {
+				t.Errorf("%d readable records, want %d: %v", len(recs), tc.readable, recs)
+			}
+			var raw []string
+			for _, u := range unreadable {
+				raw = append(raw, u.Raw)
+				if !errors.Is(u.Err, ErrMalformed) {
+					t.Errorf("unreadable %q: err %v, want ErrMalformed", u.Raw, u.Err)
+				}
+			}
+			if !slices.Equal(raw, tc.raw) {
+				t.Errorf("unreadable %q, want %q", raw, tc.raw)
+			}
+		})
 	}
 }

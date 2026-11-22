@@ -3,8 +3,11 @@ package protocol
 import (
 	"bytes"
 	"errors"
+	"io"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func seedFromCorpus(f *testing.F, add func(string)) {
@@ -218,6 +221,78 @@ func FuzzEncodeThenParse(f *testing.F) {
 		}
 		if len(m.Data) != 1 || m.Data[0] != number {
 			t.Fatalf("Data = %q, want [%q]", m.Data, number)
+		}
+	})
+}
+
+// FuzzRecordsLocatesEveryUnreadable holds Records to what the store names an
+// unreadable record by. Every field but the number comes back once, readable
+// or not; Message is the fields joined as they arrived; and Index finds Raw in
+// it. If any of those slipped, two leftovers could share a name and the second
+// would not be stored, although its message was acknowledged. Written by the
+// verifier on 22 Nov 2026.
+func FuzzRecordsLocatesEveryUnreadable(f *testing.F) {
+	f.Add("t=11:03:40.347|mt=Marker|n=Lap@@4")
+	f.Add("c=1@@c=2@7")
+	f.Add("@@@7")
+	f.Add("|@=@x@7")
+	f.Add("t=1|n=Split@km=5@4")
+	f.Fuzz(func(t *testing.T, data string) {
+		m, err := ParseMessage("Loc@Passing@" + data)
+		if err != nil {
+			return
+		}
+		recs, unreadable, number, err := m.Records()
+		if err != nil {
+			return
+		}
+		fields := m.Data[:len(m.Data)-1]
+		if number != m.Data[len(m.Data)-1] {
+			t.Fatalf("number %q is not the last field of %q", number, m.Data)
+		}
+		if len(recs)+len(unreadable) != len(fields) {
+			t.Fatalf("%d fields, %d readable + %d unreadable", len(fields), len(recs), len(unreadable))
+		}
+		whole := strings.Join(fields, fieldSep)
+		prev := -1
+		for _, u := range unreadable {
+			if u.Message != whole {
+				t.Fatalf("Message %q, want %q", u.Message, whole)
+			}
+			if u.Index <= prev {
+				t.Fatalf("index %d after %d", u.Index, prev)
+			}
+			prev = u.Index
+			back := strings.Split(u.Message, fieldSep)
+			if u.Index < 0 || u.Index >= len(back) || back[u.Index] != u.Raw {
+				t.Fatalf("Index %d does not locate Raw %q in Message %q", u.Index, u.Raw, u.Message)
+			}
+		}
+	})
+}
+
+// FuzzScanMessagesIgnoresReadBoundaries frames the same bytes whole and one
+// byte per read, and requires the same messages and the same error. Real reads
+// end wherever the network happens to cut, about 1.4 KB apart, so framing that
+// depended on where would lose or merge messages only some of the time.
+// Written by the verifier on 22 Nov 2026.
+func FuzzScanMessagesIgnoresReadBoundaries(f *testing.F) {
+	f.Add([]byte(realExporterStream))
+	f.Add([]byte("\r\n@$\r"))
+	f.Add([]byte("a@$b@"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		frame := func(r io.Reader) ([]string, error) {
+			s := NewScanner(r)
+			var out []string
+			for s.Scan() {
+				out = append(out, s.Text())
+			}
+			return out, s.Err()
+		}
+		a, errA := frame(bytes.NewReader(data))
+		b, errB := frame(iotest.OneByteReader(bytes.NewReader(data)))
+		if !slices.Equal(a, b) || !errors.Is(errA, errB) && errA != errB {
+			t.Fatalf("whole: %q %v; byte at a time: %q %v", a, errA, b, errB)
 		}
 	})
 }

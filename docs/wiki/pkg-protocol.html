@@ -261,9 +261,12 @@
     </p>
     <p>
       An <code>@</code> on its own in a value is reported rather than lost. <code>n=A@B</code>
-      leaves a fragment, <code>B</code>, that cannot be read, and a name ending in <code>@</code>
-      leaves an empty field; both come back as unreadable records (see <code>Records</code>
-      below). The value itself is still cut short.
+      leaves a fragment, <code>B</code>, that cannot be read; <code>n=A@x=1</code> leaves
+      <code>x=1</code>, which reads but has no time; and a name ending in <code>@</code> leaves an
+      empty field. All three come back as unreadable records (see <code>Records</code> below). The
+      value itself is still cut short. Until 22&nbsp;Nov&nbsp;2026 the second read as a record of
+      its own, and was stored and sent to the server with nothing to say so; the sentence above
+      was wrong until then. Found by the verifier.
     </p>
   </div>
 </section>
@@ -301,7 +304,8 @@
       this type cannot come to rely on.</p>
     <p class="role">Untyped and uninterpreted on purpose. <code>n</code> is bib text, marker name
       or device name depending on the record it sits in, so there is no correct global key-to-field
-      mapping and this layer does not invent one. Unknown keys are kept rather than rejected,
+      mapping and this layer does not invent one; the one key it looks at by name is
+      <code>t</code>, in <code>Records</code>. Unknown keys are kept rather than rejected,
       because the specification says a server should ignore keys it does not recognise.</p>
   </div>
 
@@ -326,6 +330,18 @@
       <code>ParseRecord("")</code> still returns an empty record and no error, because the uploader
       reads stored records back with it; the rule is in <code>Records</code>, where fields come off
       the wire. The reference refuses an empty record too, in its record parser.</p>
+    <p class="role"><b>So is a record with no time</b>, <code>t</code>, or an empty one. Every
+      Passing and Marker carries <code>t</code>, and this agent never asks for fewer keys than the
+      default. A value with a typed <code>@</code> in it is cut into pieces and only the first keeps
+      the <code>t</code>, so every other piece is caught, whatever it looks like. Until
+      22&nbsp;Nov&nbsp;2026 a bib text typed as <code>A@x=1</code> left <code>x=1|b=997</code>,
+      in the real exporter&rsquo;s order, which reads: it was stored and sent as a passing with a
+      bib, no chip and no time, and a marker named <code>Split@km=5</code> sent one of
+      <code>km=5</code>. The empty field above is a case of the same rule, with its own message.
+      It is the one key this layer looks at by name. The costs: a record from some future
+      exporter without a <code>t</code> would be kept here and not sent; the first piece still
+      reads, with its value cut short; and typed text that itself carries a <code>t=</code> after
+      the <code>@</code> still gets through.</p>
     <p class="role"><b>Each unreadable record carries its message and its place in it.</b>
       <code>Message</code> is every record of the message it came in, as they arrived, with the
       <code>@</code> between them, and <code>Index</code> its place among them, from 0. The store
@@ -592,10 +608,9 @@
     names a page rather than a line of Go.
   </p>
   <p>
-    <code>fuzz_test.go</code> holds five targets. The three over framing and the envelope are
-    seeded from both corpus files; <code>FuzzParseRecord</code> and
-    <code>FuzzEncodeThenParse</code> from inputs written by hand, plus the minimised inputs under
-    <code>testdata/fuzz/</code>. They assert more than the absence of a panic, because "did not
+    <code>fuzz_test.go</code> holds seven targets. The three over framing and the envelope are
+    seeded from both corpus files; the other four from inputs written by hand, plus the
+    minimised inputs under <code>testdata/fuzz/</code>. They assert more than the absence of a panic, because "did not
     crash" is satisfied by a parser that silently drops half its input:
   </p>
   <ul class="plain">
@@ -618,6 +633,13 @@
         anything the encoder agrees to produce must frame as exactly one message and decode back
         to what went in. It has two saved inputs, each a bug it found: a number of
         <code>$</code>, on 7 Sep, and a name of <code>"\n"</code>, on 20 Nov.</li>
+    <li><b><code>FuzzRecordsLocatesEveryUnreadable</code></b> — what the store names an
+        unreadable record by holds. Every field but the number comes back once, readable or not;
+        <code>Message</code> is the fields joined as they arrived; and <code>Index</code> finds
+        <code>Raw</code> in it. Written by the verifier on 22 Nov 2026.</li>
+    <li><b><code>FuzzScanMessagesIgnoresReadBoundaries</code></b> — the same bytes framed whole
+        and one byte per read give the same messages and the same error. Real reads end wherever
+        the network cuts them. Written by the verifier on 22 Nov 2026.</li>
   </ul>
   <p class="note">
     Run them with <code>make fuzz</code>, or <code>make fuzz FUZZTIME=5m</code>. Plain
@@ -690,6 +712,14 @@
     rune, which divides the 64-byte limit exactly, so every cut landed on a boundary by luck and
     deleting the boundary logic left the test green. It now uses a three-byte rune and fails
     loudly if the limit ever becomes a multiple of three.
+  </p>
+  <p class="note">
+    The step back itself had no limit, so 65 bytes that were not text at all, every one a byte
+    that can only continue a character, came back as <code>...</code> with nothing in front of
+    it. A character is at most four bytes, so <code>excerpt</code> now steps back at most three,
+    and cuts at 64 when it finds no start there. Found by the verifier on 22&nbsp;Nov&nbsp;2026.
+    The test has two cases, because a single valid letter in front of the broken bytes is what
+    tells an unlimited step back from a limited one.
   </p>
   <p class="note">
     The line-break rule was broken both ways it is likely to be broken later. Widening the skip to

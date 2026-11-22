@@ -166,9 +166,9 @@ func packageErrorPaths(t *testing.T) []errorPath {
 
 		{"passing, no data", recordsErr("10KM@Passing"), Malformed},
 		{"passing, no record", recordsErr("10KM@Passing@1016"), Malformed},
-		{"passing, empty number", recordsErr("10KM@Passing@c=1@"), Malformed},
-		{"passing, a record where the number goes", recordsErr("10KM@Passing@c=1@c=2"), Malformed},
-		{"passing, an empty record", unreadableErr("10KM@Passing@c=1@@1016"), Malformed},
+		{"passing, empty number", recordsErr("10KM@Passing@t=13:11:30.904|c=1@"), Malformed},
+		{"passing, a record where the number goes", recordsErr("10KM@Passing@t=13:11:30.904|c=1@c=2"), Malformed},
+		{"passing, an empty record", unreadableErr("10KM@Passing@t=13:11:30.904|c=1@@1016"), Malformed},
 
 		// A well-formed message this agent has nothing to do with.
 		{"records asked of the wrong function", recordsErr("Test@AckPing"), Unsupported},

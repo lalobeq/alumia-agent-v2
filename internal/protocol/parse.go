@@ -110,13 +110,23 @@ const excerptMax = 64
 
 // excerpt bounds what a parse error quotes back. A Passing can be tens of
 // kilobytes, and an error naming the whole of one is an error nobody reads.
+//
+// The cut steps back to the start of a character, so it does not split one,
+// but at most utf8.UTFMax-1 bytes: a character is no longer than that, so a
+// start further back is not there to find. Text that is not UTF-8 at all is
+// cut at excerptMax instead. Stepping back with no limit kept nothing of 65
+// bytes that were all continuation bytes; found by the verifier on 22 Nov
+// 2026.
 func excerpt(s string) string {
 	if len(s) <= excerptMax {
 		return s
 	}
 	end := excerptMax
-	for end > 0 && !utf8.RuneStart(s[end]) {
+	for i := 0; i < utf8.UTFMax-1 && !utf8.RuneStart(s[end]); i++ {
 		end--
+	}
+	if !utf8.RuneStart(s[end]) {
+		end = excerptMax
 	}
 	return s[:end] + "..."
 }

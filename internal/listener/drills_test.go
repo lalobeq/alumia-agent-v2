@@ -20,7 +20,7 @@ func stillServing(t *testing.T, addr string) {
 	t.Helper()
 	e := dial(t, addr)
 	e.handshake()
-	e.send("Finish@Passing@c=0000099@9999@$")
+	e.send("Finish@Passing@t=13:11:30.904|c=0000099@9999@$")
 	e.expect("Test@AckPassing@9999@$")
 }
 
@@ -67,7 +67,7 @@ func TestDrillHalfOpenSocket(t *testing.T) {
 
 	e := dial(t, addr)
 	e.handshake()
-	e.send("10KM@Passing@c=0000041@1016@$")
+	e.send("10KM@Passing@t=13:11:30.904|c=0000041@1016@$")
 	e.halfClose()
 
 	// The acknowledgement is owed and must still be delivered.
@@ -114,12 +114,12 @@ func TestDrillStructuredNonsense(t *testing.T) {
 	addr, _ := agent(t, sink)
 
 	nonsense := []string{
-		"@$",                     // empty message
-		"@@$",                    // empty source and function
-		"OnlyASource@$",          // no function
-		"10KM@Passing@$",         // a Passing with no records and no number
-		"10KM@Passing@c=1@$",     // a record but no message number
-		"10KM@Passing@c=1@c=2@$", // the number left off: a record where it goes
+		"@$",                                // empty message
+		"@@$",                               // empty source and function
+		"OnlyASource@$",                     // no function
+		"10KM@Passing@$",                    // a Passing with no records and no number
+		"10KM@Passing@t=13:11:30.904|c=1@$", // a record but no message number
+		"10KM@Passing@t=13:11:30.904|c=1@t=13:11:30.904|c=2@$", // the number left off: a record where it goes
 		strings.Repeat("@", 64) + "$",
 	}
 
@@ -157,10 +157,11 @@ func TestDrillUnreadableRecordsAreKeptAndAcknowledged(t *testing.T) {
 		readable   int
 		unreadable string
 	}{
-		{"10KM@Passing@||||@1016@$", "Test@AckPassing@1016@$", 0, "||||"},      // nothing but separators
-		{"10KM@Passing@c=1|c=2@1@$", "Test@AckPassing@1@$", 0, "c=1|c=2"},      // a duplicate key
-		{"10KM@Passing@c=1@c=2|x@c=3@7@$", "Test@AckPassing@7@$", 2, "c=2|x"},  // one bad among good
-		{"Start@Marker@n=Wave 1|2@8@$", "Test@AckMarker@8@$", 0, "n=Wave 1|2"}, // a typed "|"
+		{"10KM@Passing@||||@1016@$", "Test@AckPassing@1016@$", 0, "||||"},                                   // nothing but separators
+		{"10KM@Passing@c=1|c=2@1@$", "Test@AckPassing@1@$", 0, "c=1|c=2"},                                   // a duplicate key
+		{"10KM@Passing@t=13:11:30.904|c=1@c=2|x@t=13:11:30.904|c=3@7@$", "Test@AckPassing@7@$", 2, "c=2|x"}, // one bad among good
+		{"Start@Marker@n=Wave 1|2@8@$", "Test@AckMarker@8@$", 0, "n=Wave 1|2"},                              // a typed "|"
+		{"Start@Marker@t=11:03:40.347|mt=Marker|n=Split@km=5@9@$", "Test@AckMarker@9@$", 1, "km=5"},         // a typed "@" before an "="
 	}
 
 	e := dial(t, addr)
@@ -200,7 +201,7 @@ func TestDrillTruncation(t *testing.T) {
 
 	e := dial(t, addr)
 	e.handshake()
-	e.send("10KM@Passing@c=0000041@1016") // one terminator short
+	e.send("10KM@Passing@t=13:11:30.904|c=0000041@1016") // one terminator short
 	e.halfClose()
 	e.expectClosed()
 
@@ -232,7 +233,7 @@ func TestDrillTwoClientsAtOnce(t *testing.T) {
 			defer wg.Done()
 			for n := range each {
 				number := fmt.Sprintf("%d%03d", i+1, n)
-				e.send(fmt.Sprintf("loc%d@Passing@c=000004%d@%s@$", i, n%10, number))
+				e.send(fmt.Sprintf("loc%d@Passing@t=13:11:30.904|c=000004%d@%s@$", i, n%10, number))
 				e.expect("Test@AckPassing@" + number + "@$")
 			}
 		}()
@@ -258,7 +259,7 @@ func TestDrillOneClientFailingDoesNotDisturbAnother(t *testing.T) {
 	bad.send("garbage with no terminator anywhere in it")
 	bad.abruptClose()
 
-	good.send("10KM@Passing@c=0000041@1016@$")
+	good.send("10KM@Passing@t=13:11:30.904|c=0000041@1016@$")
 	good.expect("Test@AckPassing@1016@$")
 
 	if got := count(); got != 1 {

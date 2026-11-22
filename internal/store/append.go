@@ -29,9 +29,10 @@ ON CONFLICT(id) DO NOTHING`
 // on the status page with the other quarantined events. Its record column holds
 // the raw text, which is the one place that column is not canonical key=value
 // pairs. Nothing must put one back in the queue. The uploader quarantines
-// anything it cannot parse, but an empty field parses, as a record with no
-// pairs, so a Release of one would send the server an event with nothing in
-// it. Nothing calls Release today.
+// anything it cannot parse, but two kinds parse: an empty field, as a record
+// with no pairs, and a record with no time, such as the km=5 that a marker
+// typed as Split@km=5 leaves, as the pairs it has. A Release of either would
+// send the server an event with no time in it. Nothing calls Release today.
 const insertUnreadable = `
 INSERT INTO events (id, location, function, record, received_at, quarantined_at, quarantine_reason)
 VALUES (?, ?, ?, ?, ?, ?, ?)

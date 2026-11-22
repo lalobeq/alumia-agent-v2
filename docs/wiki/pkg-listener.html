@@ -61,7 +61,7 @@
     <span><b>Status</b> complete — Phase 2 and its gate are done</span>
     <span><b>Import</b> github.com/lalobeq/alumia-agent-v2/internal/listener</span>
     <span><b>Files</b> listener.go, conn.go, idle.go</span>
-    <span><b>Coverage</b> 99.3% of statements, measured 21 Nov 2026</span>
+    <span><b>Coverage</b> 99.3% of statements, measured 22 Nov 2026</span>
   </div>
 </header>
 
@@ -228,10 +228,26 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
       <tr><td class="k">Ping</td><td><code>AckPing</code>.</td></tr>
       <tr><td class="k">Passing</td><td><code>AckPassing</code> with the message number echoed — <b>only if the sink returned nil</b>.</td></tr>
       <tr><td class="k">Marker</td><td><code>AckMarker</code>, same rule. Answering a Marker with <code>AckPassing</code> acknowledges nothing and the sender resends for ever.</td></tr>
-      <tr><td class="k">anything else</td><td>Nothing at all. The specification says a server should ignore what it does not recognise, so a vendor addition must not take the connection down.</td></tr>
+      <tr><td class="k">anything else</td><td>Nothing at all. The specification says a server should ignore what it does not recognise, so a vendor addition must not take the connection down. A warning, once per function on a connection: see below.</td></tr>
     </tbody>
   </table>
   </div>
+
+  <p>
+    <b>A function it does not know is warned about, once per function on a connection.</b>
+    Timing &amp; Scoring sends nothing on its own that the agent does not implement, so one of
+    these is either the vendor adding a function, worth one line, or a location name with an
+    <code>@</code> in it. The format cannot escape an <code>@</code>, so a location named
+    <code>Fin@ish</code> reads as location <code>Fin</code> sending a function called
+    <code>ish</code>, and everything from it is ignored, its Pong included. When the field after
+    the unknown function is one the agent does implement, the warning names the location as
+    <code>Fin@ish</code> and says it seems to contain an <code>@</code>. Nothing is lost, since
+    the sender keeps what is not acknowledged, but that location never reaches the server. Until
+    22&nbsp;Nov&nbsp;2026 this was logged at debug only, so nobody was told why. Found by the
+    verifier. At most eight different functions are warned about on one connection, and the rest
+    go to debug, so a peer sending a new name in every message cannot grow the list without end.
+    Whether Timing &amp; Scoring allows an <code>@</code> in a location name is not known.
+  </p>
 
   <div class="callout rule">
     <span class="label">Declining to acknowledge is backpressure, not loss</span>
@@ -516,7 +532,7 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
       <tr><td>Half-open</td><td>The peer closes its writing side but keeps reading.</td><td>The acknowledgement it is already owed still arrives.</td></tr>
       <tr><td>Garbage</td><td>4KB of random bytes.</td><td>No reply, nothing stored, no wedge.</td></tr>
       <tr><td>Structured nonsense</td><td>Seven things shaped like the protocol and wrong in different ways, none of which can be acknowledged.</td><td>None answered, none stored — these reach the parser rather than dying at the boundary.</td></tr>
-      <tr><td>Unreadable records</td><td>Four Passings and Markers with a usable number and a record that cannot be read: nothing but separators, a duplicate key, one bad among good, a typed <code>|</code>.</td><td>Each acknowledged, and the sink handed the bad record with the good ones.</td></tr>
+      <tr><td>Unreadable records</td><td>Five Passings and Markers with a usable number and a record that cannot be read: nothing but separators, a duplicate key, one bad among good, a typed <code>|</code>, and a typed <code>@</code> before an <code>=</code>, which leaves a record with no time.</td><td>Each acknowledged, and the sink handed the bad record with the good ones.</td></tr>
       <tr><td>Truncation</td><td>A message one terminator short.</td><td>The connection goes; there is no resynchronisation marker to recover with.</td></tr>
       <tr><td>Two at once</td><td>Two exporters live together, traffic interleaved, twenty passings each.</td><td>Every acknowledgement correct, every batch stored once.</td></tr>
       <tr><td>One bad, one good</td><td>One peer resets mid-garbage while another is mid-conversation.</td><td>The good one notices nothing.</td></tr>

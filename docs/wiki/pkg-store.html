@@ -440,11 +440,12 @@ CREATE INDEX events_undelivered
       and they are never claimed, never sent and never pruned, and counted with the other
       quarantined events. For these rows only, <code>record</code> is not
       <code>key=value</code> pairs; the uploader quarantines anything it cannot parse, so a
-      <code>Release</code> would only see one quarantined again. <b>Except an empty one</b>, from
-      an empty field (see <a href="pkg-protocol.html"><code>Records</code></a>):
-      <code>ParseRecord("")</code> reads it as a record with no pairs, so a released empty row
-      would be sent as an event with nothing in it. Nothing calls <code>Release</code> yet; whatever
-      first does has to account for it.</p>
+      <code>Release</code> would only see one quarantined again. <b>Except two kinds</b> (see
+      <a href="pkg-protocol.html"><code>Records</code></a>): an empty one, from an empty field,
+      which <code>ParseRecord("")</code> reads as a record with no pairs, and one with no time,
+      such as the <code>km=5</code> that a marker typed as <code>Split@km=5</code> leaves, which
+      reads as the pairs it has. A released row of either would be sent as an event with no time
+      in it. Nothing calls <code>Release</code> yet; whatever first does has to account for it.</p>
     <p class="role">It takes the parts rather than a <code>listener.Batch</code> so this package
       does not import the listener: the dependency would run the wrong way, since sockets are
       built on storage and not the reverse. Both know <code>protocol</code>, and

@@ -30,14 +30,19 @@ const Version2 = "Version2.1"
 // checked once for all three rather than quoted.
 const structural = fieldSep + pairSep + "$"
 
-// Unreadable is a record inside a Passing or Marker that ParseRecord refused.
+// keyTime is the time of day a Passing or Marker happened at. Records needs a
+// record to have one; see there for why.
+const keyTime = "t"
+
+// Unreadable is a record inside a Passing or Marker that could not be read:
+// ParseRecord refused it, or it has no time (see Records).
 //
 // It is handed on rather than dropped. The message around it is still
 // acknowledged once everything in it is stored, so after that the sender has
 // forgotten it, and this is the only copy: the store keeps Raw as it arrived.
 type Unreadable struct {
 	Raw string // the record exactly as it arrived, between its two separators
-	Err error  // why ParseRecord refused it
+	Err error  // why it could not be read
 
 	// Message is every record of the message it came in, as they arrived,
 	// with the separator between them, and Index is its place among them,
@@ -74,6 +79,17 @@ type Unreadable struct {
 // reported nowhere. ParseRecord still reads "" as an empty record, because the
 // uploader parses stored records with it; the rule is here, where fields come
 // off the wire.
+//
+// So is a record with no time, t, or an empty one. Every Passing and Marker
+// carries t, and this agent never asks for fewer keys than the default. A
+// value with a typed "@" in it is cut into pieces, and only the first keeps
+// the t, so the rest are caught here, whatever they look like. Without this,
+// a bib text typed as A@x=1 left x=1|b=997, which reads, and was stored and
+// sent as a passing with a bib, no chip and no time; found by the verifier on
+// 22 Nov 2026. The empty field above is the same rule, given its own message.
+// It is the one key this layer looks at by name, and the cost is that a
+// record from some future exporter without a t would be kept here and not
+// sent. The first piece of a cut value still reads, with the value cut short.
 //
 // err is only for a message whose records cannot be told from its number: the
 // wrong function, no records, or a last field that cannot be a number at all.
@@ -123,6 +139,12 @@ func (m Message) Records() (recs []Record, unreadable []Unreadable, number strin
 		r, err := ParseRecord(f)
 		if err != nil {
 			unreadable = append(unreadable, Unreadable{Raw: f, Index: i, Err: err})
+			continue
+		}
+		if r[keyTime] == "" {
+			unreadable = append(unreadable, Unreadable{Raw: f, Index: i, Err: fmt.Errorf(
+				"%w: a record with no time, which is what the rest of a value cut by a typed %q looks like",
+				ErrMalformed, fieldSep)})
 			continue
 		}
 		recs = append(recs, r)
