@@ -18,9 +18,14 @@ import (
 // hands back the connection so the test can drive it directly. Unlike the
 // harness in conn_test.go it does not half-close: the whole point of most of
 // these is what happens when nothing is said at all.
+//
+// Through Handle, the one the program calls, so a test using watch sees the
+// floor the program gets, and fails if Handle stops passing it.
 func watch(t *testing.T, idle time.Duration, sink Sink) (client *net.TCPConn, logs *syncBuf, done <-chan struct{}) {
 	t.Helper()
-	return watchWithFloor(t, idle, messageLimitFloor, sink)
+	return serve(t, func(log *slog.Logger) Handler {
+		return Handle(sink, testEncoder(t), idle, log)
+	})
 }
 
 // watchWithFloor is watch with the message limit's floor given. The tests of
@@ -28,6 +33,15 @@ func watch(t *testing.T, idle time.Duration, sink Sink) (client *net.TCPConn, lo
 // floor of production they would wait ten minutes, or pass without testing
 // anything.
 func watchWithFloor(t *testing.T, idle, floor time.Duration, sink Sink) (client *net.TCPConn, logs *syncBuf, done <-chan struct{}) {
+	t.Helper()
+	return serve(t, func(log *slog.Logger) Handler {
+		return handle(sink, testEncoder(t), idle, floor, log)
+	})
+}
+
+// serve runs the Handler that h builds, with a log the test can read, against
+// one end of a live connection, and hands back the other end.
+func serve(t *testing.T, h func(*slog.Logger) Handler) (client *net.TCPConn, logs *syncBuf, done <-chan struct{}) {
 	t.Helper()
 
 	logs = &syncBuf{}
@@ -38,7 +52,7 @@ func watchWithFloor(t *testing.T, idle, floor time.Duration, sink Sink) (client 
 	go func() {
 		defer close(finished)
 		defer server.Close()
-		handle(sink, testEncoder(t), idle, floor, log)(context.Background(), server)
+		h(log)(context.Background(), server)
 	}()
 	return c, logs, finished
 }

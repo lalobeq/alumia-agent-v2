@@ -1755,7 +1755,6 @@
   <h2>Possible work</h2>
   <p class="note">Not committed to. Kept so it is not forgotten; each becomes a part, with a date, if it is taken up.</p>
   <ul>
-    <li><b>A Spanish, single-file version of <a href="../wiki/server-contract.html">server-contract.html</a></b> for whoever builds the client's web page. The page is in English and depends on the wiki's <code>style.css</code>, so it does not survive being sent on its own. Added 2 Oct 2026.</li>
     <li><b>A general review before the first event</b>, promised to the client in the draft agreement if it is signed. Three parts, because no single one covers the others:
       <ul>
         <li><em>Bugs and security</em> — <code>/code-review ultra</code>, plus a pass aimed at security: who on the venue network can reach the listener port, how the API key is handled on disk and in logs, whether TLS is verified on upload.</li>
@@ -4094,6 +4093,19 @@
           guide, <code>alumia.example.toml</code> and a comment in <code>config.go</code>; all now
           give the floor. The reading guide&rsquo;s line counts, out of date since the store and
           listener rounds, are counted again.
+          The floor itself had no test in the program&rsquo;s path. The test of a short idle
+          timeout called <code>handle</code> with the floor given, not <code>Handle</code>, so
+          <code>Handle</code> passing no floor failed no test in the listener or the agent, though
+          both comments said that test went through <code>Handle</code>. The helper the
+          listener&rsquo;s tests share now goes through <code>Handle</code>, and only the three tests
+          of the limit itself call <code>handle</code> with a floor of zero. Both breaks are now
+          caught: <code>Handle</code> passing no floor, and the floor removed inside
+          <code>handle</code>.
+          Also took &ldquo;A Spanish, single-file version of server-contract.html&rdquo; off
+          Possible work. It was done on 19 Nov in c34e7e5 as
+          <a href="../wiki/server-contract-es.html">server-contract-es.html</a>, with the
+          wiki&rsquo;s style copied into the page, and every change to the English page since has
+          changed it too; the list was not updated then.
         </td>
       </tr>
     </tbody>

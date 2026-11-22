@@ -288,7 +288,10 @@ level=DEBUG msg=replying peer=127.0.0.1:55599 raw=alumia-demo@AckPong@Version2.1
     <p class="role"><code>Handle</code> is <code>handle</code> with the floor it has in
       production. The tests of the message limit call <code>handle</code> with a floor of zero, so
       the limit is four times their idle timeout of 100&nbsp;ms; with the real floor they would
-      wait ten minutes, or pass without testing anything.</p>
+      wait ten minutes, or pass without testing anything. Every other test goes through
+      <code>Handle</code>, so one of them fails if it stops passing the floor; until 22&nbsp;Nov,
+      the test of a short idle timeout called <code>handle</code> with the floor given, and
+      <code>Handle</code> passing none failed no test.</p>
     <p class="role"><code>waiting</code> restarts the message limit. The read loop calls it when
       the connection opens and after each message has been <em>handled</em>, not when it arrived,
       so time the agent spends on its own work, a slow disk, never counts against the sender. A
