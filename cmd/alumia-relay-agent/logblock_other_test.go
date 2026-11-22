@@ -33,9 +33,9 @@ func blockRename(t *testing.T, file string) (release func()) {
 
 // fillDisk makes every write past the log file's present size fail until free
 // is called, as a full disk does. A limit on file size stands in for the disk:
-// it is the process's own, so it fills nothing else and is undone at once. It
-// applies to every file the process writes, which is why it is held for no
-// longer than one write.
+// it fills nothing and is undone at once. It applies to every file the process
+// writes, the test framework's own included, which is why only the child in
+// fulldisk_test.go calls it.
 func fillDisk(t *testing.T, file string) (free func()) {
 	t.Helper()
 	fi, err := os.Stat(file)

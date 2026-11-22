@@ -3974,6 +3974,21 @@
           verifier&rsquo;s own test caught in 5 of 8 rounds here: a canary must not pass by chance.
         </td>
       </tr>
+      <tr>
+        <td>21 Nov 2026</td>
+        <td>
+          CI failed on the store commit, 3e19b60, in the <code>checks</code> job, and not because
+          of the store. Every test in <code>cmd/alumia-relay-agent</code> passed, and the package
+          then failed with <code>testing: can't write testlog.txt: file too large</code>. The two
+          full-disk tests of the same morning stand a limit on file size in for a full disk, and
+          the limit applies to the whole process: while it was on, the test framework saved its
+          own record of the run, which went past it. It depends on when the framework saves, so
+          CI had passed twice with the same tests. The writing now runs in a child process, where
+          the limit reaches only the log under test. Both tests still catch the break each was
+          written for. <code>windows-tests</code> passed on that commit, and both broken crash-test
+          writers failed there as they must.
+        </td>
+      </tr>
     </tbody>
   </table>
   </div>

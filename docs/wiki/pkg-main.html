@@ -194,7 +194,10 @@
     lets no line through before the retry, was added while breaking the log fix, because no other
     test caught that break. The log fix was broken three ways and a test caught each. The two
     full-disk tests stand a limit on file size in for the disk, which Windows does not have, so
-    they skip there. Coverage of the package is 85.9%.
+    they skip there. The limit applies to the whole process, so the writing runs in a child
+    process of its own, in <code>fulldisk_test.go</code>. In the test process itself it once caught
+    the test framework&rsquo;s own record file, and CI failed on 21&nbsp;Nov with every test
+    passed. Coverage of the package is 85.9%.
   </p>
   <div class="callout trap">
     <span class="label">What this package still lacks</span>
