@@ -60,7 +60,7 @@ var errNoMessage = errors.New("completed no message")
 type idleConn struct {
 	net.Conn
 	idle  time.Duration
-	limit time.Duration // messageLimitFactor * idle
+	limit time.Duration // the larger of messageLimitFactor * idle and the floor
 
 	since   time.Time // when the agent last began waiting for a message
 	byLimit bool      // whether the deadline last set was the message limit's

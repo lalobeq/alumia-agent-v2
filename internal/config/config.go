@@ -757,9 +757,12 @@ func (f Feed) validate() []error {
 	// a half-open socket that is never dropped costs passings that no longer
 	// exist anywhere.
 	//
-	// The ceiling is because the listener's message limit is four times this,
-	// and 999999h, typed to mean "never", made that negative: every connection
-	// was dropped the moment it opened.
+	// The ceiling was first set because the listener's message limit is four
+	// times this, and 999999h, typed to mean "never", made that negative: every
+	// connection was dropped the moment it opened. The listener's ten-minute
+	// floor now turns a result like that into ten minutes. The ceiling stays for
+	// the reason above: a connection that is never dropped holds its slot for
+	// good.
 	if err := checkRange("feed.idle_timeout", f.IdleTimeout, minIdleTimeout, maxIdleTimeout); err != nil {
 		p = append(p, err)
 	}

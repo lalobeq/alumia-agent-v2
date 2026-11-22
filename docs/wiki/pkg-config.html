@@ -312,12 +312,14 @@ listen = ":5000"</code></pre>
       still answers TCP&rsquo;s keepalive probes, looks perfectly healthy from the accept side
       forever, and silence is the only thing that distinguishes it from a quiet race.</p>
     <p class="role">It also sets the <a href="pkg-listener.html">listener</a>&rsquo;s looser
-      message limit: a connection that completes no message for four times this, 12 minutes by
-      default, is closed. That catches a peer sending a byte at a time and never finishing, which
+      message limit: a connection that completes no message for four times this, and never less
+      than ten minutes, is closed: 12 minutes at the default. That catches a peer sending a byte at a time and never finishing, which
       the silence limit cannot. Derived rather than a setting of its own.</p>
     <p class="role">From 1s to 24h. The ceiling is because of that factor of four: at
       <code>999999h</code>, typed to mean "never", four times it overflowed and came out negative,
-      and every connection was dropped the moment it opened.</p>
+      and every connection was dropped the moment it opened. The listener&rsquo;s ten-minute floor,
+      added on 21 Nov, now turns a result like that into ten minutes. The ceiling stays for the
+      reason above: a connection that is never closed holds its slot for good.</p>
     <p class="role">Minutes rather than seconds, and the reason is a correction. The default was
       <code>10s</code> on the assumption that Timing &amp; Scoring's keepalive would keep a healthy
       link audible. The vendor manual says otherwise: <i>"The ping feature <b>can be enabled</b>
@@ -840,9 +842,6 @@ api_key           [not set]</code></pre>
         path as written, before <code>Load</code> resolves it. Reasoned for Windows by the
         verifier, not run.</li>
     <li><b>A mapped drive is not caught</b> as a network path (see <code>Store.validate</code>).</li>
-    <li><b>The listener does not cap its own message limit.</b> Config now caps
-        <code>idle_timeout</code> at 24h, so four times it cannot overflow; the listener itself
-        would still overflow if handed a larger value by something other than config.</li>
   </ul>
 </section>
 

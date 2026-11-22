@@ -138,8 +138,9 @@ listen = ":5000"    # every interface on this machine, port 5000
 # so anything shorter than the quiet stretch between waves would drop a
 # perfectly healthy connection over and over.
 #
-# Four times this is also the longest a connection may go without completing a
-# message, which closes one that sends a byte at a time and never finishes.
+# Four times this, and never less than ten minutes, is also the longest a
+# connection may go without completing a message, which closes one that sends a
+# byte at a time and never finishes.
 #
 # From 1s to 24h. There is no "never": a half-open connection that is never
 # closed holds a slot for good.
