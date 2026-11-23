@@ -133,7 +133,10 @@ type Uploader struct {
 // batch below one claims nothing, so the drain takes the outbox for empty and
 // sends nothing, without a word. A wait below minWait makes the loop spin:
 // zero was refused and 1ns was not, and at 1ns the drain kept a whole
-// processor core busy claiming an empty outbox. A retryMax past retryAfterMax
+// processor core busy claiming an empty outbox. A wait above quarantineEvery
+// is how long the passings behind one set aside wait when no new passing
+// wakes the drain, and at 1h that was an hour at the end of a race; found by
+// the verifier on 22 Nov 2026. A retryMax past retryAfterMax
 // stops the sending for that long, with new passings not waking it.
 // config.Validate refuses all of these first, with the same limits, so this
 // is for any caller that does not come through it.
@@ -143,6 +146,10 @@ func New(st *store.Store, send Sender, agentID string, batch int, wait, retryMin
 	}
 	if wait < minWait {
 		return nil, fmt.Errorf("upload: a batch wait of %s is under %s, and the drain would spin", wait, minWait)
+	}
+	if wait > quarantineEvery {
+		return nil, fmt.Errorf("upload: a batch wait of %s is over %s, and the passings behind one set aside "+
+			"would wait that long when nothing new arrives", wait, quarantineEvery)
 	}
 	if retryMax > retryAfterMax {
 		return nil, fmt.Errorf("upload: a retry_max of %s is over %s, and could stop the sending that long",

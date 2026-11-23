@@ -204,6 +204,15 @@ func cmdServiceInstall(args []string, stdout, stderr io.Writer) int {
 			"then run this again.\n", abs, config.EnvAPIKey)
 		return 1
 	}
+	// And when the shell's key replaced one in the file, the checks ran with
+	// the shell's and the service will run with the file's, which may be the
+	// stale key the variable was set to replace. Said, not refused: the file's
+	// key may well be the right one. Found by the verifier on 22 Nov 2026.
+	if cfg.APIKeyReplacedByEnv() {
+		fmt.Fprintf(stderr, "Note: the key checked here came from %s in this shell, and replaced the "+
+			"one in %s.\nThe service will use the key in the file, not this one. If that is not the "+
+			"key you mean, write the right one into the file and run this again.\n", config.EnvAPIKey, abs)
+	}
 
 	// Printed before the attempt, not after it. The path being wrong is the
 	// classic way a Windows service fails, and it fails at start rather than at

@@ -409,6 +409,33 @@ func TestInstallRefusesAKeyOnlyTheInstallerHas(t *testing.T) {
 	}
 }
 
+// When the shell's key replaced one in the file, install checked the shell's
+// key and said nothing, but the service will run with the file's, which may be
+// the stale one the variable was set to replace. It says so now, and goes on:
+// the file's key may well be right. Found by the verifier on 22 Nov 2026.
+// Skipped on Windows, where it would really install a service.
+func TestInstallSaysTheServiceWillUseTheFilesKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this would really install a service on Windows")
+	}
+	const key = "sk-NEW-FROM-SHELL"
+	t.Setenv(config.EnvAPIKey, key)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "alumia.toml")
+	writeFile(t, path, goodConfig(t)+"\n[log]\nfile = \"relay.log\"\n")
+
+	_, out, errs := serviceCmd(t, "install", "-config", path)
+	if !strings.Contains(out, "registering") {
+		t.Fatalf("install stopped before registering:\nstdout: %s\nstderr: %s", out, errs)
+	}
+	if !strings.Contains(errs, config.EnvAPIKey) || !strings.Contains(errs, "in the file") {
+		t.Errorf("install did not say the service will use the key in the file, not %s:\n%s", config.EnvAPIKey, errs)
+	}
+	if strings.Contains(out+errs, key) {
+		t.Errorf("the warning shows the key")
+	}
+}
+
 // A service prepares inside the service, after it has connected to Windows,
 // so that a failure to start is a service that stopped with exit code 1, which
 // Windows restarts. Prepared before connecting, as it was until CI on Windows

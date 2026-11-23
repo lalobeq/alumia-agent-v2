@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lalobeq/alumia-agent-v2/internal/config"
 )
 
 // exec runs the program in-process. Nothing here starts a subprocess or builds
@@ -372,5 +374,49 @@ func TestRunWritesWhatItLoadedToTheLogFile(t *testing.T) {
 	}
 	if strings.Contains(string(logged), "sk-PRETEND") {
 		t.Errorf("the log file shows the API key:\n%s", logged)
+	}
+}
+
+// A log.file naming the folder that holds the outbox passed validation. The
+// first log line, the config dump, is written before the outbox is opened, and
+// the rotation library, unable to append to a folder, renamed the folder to a
+// backup name and made a file in its place: the agent could not open its
+// outbox, then or at any start after, until somebody moved the folder back by
+// hand. Now run refuses the config before anything is written. The layout is
+// the one windows-setup.html documents. Found by the verifier on 22 Nov 2026.
+func TestALogFileNamingTheOutboxFolderIsRefusedBeforeAnythingMoves(t *testing.T) {
+	t.Setenv(config.EnvAPIKey, "")
+	root := t.TempDir()
+	prog := filepath.Join(root, "Alumia")
+	data := filepath.Join(root, "ProgramData", "Alumia")
+	for _, d := range []string{prog, data} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfgPath := filepath.Join(prog, "alumia.toml")
+	base := goodConfig(t) + "\n[store]\npath = '" + filepath.Join(data, "outbox.db") + "'\n"
+
+	// A first run with a proper log file, so the outbox exists.
+	writeFile(t, cfgPath, base+"\n[log]\nfile = '"+filepath.Join(data, "relay.log")+"'\n")
+	if code, _, stderr := execStopped(t, "run", "-config", cfgPath); code != 0 {
+		t.Fatalf("first run = %d: %s", code, stderr)
+	}
+
+	// Then log.file names the folder the log was meant to go in.
+	writeFile(t, cfgPath, base+"\n[log]\nfile = '"+data+"'\n")
+	code, _, stderr := execStopped(t, "run", "-config", cfgPath)
+	if code == 0 {
+		t.Errorf("run started with log.file naming the outbox's folder")
+	}
+	if !strings.Contains(stderr, "log.file") {
+		t.Errorf("the refusal does not name log.file: %s", stderr)
+	}
+	if fi, err := os.Stat(data); err != nil || !fi.IsDir() {
+		moved, _ := filepath.Glob(data + "-*")
+		t.Errorf("the outbox's folder %s is no longer a folder (%v); moved to %v", data, err, moved)
+	}
+	if _, err := os.Stat(filepath.Join(data, "outbox.db")); err != nil {
+		t.Errorf("the outbox is not where store.path says: %v", err)
 	}
 }

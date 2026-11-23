@@ -158,9 +158,13 @@
       wakes; see the trap below.</p>
     <p class="role"><code>New</code> refuses a batch below one, which would claim nothing and send
       nothing without a word; a wait under 10ms, which would spin, as 1ns did, keeping a core
-      busy claiming an empty outbox; and a <code>retryMax</code> over ten minutes, which could
-      stop the sending that long. <code>config.Validate</code> refuses all three first, with the
-      same limits; this is for any other caller.</p>
+      busy claiming an empty outbox; a wait over <code>quarantineEvery</code>, 30s, because after
+      a pass that set a passing aside, or had to wait before it could, the passings behind it wait
+      for a wake or this long, and at the end of a race no wake comes, so 1h left them for an hour;
+      and a <code>retryMax</code> over ten minutes, which could stop the sending that long.
+      <code>config.Validate</code> refuses all four first, with the same limits; this is for any
+      other caller. The ceiling on the wait came on 22&nbsp;Nov&nbsp;2026, found by the verifier on
+      <code>internal/config</code>.</p>
   </div>
 
   <div class="callout rule">

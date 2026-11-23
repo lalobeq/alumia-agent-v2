@@ -79,7 +79,7 @@ func TestAFailedPassWaitsAndIgnoresWakes(t *testing.T) {
 		return errors.New("upload: server returned 503 Service Unavailable")
 	}}
 	const lo, hi = time.Millisecond, 10 * time.Millisecond
-	u := mustNew(t, s, send, "venue-42", 200, time.Hour, lo, hi, quietLog())
+	u := mustNew(t, s, send, "venue-42", 200, quarantineEvery, lo, hi, quietLog())
 
 	var mu sync.Mutex
 	var waits []time.Duration
@@ -148,7 +148,7 @@ func TestAPassThatWorksResetsTheWait(t *testing.T) {
 		return nil
 	}}
 	logs := &logBuf{}
-	u := mustNew(t, s, send, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond,
+	u := mustNew(t, s, send, "venue-42", 200, quarantineEvery, time.Millisecond, 10*time.Millisecond,
 		slog.New(slog.NewTextHandler(logs, nil)))
 
 	var waits atomic.Int32
@@ -234,7 +234,7 @@ func TestAServerThatAsksToWaitIsLeftAlone(t *testing.T) {
 
 			s := openStore(t)
 			appendEvents(t, s, 1)
-			u := mustNew(t, s, h, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+			u := mustNew(t, s, h, "venue-42", 200, quarantineEvery, time.Millisecond, 10*time.Millisecond, quietLog())
 			first := make(chan time.Duration, 1)
 			u.sleep = func(ctx context.Context, d time.Duration) error {
 				select {
@@ -278,7 +278,7 @@ func TestAStopDuringAnOutageLogsNothing(t *testing.T) {
 		return fmt.Errorf("upload: 5 attempts: %w", ctx.Err())
 	}}
 	logs := &logBuf{}
-	u := mustNew(t, s, send, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond,
+	u := mustNew(t, s, send, "venue-42", 200, quarantineEvery, time.Millisecond, 10*time.Millisecond,
 		slog.New(slog.NewTextHandler(logs, nil)))
 
 	stop := runUntil(t, u, NewWake())
@@ -302,7 +302,7 @@ func TestAStopDuringAnOutageLogsNothing(t *testing.T) {
 // verifier drew 200 waits after "Retry-After: 120" and got 2m0s every time.
 func TestTheWaitARetryAfterAsksForIsSpread(t *testing.T) {
 	s := openStore(t)
-	u := mustNew(t, s, newSender(), "venue-42", 200, time.Hour, time.Second, time.Minute, quietLog())
+	u := mustNew(t, s, newSender(), "venue-42", 200, quarantineEvery, time.Second, time.Minute, quietLog())
 	const asked = 120 * time.Second
 	seen := map[time.Duration]bool{}
 	for i := range 200 {

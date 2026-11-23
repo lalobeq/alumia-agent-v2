@@ -104,9 +104,11 @@ listen = ":5000"    # every interface on this machine, port 5000
 # server is promised.
 # batch_max_events = 200
 
-# How long a partial batch waits before going anyway. Together with
-# batch_max_events, this is what stops a quiet race sitting on one passing.
-# At least 10ms.
+# How long the sending waits, when no new passing wakes it, before it looks
+# again. After a passing the server refused is set aside, the passings behind
+# it wait this long at the end of a race. Each stored passing wakes the
+# sending at once, so this is not what keeps a quiet race moving.
+# From 10ms to 30s.
 # batch_max_wait = "1s"
 
 # Per-request timeout. From 1s to 15s; the server is promised 15s at most.
@@ -207,7 +209,9 @@ listen = ":5000"    # every interface on this machine, port 5000
 # batch, the reason the status page says HOLDING. The Event Log carries four
 # entries and is the wrong place for the rest.
 #
-# It may not be the outbox, or this file: rotating the log renames it.
+# It is a file, not a folder: write its name, as below. It may not be the
+# outbox, this file, or the folder either of them is in, because rotating the
+# log renames it, and a folder would go with everything in it.
 # file = "alumia-relay-agent.log"
 
 # Rotation. The log is bounded at roughly max_size_mb * (keep + 1), so the
@@ -215,7 +219,8 @@ listen = ":5000"    # every interface on this machine, port 5000
 # a quiet season would delete the record of the last race that mattered, and
 # size and count already bound it.
 #
-# max_size_mb is from 1 to 10240. keep is at least 1: the rotation reads 0 as
-# "keep every old file", so it cannot mean "keep none".
+# max_size_mb * (keep + 1) is at most 10240, which is 10 GB, so max_size_mb is
+# from 1 to 5120. keep is at least 1: the rotation reads 0 as "keep every old
+# file", so it cannot mean "keep none".
 # max_size_mb = 10
 # keep = 5

@@ -224,6 +224,11 @@ level = "info"</code></pre>
     approximately 60&nbsp;MB in total.
   </p>
   <p class="note">
+    <b>Give the name of a file, not a folder.</b> Write <code>C:\ProgramData\Alumia\relay.log</code>,
+    not <code>C:\ProgramData\Alumia</code>. The agent refuses a folder, because the rotation would
+    move the folder, and the outbox in it.
+  </p>
+  <p class="note">
     <b>A program that keeps the log file open can stop the rotation.</b> Rotating renames the file,
     and Windows refuses to rename a file that another program holds open, as some log viewers and
     editors do. The agent then goes on writing to the same file, past its size limit, and writes one
@@ -351,6 +356,8 @@ start it with:  alumia-relay-agent service start</code></pre>
     <li>It validates the file.</li>
     <li>It refuses to continue if <code>log.file</code> is not set.</li>
     <li>It refuses to continue if <code>upload.api_key</code> is not in the file (see Step 2).</li>
+    <li>It tells you if <code>ALUMIA_UPLOAD_API_KEY</code> in your shell replaced the key in the
+        file. The service uses the key in the file, so make sure that it is the correct key.</li>
     <li>It registers the Event Log source.</li>
     <li>It creates the service with the start type <b>Automatic</b>.</li>
     <li>It tells Windows to start the service again when it fails: after 5 seconds, then after

@@ -404,6 +404,14 @@ upload.Wake(wake)</code></pre>
       refuses unless <code>config.APIKeyInFile</code> says the file holds the key, and shows the
       lines to add. Found by the verifier on 20&nbsp;Nov&nbsp;2026.
     </p>
+    <p>
+      The other way round, a key in the variable replacing one in the file, install went ahead
+      without a word: the check ran with the shell&rsquo;s key, and the service runs with the
+      file&rsquo;s, which may be the stale one the variable was set to replace. Since
+      22&nbsp;Nov&nbsp;2026 it says so when <code>config.APIKeyReplacedByEnv</code> is true, and goes
+      on, because the file&rsquo;s key may be the right one. Found by the verifier on
+      <code>internal/config</code>.
+    </p>
   </div>
 
   <div class="api">

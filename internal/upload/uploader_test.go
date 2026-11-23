@@ -96,6 +96,8 @@ func TestNewRefusesWhatCannotWork(t *testing.T) {
 		{"a wait just under 10ms", 200, 10*time.Millisecond - 1, time.Minute},
 		{"a retryMax of a day", 200, time.Second, 24 * time.Hour},
 		{"a retryMax just over ten minutes", 200, time.Second, 10*time.Minute + 1},
+		{"a wait just over the quarantine spacing", 200, quarantineEvery + 1, time.Minute},
+		{"a wait of an hour", 200, time.Hour, time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := New(s, newSender(), "venue-42", tc.batch, tc.wait, time.Second, tc.retryMax, quietLog()); err == nil {
@@ -105,6 +107,9 @@ func TestNewRefusesWhatCannotWork(t *testing.T) {
 	}
 	if _, err := New(s, newSender(), "venue-42", 1, 10*time.Millisecond, time.Second, 10*time.Minute, quietLog()); err != nil {
 		t.Errorf("New refused the limits themselves, which work: %v", err)
+	}
+	if _, err := New(s, newSender(), "venue-42", 1, quarantineEvery, time.Second, time.Minute, quietLog()); err != nil {
+		t.Errorf("New refused a wait of the quarantine spacing, which works: %v", err)
 	}
 }
 
@@ -144,12 +149,12 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // The point of the wake. With only the batch interval, a lone passing waits up
 // to a full batch_max_wait before it reaches the board — and that is the first
 // runner across, which is exactly when somebody is watching. The interval here
-// is set absurdly long so that anything arriving quickly cannot have come from
-// the timer.
+// is set as long as New allows, the quarantine spacing, so that anything
+// arriving quickly cannot have come from the timer.
 func TestAWakeSendsWithoutWaitingForTheInterval(t *testing.T) {
 	s := openStore(t)
 	send := newSender()
-	u := mustNew(t, s, send, "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, send, "venue-42", 200, quarantineEvery, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -205,7 +210,7 @@ func TestABacklogDrainsInBatches(t *testing.T) {
 	send := newSender()
 	appendEvents(t, s, 250)
 
-	u := mustNew(t, s, send, "venue-42", 100, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, send, "venue-42", 100, quarantineEvery, time.Millisecond, 10*time.Millisecond, quietLog())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	wake := NewWake()
@@ -278,7 +283,7 @@ func TestNothingIsSentWhenTheOutboxIsEmpty(t *testing.T) {
 
 func TestRunReturnsWhenCancelled(t *testing.T) {
 	s := openStore(t)
-	u := mustNew(t, s, newSender(), "venue-42", 200, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, newSender(), "venue-42", 200, quarantineEvery, time.Millisecond, 10*time.Millisecond, quietLog())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

@@ -414,7 +414,15 @@
         with nothing reported anywhere. The decoder hands back the list of keys it did not use, and
         that list failing the load is the cheapest defence in the program.
       </p>
-      <span class="stamp">26 Aug 2026</span>
+      <p>
+        <b>Changed on 22 Nov: and a key is spelt exactly as its setting is.</b> The decoder matches
+        a key to a setting ignoring case, so a second spelling of one setting replaced the first
+        without a word. Capitals were refused from 20 Nov; the long s, <code>ſ</code>, is lower
+        case and folds to <code>s</code>, so <code>retention_dayſ</code> still did it. Every part of
+        every key is now held to the names in the struct tags. Found by the second verifier pass on
+        <code>internal/config</code>.
+      </p>
+      <span class="stamp">26 Aug 2026, changed 22 Nov 2026</span>
     </div>
 
     <div class="d">
@@ -1656,7 +1664,21 @@
         exceed <code>retry_max</code>. <code>upload.New</code> refuses the same, and also a batch
         wait under 10ms, which it used to accept down to 1ns.
       </p>
-      <span class="stamp">20 Nov 2026, changed 21 Nov 2026</span>
+      <p>
+        <b>Added on 22 Nov: <code>batch_max_wait</code> at most 30 seconds, and the log at most
+        10GB in all.</b> <code>batch_max_wait</code> is how long the drain waits, when no new
+        passing wakes it, after a pass that set a passing aside or had to wait before it could, so
+        at <code>"1h"</code> the passings behind one refused passing waited an hour at the end of
+        a race, and the longest duration Go reads wrapped the status page&rsquo;s clock negative.
+        Thirty seconds is the spacing between quarantines: waiting longer gains nothing.
+        <code>upload.New</code> refuses the same. <code>keep</code> had no ceiling, so
+        <code>max_size_mb × (keep + 1)</code>, the bound the example promises, bounded nothing;
+        it is now at most 10240, the old ceiling on one file, and one file is at most 5120, since
+        <code>keep</code> is at least 1. Holding the total rather than putting a ceiling on
+        <code>keep</code> was chosen because the total is what shares the disk with the outbox.
+        Both found by the second verifier pass on <code>internal/config</code>.
+      </p>
+      <span class="stamp">20 Nov 2026, changed 21 and 22 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -1670,6 +1692,62 @@
         the config page as a gap.
       </p>
       <span class="stamp">20 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3><code>log.file</code> is a file, and validation asks the disk whether two paths are one</h3>
+      <p>
+        A <code>log.file</code> naming a folder passed. The rotation library cannot open a folder to
+        append to, so it renames it to a backup name and makes a file where it was. Given the
+        folder that holds the outbox, which is easy to type when the log is meant to go in it, the
+        first log line, the config dump, is written before the outbox is opened: the folder went,
+        the outbox with it, and the agent could not start again until somebody moved it back by
+        hand. The acknowledged passings were safe in the renamed folder, and the agent was down.
+        And the check that two settings name one file compared text, so the outbox by another
+        spelling passed: <code>/private/var</code> for <code>/var</code> on a Mac, run; and,
+        reasoned for Windows, <code>outbox.db.</code>, since Windows drops trailing dots and spaces,
+        or a short name like <code>ALUMIA~1.DB</code>. Found by the second verifier pass on
+        <code>internal/config</code>.
+      </p>
+      <p>
+        <b>Now <code>Validate</code> refuses</b> a <code>log.file</code> ending in a separator, one
+        that is a folder on disk, and the folder of the outbox or the config file or any folder
+        above them, whether or not it exists yet. Two paths are one file when their text matches
+        ignoring case and the dots and spaces that end a name, or when both exist and the disk says
+        so. The trailing dots and spaces are dropped on every system, so that it can be tested on
+        the Mac.
+      </p>
+      <p>
+        <b>This makes <code>Validate</code> read the disk</b>, which it did not before. The
+        verifier proposed comparing the files with the disk once the agent had opened them, and
+        that was not taken: the first log line is written before the outbox is opened, so by then
+        the folder would already have gone. Reading the disk in <code>Validate</code> means
+        <code>validate</code> on another machine checks only the text, since the paths are not
+        there; that is the same check as before.
+      </p>
+      <span class="stamp">22 Nov 2026</span>
+    </div>
+
+    <div class="decision">
+      <h3>The status page has a port of its own</h3>
+      <p>
+        From 20 Nov the page was compared with the sources as a socket, which reads a host that is
+        not an address as text. So <code>localhost:5000</code> for a source and
+        <code>[::1]:5000</code> for the page passed, and an exporter told <code>localhost</code> can
+        reach the page over IPv6; so did <code>0:5000</code>, which Go binds as
+        <code>0.0.0.0:5000</code>, beside <code>127.0.0.1:5000</code>, and on Windows a more
+        specific address wins the connection. Found by the second verifier pass on
+        <code>internal/config</code>.
+      </p>
+      <p>
+        <b>Now the page may not share a port number with any source, whatever the hosts.</b>
+        Reading every host the way the system would was the other choice, and is a resolver the
+        validator would have to agree with on every platform. The page has no reason to share a
+        port with a source, so the simple rule costs nothing. Two sources are still compared as
+        sockets, as before: a pair that is one socket after all fails to bind at start, which is
+        loud, not a misdirected exporter.
+      </p>
+      <span class="stamp">22 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -1730,7 +1808,14 @@
         service gets the machine environment as it was when Windows started, so that route only
         worked after the PC restarted.
       </p>
-      <span class="stamp">20 Nov 2026</span>
+      <p>
+        <b>Changed on 22 Nov: and it warns when the shell&rsquo;s key replaced the file&rsquo;s.</b>
+        The checks then ran with the shell&rsquo;s key, and the service will run with the
+        file&rsquo;s, which may be the stale one the variable was set to replace; install said
+        nothing. A warning, not a refusal, because the file&rsquo;s key may well be the right one.
+        Found by the second verifier pass on <code>internal/config</code>.
+      </p>
+      <span class="stamp">20 Nov 2026, changed 22 Nov 2026</span>
     </div>
 
     <div class="decision">
@@ -4200,6 +4285,42 @@
           <code>FuzzScanMessagesIgnoresReadBoundaries</code>, and the rest of its tests were not kept.
           The fuzz targets that go through <code>Records</code> ran 30&nbsp;s each after the
           change and found nothing. 43 test messages that carried only a chip now carry a time.
+        </td>
+      </tr>
+      <tr>
+        <td>22 Nov 2026</td>
+        <td>
+          Ran the verifier a second time on <code>internal/config</code>, against the commits that
+          fixed its first pass: aebc45f and b9ccefa of 20 Nov, fc74437, e619304 and e00af79. Eleven
+          defects, all fixed, and two stale comments. The serious one: a <code>log.file</code>
+          naming the outbox&rsquo;s folder passed, and the first log line moved the folder, outbox
+          and all, out of the way, so the agent could not start again until somebody moved it back.
+          Then <code>batch_max_wait</code> had no ceiling, and at 1h the passings behind one refused
+          passing waited an hour at the end of a race. The rest: the key quoted in
+          <code>Load</code>&rsquo;s error when its setting was misspelt; a password shown in a
+          mistyped endpoint or one with a <code>/</code> in it; the outbox by another spelling
+          taken for another file; a key with a line break or a space at either end, which no request
+          header carries; install silent when the shell&rsquo;s key replaced the file&rsquo;s;
+          the log with no bound in all; a key spelt with the long s taken for one with an s; an
+          address with no host name; and the status page on a source&rsquo;s port. See Decisions for
+          the four that change how the program works. The comments: <code>Reveal</code> was said to
+          have one caller, and has three, and the config page said <code>Duration.Std</code> had
+          none, and it has one.
+          Each new test was seen failing first; <code>APIKeyReplacedByEnv</code> was first written
+          as a stub that always said no, so that its test could be. Each fix was then broken on
+          purpose, 22 ways, and caught. Two were not at first: one break did not compile, and the
+          test of names that begin alike tried only a file whose name starts with the
+          folder&rsquo;s, <code>Alumia-relay.log</code>, and not one that the folder&rsquo;s name
+          starts with, <code>Alum</code>, which is the case the break gets wrong; both were
+          redone. A test case for the kept detail of
+          an error was also wrong: <code>retention_days = 1x</code> reads the <code>1</code> before
+          it fails, and the reader then names the table, not the setting. Raising the limits meant
+          lowering two kinds of test wait: fourteen in <code>internal/upload</code> and one in the
+          agent&rsquo;s tests used an hour or a minute to mean &ldquo;never in this test&rdquo;, and
+          use thirty seconds now, which still means that. Seen while doing this, and not changed:
+          <code>dev.toml</code>, the debugging config, has failed validation since 20 Nov, because
+          its <code>upload.timeout</code> of 10 minutes is over the 15-second ceiling; and two
+          sources whose host is not an address are still compared as text (config page).
         </td>
       </tr>
     </tbody>

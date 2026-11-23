@@ -76,7 +76,7 @@ func testConfig(t *testing.T, endpoint string) config.Config {
 	cfg.Upload.Endpoint = endpoint
 	cfg.Upload.APIKey = config.Secret("sk-not-a-real-key")
 	cfg.Upload.BatchMaxEvents = 100
-	cfg.Upload.BatchMaxWait = config.Duration(time.Minute)
+	cfg.Upload.BatchMaxWait = config.Duration(30 * time.Second) // the most config allows
 	cfg.Upload.Timeout = config.Duration(2 * time.Second)
 	cfg.Upload.RetryMin = config.Duration(5 * time.Millisecond)
 	cfg.Upload.RetryMax = config.Duration(20 * time.Millisecond)
@@ -289,7 +289,7 @@ func TestTheConnectionSurvivesAFailedStore(t *testing.T) {
 	}
 }
 
-// The wake, which is otherwise invisible. batch_max_wait is a minute, so a
+// The wake, which is otherwise invisible. batch_max_wait is thirty seconds, so a
 // passing that reaches the server in under a second cannot have been carried
 // there by the interval.
 func TestTheWakeSendsWithoutWaitingForTheInterval(t *testing.T) {

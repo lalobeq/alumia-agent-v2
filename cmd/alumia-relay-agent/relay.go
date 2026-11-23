@@ -316,10 +316,11 @@ func assemble(cfg config.Config, log *slog.Logger) (r *relay, err error) {
 
 	send, err := upload.NewHTTPSender(upload.HTTPConfig{
 		Endpoint: cfg.Upload.Endpoint,
-		// The one place the key is unwrapped. config.Secret redacts itself in
-		// every other context — String, MarshalText, the Redacted dump — so
-		// this call is the single greppable route from the file to the wire.
-		// HTTPConfig is deliberately never logged.
+		// One of the three places the key is unwrapped, with the health ping
+		// below and reconcile's request. config.Secret redacts itself in every
+		// other context — String, MarshalText, the Redacted dump — so grep for
+		// Reveal() lists every route from the file to the wire. HTTPConfig is
+		// deliberately never logged.
 		APIKey:   cfg.Upload.APIKey.Reveal(),
 		Timeout:  time.Duration(cfg.Upload.Timeout),
 		Attempts: retryAttempts,

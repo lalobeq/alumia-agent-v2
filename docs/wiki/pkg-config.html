@@ -59,8 +59,8 @@
   </p>
   <div class="meta">
     <span><b>Status</b> in progress</span>
-    <span><b>Imports</b> errors, fmt, io, net, net/url, os, path/filepath, slices, strconv, strings, time, unicode, BurntSushi/toml, internal/protocol</span>
-    <span><b>Exported API</b> 9 types, 2 functions, 1 constant; <code>APIKeyInFile</code> added 20 Nov</span>
+    <span><b>Imports</b> errors, fmt, io, net, net/url, os, path/filepath, reflect, slices, strconv, strings, time, unicode, BurntSushi/toml, internal/protocol</span>
+    <span><b>Exported API</b> 9 types, 2 functions, 1 constant; <code>APIKeyInFile</code> added 20 Nov, <code>APIKeyReplacedByEnv</code> 22 Nov</span>
   </div>
 </header>
 
@@ -237,8 +237,10 @@ listen = ":5000"</code></pre>
             <td class="k">the key itself</td>
             <td>The only route to the real bytes, named to be conspicuous:
                 <code>grep -rn 'Reveal()'</code> is the complete list of places this process can
-                leak the key. Its one caller is the uploader, building the
-                <code>Authorization</code> header.</td></tr>
+                leak the key. It has three callers, each putting the key in a request header:
+                the uploader&rsquo;s sender and the health ping, both in <code>relay.go</code>,
+                and <code>reconcile</code>&rsquo;s request for the server&rsquo;s list. Until
+                22&nbsp;Nov&nbsp;2026 this page and the comment said one.</td></tr>
       </tbody>
     </table>
     </div>
@@ -280,10 +282,15 @@ listen = ":5000"</code></pre>
             <td>Upper bound on events per request. From 1 to 200: the
                 <a href="server-contract.html">server contract</a> promises 200 at most.</td></tr>
         <tr><td class="k">BatchMaxWait</td><td class="k">batch_max_wait</td><td class="nowrap">1s</td>
-            <td>How long a partial batch waits before going anyway. The pair with
-                <code>batch_max_events</code> is what keeps a quiet race from sitting on one
-                passing indefinitely. At least 10ms: at 1ns the drain went round its loop as fast
-                as it could, and kept a processor busy on the timing PC.</td></tr>
+            <td>How long the drain waits, when no new passing wakes it, before it looks at the
+                outbox again: after a pass that set a passing aside or had to wait before it could,
+                that is how long the passings behind it wait at the end of a race. It is not what
+                keeps a quiet race from sitting on one passing; the wake on each stored passing
+                does that. From 10ms to 30s. At 1ns the drain went round its loop as fast as it
+                could, and kept a processor busy on the timing PC; at 1h, before the ceiling of
+                22&nbsp;Nov&nbsp;2026, the passings behind one refused passing waited an hour. The
+                ceiling is the spacing between quarantines, and <code>upload.New</code> refuses
+                the same.</td></tr>
         <tr><td class="k">Timeout</td><td class="k">timeout</td><td class="nowrap">15s</td>
             <td>Per-request timeout. From 1s to 15s: the contract promises the server 15 seconds
                 at most.</td></tr>
@@ -360,10 +367,11 @@ listen = ":5000"</code></pre>
       <li><b>File</b> <code>file</code> — no default. Resolved by <code>Load</code> against the
           config file's directory when non-empty; left empty when unset, so "no file" stays
           distinguishable from "a file". It may not be the outbox, one of SQLite's files beside
-          it, or the config file (see <code>Validate</code>).</li>
+          it, or the config file, and it may not be a folder (see <code>Validate</code>).</li>
       <li><b>MaxSizeMB</b> <code>max_size_mb</code> — default <code>10</code>, from 1 to
-          10240.</li>
-      <li><b>Keep</b> <code>keep</code> — default <code>5</code>, at least 1.</li>
+          5120.</li>
+      <li><b>Keep</b> <code>keep</code> — default <code>5</code>, at least 1, and
+          <code>max_size_mb * (keep + 1)</code>, the most disk the log takes, at most 10240.</li>
     </ul>
     <p class="role">Rotation is the lumberjack library&rsquo;s, chosen because renaming a file the
       process holds open works on macOS and fails on Windows; see
@@ -418,10 +426,15 @@ listen = ":5000"</code></pre>
       <li><b>Unknown keys are fatal.</b> <code>md.Undecoded()</code> returns every key the struct
           did not claim; if the list is non-empty the load fails and lists them all, comma
           separated.</li>
-      <li><b>Keys must be lower case.</b> The reader matches keys to settings ignoring case, so a
-          file setting <code>retention_days = 30</code> and then <code>Retention_Days = 1</code>
-          loaded with 1, and nothing said the first had been replaced. Every key is lower case, so
-          any key in <code>md.Keys()</code> with a capital in it fails the load, named.</li>
+      <li><b>Keys must be spelt exactly as the settings are.</b> The reader matches keys to
+          settings ignoring case, so a file setting <code>retention_days = 30</code> and then
+          <code>Retention_Days = 1</code> loaded with 1, and nothing said the first had been
+          replaced. Any part of a key in <code>md.Keys()</code> that is not exactly the name of a
+          setting or a table fails the load, named. The names come from the struct tags, in
+          <code>settingNames</code>. Until 22&nbsp;Nov&nbsp;2026 the check was for capitals, and
+          the long s, <code>ſ</code>, is lower case and folds to <code>s</code>, so
+          <code>retention_dayſ</code> passed and replaced <code>retention_days</code>. Found by the
+          verifier.</li>
       <li><b>Environment override, and where it came from.</b> A non-empty
           <code>ALUMIA_UPLOAD_API_KEY</code> replaces <code>cfg.Upload.APIKey</code>. Environment
           beats file; the file beats defaults. Whether the file supplied a key is read
@@ -436,15 +449,22 @@ listen = ":5000"</code></pre>
       <li>Path cannot be made absolute — <code>failed to get absolute path of config file …</code></li>
       <li>File missing or malformed TOML — <code>reading config &lt;abs&gt;: …</code></li>
       <li>Unknown keys — <code>unknown config keys in &lt;abs&gt;: retry_mim, …</code></li>
-      <li>A key not in lower case — <code>config keys in &lt;abs&gt; are written in lower case,
-          and these are not: store.Retention_Days. …</code></li>
+      <li>A key not spelt exactly — <code>config keys in &lt;abs&gt; are spelt exactly as the
+          settings are, in lower case, and these are not: store.Retention_Days. …</code></li>
     </ul>
-    <p class="role"><b>An unreadable <code>api_key</code> is not quoted.</b> When a value cannot
+    <p class="role"><b>An unreadable key is not quoted, under any name.</b> When a value cannot
       be read, the TOML reader says what it found instead &mdash; <code>expected value but found
       "Zq7Xw9Kp3Lm5Vb2Nc8" instead</code> &mdash; and for an unquoted key that is the key, on its
-      way to stderr and the Windows Event Log. <code>withoutKey</code> replaces any parse error
-      whose last key is <code>api_key</code> with one that keeps the line number and says to write
-      it in single quotes. The reader&rsquo;s own detail is lost, for that one setting only.</p>
+      way to stderr and the Windows Event Log. <code>withoutKey</code> keeps the reader&rsquo;s
+      error only when the last key it read is a setting or table this agent has, other than
+      <code>api_key</code>. Anything else is replaced by the line number and how to write the key.
+      Until 22&nbsp;Nov&nbsp;2026 it did that for <code>api_key</code> alone, and the key was quoted
+      under any other name: <code>ALUMIA_UPLOAD_API_KEY=…</code> copied from the example,
+      <code>apikey</code>, or the key pasted on a line of its own, which the reader takes for a
+      setting named after it. Found by the verifier. The cost is less detail for an error in a
+      key that would be refused anyway. What is left: an error found after a value began to read
+      can name the table and quote the one character it stopped at, which for
+      <code>api_key = 1234abcd</code> is the <code>a</code>.</p>
     <p class="role">On every error path the returned <code>Config</code> is the partially
       populated one, not a zero value. It is not meant to be used; check the error.</p>
     <div class="callout trap">
@@ -492,6 +512,13 @@ listen = ":5000"</code></pre>
       not out of a parsed URL, so an address that does not parse is still shown and the operator
       still sees their own typo; it adds <code>(user, query and fragment not shown)</code> when it
       cut something. <code>checkHTTPURL</code>&rsquo;s errors quote the same form.</p>
+    <p class="role">Everything before the last <code>@</code> goes, back to the scheme and the
+      slashes after it, whether or not they are <code>://</code>. Until 22&nbsp;Nov&nbsp;2026 it
+      looked only after <code>://</code> and before the next <code>/</code>, so
+      <code>https:/relay:hunter2@…</code>, the same with backslashes, an address with no scheme,
+      and a password with a <code>/</code> in it were shown whole: exactly the addresses that fail
+      validation, and the dump is written before validation runs. Found by the verifier. The cost
+      is an <code>@</code> in a path, which takes the host with it from what is shown.</p>
     <p class="role"><code>run</code> writes it twice: to stdout before validating, for a person at
       a console, and into the log once the logger exists, one record per line. The second is new
       on 20 Nov 2026; a Windows service has no stdout, and until then what the agent read was
@@ -523,6 +550,16 @@ api_key           [not set]</code></pre>
       because a Windows service does not get the environment of whoever installed it, so a key
       from there alone is a key the service will not have. Added 20&nbsp;Nov&nbsp;2026, when the
       verifier on <code>cmd/alumia-relay-agent</code> found install accepting one.</p>
+  </div>
+
+  <div class="api">
+    <span class="sig">func (c Config) <b>APIKeyReplacedByEnv</b>() bool</span>
+    <p class="role">Whether the key came from the environment and replaced one in the file.
+      <code>service install</code> asks, and warns when it did: the key it checked is then not the
+      one the service will use, since the service runs with the file&rsquo;s, which may be the
+      stale key the variable was set to replace. A warning, not a refusal, because the
+      file&rsquo;s key may be the right one. Added 22&nbsp;Nov&nbsp;2026, found by the verifier on
+      this package.</p>
   </div>
 
   <div class="api">
@@ -559,11 +596,15 @@ api_key           [not set]</code></pre>
           were until 20 Nov 2026, they passed and the second failed to bind. Two different
           addresses on one port, <code>127.0.0.1</code> and <code>192.168.1.10</code>, the system
           allows, and so does this.</li>
-      <li><b><code>status.listen</code> is not a source&rsquo;s socket.</b> It was never compared
-          with the sources. With a source on <code>":5000"</code> and the page on
+      <li><b><code>status.listen</code> has a port of its own.</b> It was never compared with the
+          sources. With a source on <code>":5000"</code> and the page on
           <code>"127.0.0.1:5000"</code>, both bound on macOS, and Timing &amp; Scoring on the same
           PC reached the status page in three runs of three: its passings went to an HTTP server
-          and were never acknowledged.</li>
+          and were never acknowledged. Compared as a socket from 20 Nov, it still let the page take
+          a source&rsquo;s port when a host was not an address: <code>localhost</code> beside
+          <code>[::1]</code>, or <code>0</code>, which Go binds as <code>0.0.0.0</code>. Since
+          22&nbsp;Nov&nbsp;2026 the port alone is compared, whatever the hosts; the page has no
+          reason to share one with a source. Found by the verifier.</li>
       <li><b>Then each section validates itself</b> — <code>Store</code>, <code>Upload</code>,
           <code>Feed</code>, <code>Status</code> and <code>Log</code> each have an unexported
           <code>validate() []error</code>, appended in turn.</li>
@@ -573,7 +614,24 @@ api_key           [not set]</code></pre>
           renamed away when the log rotated, and with it every passing not yet uploaded; the next
           start found a text file where the outbox had been. The log file and the outbox may not be
           the config file either. Case is ignored, because Windows ignores it in file names, and
-          so does the Mac this is developed on, which is where it was reproduced.</li>
+          so does the Mac this is developed on, which is where it was reproduced.
+          <br>Since 22&nbsp;Nov&nbsp;2026 two paths are also one file when they differ only in the
+          dots and spaces that end a name, which Windows drops, so <code>outbox.db.</code> is the
+          outbox; and, when both exist, when the disk says they are one file, which catches a
+          link, a short name like <code>ALUMIA~1.DB</code>, and <code>/private/var</code> for
+          <code>/var</code> on a Mac. The Windows spellings are reasoned, not run. Found by the
+          verifier.</li>
+      <li><b>And <code>log.file</code> is a file</b> (<code>logFileIsAFile</code>). The rotation
+          library cannot open a folder to append to, so it renames it to a backup name and makes a
+          file where it was. Given the folder that holds the outbox, which is easy to type when the
+          log is meant to go in it, the first log line, the config dump, came before the outbox was
+          opened: the folder went, the outbox with it, and the agent could not start again until
+          somebody moved it back by hand. Refused are a name ending in a separator, a folder that
+          exists, and the folder of the outbox or the config file or any folder above them,
+          whether or not it exists yet. Found by the verifier on 22&nbsp;Nov&nbsp;2026.
+          <code>checkFiles</code> reads the disk for these, which the rest of
+          <code>Validate</code> does not; a path that does not exist yet is compared by its text
+          alone.</li>
     </ul>
     <h4>Why the sections are separate methods</h4>
     <p class="role">One function checking thirty fields is one nobody reads, and adding a field to
@@ -641,7 +699,10 @@ api_key           [not set]</code></pre>
 
   <div class="api">
     <span class="sig">func <b>checkHTTPURL</b>(raw string) error  <i>&nbsp;// unexported</i></span>
-    <p class="role">Requires an absolute <code>http</code> or <code>https</code> URL with a host.
+    <p class="role">Requires an absolute <code>http</code> or <code>https</code> URL with a host
+      name. Not just a host: <code>https://:443/x</code> has one, <code>:443</code>, and no name,
+      and Go then dialled this machine with nothing to check the certificate against; refused since
+      22&nbsp;Nov&nbsp;2026, found by the verifier.
       Used for both <code>upload.endpoint</code> and <code>status.endpoint</code>, which is
       correct because both carry the same credential. Its errors quote the address as
       <code>shownURL</code> shows it, and for one that does not parse, only the reason from
@@ -691,12 +752,16 @@ api_key           [not set]</code></pre>
   <div class="api">
     <span class="sig">func (u Upload) <b>validate</b>() []error  <i>&nbsp;// unexported</i></span>
     <p class="role">Endpoint via <code>checkHTTPURL</code>; API key present, with the error naming
-      the environment variable to set; <code>batch_max_events</code> from 1 to 200;
+      the environment variable to set, and with no control character and no space at either end,
+      since it goes in a request header; <code>batch_max_events</code> from 1 to 200;
       <code>timeout</code> from 1s to 15s; the three waits at least 10ms;
-      <code>retry_max</code> at most 10 minutes; and <code>retry_min &lt;= retry_max</code>. The
-      ceilings on batch size and timeout are the server contract&rsquo;s; the one on
-      <code>retry_max</code> is the upload package&rsquo;s cap on <code>Retry-After</code>, and
-      <code>upload.New</code> refuses the same.
+      <code>batch_max_wait</code> at most 30s; <code>retry_max</code> at most 10 minutes; and
+      <code>retry_min &lt;= retry_max</code>. The ceilings on batch size and timeout are the server
+      contract&rsquo;s; the one on <code>retry_max</code> is the upload package&rsquo;s cap on
+      <code>Retry-After</code>, and the one on <code>batch_max_wait</code> its spacing between
+      quarantines, and <code>upload.New</code> refuses the same. A key ending in a line break,
+      which a multi-line string gives, passed until 22&nbsp;Nov&nbsp;2026, and Go then refused
+      every request; the error does not show the key. Found by the verifier.
       Each limit is a constant at the top of the limits block in <code>config.go</code>, with
       <code>checkRange</code> doing the comparing.</p>
     <p class="role">The ordering check matters because backoff doubles from min towards max.
@@ -735,7 +800,12 @@ api_key           [not set]</code></pre>
     <p class="role"><code>level</code> and <code>format</code> against the package-level
       <code>logLevels</code> and <code>logFormats</code> slices via <code>slices.Contains</code>;
       <code>file</code>, when set, through <code>checkPath</code>; <code>max_size_mb</code> from 1
-      to 10240; <code>keep</code> at least 1, for the reason in the trap above.</p>
+      to 5120; <code>keep</code> at least 1, for the reason in the trap above; and
+      <code>max_size_mb * (keep + 1)</code> at most 10240, which is 10GB. <code>keep</code> had no
+      ceiling until 22&nbsp;Nov&nbsp;2026, so 10GB a file and a million files passed and the log had
+      no bound in all. Found by the verifier. The total is checked by dividing, so that a
+      <code>keep</code> near the largest whole number cannot wrap the product round. One file is
+      at most half the total because <code>keep</code> is at least 1.</p>
     <p class="role">Checking against a slice rather than a <code>switch</code> is deliberate: the
       error message lists the valid options by joining the same slice that did the checking, so
       the check and its help text cannot drift apart.</p>
@@ -764,8 +834,9 @@ api_key           [not set]</code></pre>
 <section>
   <h2>Tests</h2>
   <p class="note">
-    <code>internal/config/config_test.go</code> and <code>example_test.go</code> &mdash; 38 test
-    functions, 98.6% of statements, green under <code>-race</code>.
+    <code>internal/config/config_test.go</code>, <code>second_pass_test.go</code> and
+    <code>example_test.go</code> &mdash; 49 test functions, 98.9% of statements, measured
+    22&nbsp;Nov&nbsp;2026, green under <code>-race</code>.
   </p>
   <p>
     The last ten in <code>config_test.go</code> come from the verifier&rsquo;s run on this package,
@@ -778,6 +849,21 @@ api_key           [not set]</code></pre>
     <code>TestRunWritesWhatItLoadedToTheLogFile</code> holds the startup dump to the log file.
     <code>TestAPIKeyInFileSaysWhatAServiceWillSee</code> came later the same day, with
     <code>APIKeyInFile</code>, for <code>service install</code>.
+  </p>
+  <p>
+    The eleven in <code>second_pass_test.go</code> come from the verifier&rsquo;s second run, on
+    22&nbsp;Nov&nbsp;2026, and each failed against the code as it was: a <code>log.file</code>
+    that names a folder; the outbox by another spelling; a ceiling on
+    <code>batch_max_wait</code>; the key kept out of <code>Load</code>&rsquo;s error under any
+    name; a password hidden in a mistyped address; a key a request header cannot carry; a bound
+    on the log in total; a key that only folds to a setting; an address with no host name; the
+    status page on a source&rsquo;s port; and <code>APIKeyReplacedByEnv</code>. With them, in
+    <code>cmd/alumia-relay-agent</code>, <code>run</code> refuses a <code>log.file</code> naming
+    the outbox&rsquo;s folder before anything moves, and <code>service install</code> warns when
+    the shell&rsquo;s key replaced the file&rsquo;s; in <code>internal/upload</code>,
+    <code>New</code> refuses a wait over 30s. Each fix was then broken on purpose, 22 ways, and a
+    test caught every one; two of the breaks were not caught at first, one because the break did
+    not compile and one because the test tried the wrong side of a name, and both were redone.
   </p>
   <ul class="plain">
     <li><b>Assertions name the key, never the wording.</b> A test checks that a problem mentions
@@ -813,9 +899,10 @@ api_key           [not set]</code></pre>
         <code>C:\Alumia\outbox.db</code> is not an absolute path, so <code>Load</code> joins it
         and the colon rule refuses it. <code>make check</code> does not run that half; CI&rsquo;s
         Windows job does.</li>
-    <li><code>Duration.Std</code> is at 0% and still has no caller. Every consumer reaches for
-        the underlying <code>time.Duration</code> directly, so the method is convenience nobody
-        asked for — a candidate for deletion rather than for a test.</li>
+    <li><code>Duration.Std</code> is at 0% here. It has one caller, <code>unsentAfter</code> in
+        <code>cmd/alumia-relay-agent/health.go</code>, whose tests reach it; every other consumer
+        converts with <code>time.Duration(d)</code> directly. Until 22&nbsp;Nov&nbsp;2026 this page
+        said it had none.</li>
     <li><code>Load</code> at 96% and <code>Redacted</code> at 97% are the
         <code>filepath.Abs</code> error branch and the <code>[[source]] (none)</code> line
         respectively.</li>
@@ -842,6 +929,12 @@ api_key           [not set]</code></pre>
         path as written, before <code>Load</code> resolves it. Reasoned for Windows by the
         verifier, not run.</li>
     <li><b>A mapped drive is not caught</b> as a network path (see <code>Store.validate</code>).</li>
+    <li><b>Two sources whose host is not an address are compared as text.</b>
+        <code>socketTaken</code> reads <code>0</code> and <code>127.1</code> as names, so
+        <code>0:5000</code> beside <code>:5000</code> passes, and the second then fails to bind at
+        start. A failed start, not an exporter reaching the wrong socket, which is why only the
+        status page was made to compare ports alone on 22&nbsp;Nov&nbsp;2026. Seen while fixing the
+        verifier&rsquo;s second pass.</li>
   </ul>
 </section>
 

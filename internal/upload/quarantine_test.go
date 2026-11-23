@@ -515,7 +515,7 @@ func refusing(accept *atomic.Bool) *scriptedSender {
 func TestAServerRefusingEverythingQuarantinesThreeThenHolds(t *testing.T) {
 	s := openStore(t)
 	storeN(t, s, 10)
-	u := mustNew(t, s, refusing(nil), "venue-42", 4, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, refusing(nil), "venue-42", 4, quarantineEvery, time.Millisecond, 10*time.Millisecond, quietLog())
 	u.quarantineEvery = 0 // the clock is not what is under test
 
 	var err error
@@ -541,7 +541,7 @@ func TestADeliveryResetsTheRefusalCount(t *testing.T) {
 	s := openStore(t)
 	storeN(t, s, 20)
 	var accept atomic.Bool
-	u := mustNew(t, s, refusing(&accept), "venue-42", 4, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, refusing(&accept), "venue-42", 4, quarantineEvery, time.Millisecond, 10*time.Millisecond, quietLog())
 	u.quarantineEvery = 0
 	ctx := context.Background()
 
@@ -579,7 +579,7 @@ func TestWhileHoldingEachPassSendsOnce(t *testing.T) {
 	s := openStore(t)
 	storeN(t, s, 10)
 	send := refusing(nil)
-	u := mustNew(t, s, send, "venue-42", 4, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, send, "venue-42", 4, quarantineEvery, time.Millisecond, 10*time.Millisecond, quietLog())
 	u.quarantineEvery = 0
 	ctx := context.Background()
 
@@ -606,7 +606,7 @@ func TestAHoldClearsWhenTheServerAccepts(t *testing.T) {
 	s := openStore(t)
 	storeN(t, s, 10)
 	var accept atomic.Bool
-	u := mustNew(t, s, refusing(&accept), "venue-42", 4, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, refusing(&accept), "venue-42", 4, quarantineEvery, time.Millisecond, 10*time.Millisecond, quietLog())
 	u.quarantineEvery = 0
 	ctx := context.Background()
 
@@ -655,7 +655,7 @@ func TestOneRefusedLocationAmongOthersStillHolds(t *testing.T) {
 			t.Fatalf("Append: %v", err)
 		}
 	}
-	u := mustNew(t, s, &locationRefuser{refuse: "10KM"}, "venue-42", 8, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, &locationRefuser{refuse: "10KM"}, "venue-42", 8, quarantineEvery, time.Millisecond, 10*time.Millisecond, quietLog())
 	u.quarantineEvery = 0 // the clock is not what is under test, as in the hold tests
 
 	var err error
@@ -679,7 +679,7 @@ func TestAnUnreadableBatchDoesNotReleaseAHold(t *testing.T) {
 	s := openStore(t)
 	ids := storeN(t, s, 6)
 	corrupt(t, s, ids[3])
-	u := mustNew(t, s, refusing(nil), "venue-42", 1, time.Hour, time.Millisecond, 10*time.Millisecond, quietLog())
+	u := mustNew(t, s, refusing(nil), "venue-42", 1, quarantineEvery, time.Millisecond, 10*time.Millisecond, quietLog())
 	u.quarantineEvery = 0
 	ctx := context.Background()
 
