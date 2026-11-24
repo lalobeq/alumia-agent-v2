@@ -4323,6 +4323,65 @@
           sources whose host is not an address are still compared as text (config page).
         </td>
       </tr>
+      <tr>
+        <td>22 Nov 2026</td>
+        <td>
+          <b>Four hours again, after the second verifier pass.</b> The only other four-hour soak
+          was the Phase 6 gate on 9 Sep, and about forty commits have changed the agent since,
+          among them holding the queue after three refusals, waiting after a failed upload pass,
+          and the tighter config limits of dd25f4e. Run at dd25f4e with seed 1795397172803641000,
+          after a two-minute run had shown that the harness&rsquo;s config still passed
+          validation. Passed: 7,647 races, 3,520 server faults, 5,727 feed faults, 920 restarts,
+          698 kills and 1,913 re-runs over about 13,930 steps; 69,809 passings matched by
+          identity on both sides, nothing quarantined. Goroutines 13 to 15; resident memory
+          21&nbsp;MB to 33.6&nbsp;MB (peak 37.4&nbsp;MB), with the hourly average 32.5, 33.5,
+          34.2 and 34.2&nbsp;MB, so flat in the second half; the outbox at 18.7&nbsp;MB. The
+          slowest outbox read was 67&nbsp;ms against 33&nbsp;ms on 9 Sep. That is one highest
+          value, read by the test and not by the agent, and the log does not say when it
+          happened, so it shows no trend. No gap between samples was over 33&nbsp;s, so the
+          machine did not sleep.
+          <br><br>
+          Seen while reading the numbers, and true of the 9 Sep run as well: the agent was
+          restarted or killed 1,618 times in 14,400&nbsp;s, so one agent process lived about nine
+          seconds on average. The goroutine and memory figures therefore show that each new
+          process starts the same however large the outbox has grown. They do not show that one
+          process leaks nothing over an afternoon. Only the realistic race beside the 9 Sep soak
+          (one connection, 4&nbsp;h 13&nbsp;min) shows that, and it was not run again this time.
+        </td>
+      </tr>
+      <tr>
+        <td>23 Nov 2026</td>
+        <td>
+          <b>The realistic race again, on its own.</b> Run at dd25f4e for the reason above: it is
+          the only run in which one agent process lives for hours. One agent, one devserver, one
+          fakefeed: 2,000 runners over six mats, seed 2026, no faults, every agent setting at its
+          default except the ports, the paths and the endpoint, so <code>idle_timeout</code> was
+          3&nbsp;min against fakefeed&rsquo;s 30&nbsp;s keepalive. One change from 9 Sep:
+          <code>-length 2h40m</code> rather than 4h. The slowest runner takes one and a half times
+          that, so the race ended at four hours, and every passing could be compared at the end;
+          on 9 Sep the race was still sending when it was read at 4&nbsp;h 13&nbsp;min.
+          <br><br>
+          Passed. Fakefeed connected once, at 13:10:09, and finished at 17:10:09: 10,259 messages
+          sent, all acknowledged, none sent twice, and 30 keepalives sent and all 30 answered. It
+          does not reconnect, so a connection dropped by the agent would have stopped it with an
+          error. The status page, read every 30&nbsp;s, showed one connection in all 479 readings
+          between the connect and the end, at most one passing waiting, and state OK throughout.
+          <code>reconcile</code> afterwards: 12,000 in the outbox, 12,000 at the server, the same
+          passings by identity, exit 0. The agent&rsquo;s log held only its startup lines: no
+          warning, no error, and neither of the two info lines with which it closes a
+          connection. Goroutines 15 while connected and waiting, 17 for the whole race, 16 once the
+          feed had gone. Resident memory by hour, on average: 24, 31, 33 and 25&nbsp;MB, highest
+          34&nbsp;MB, and down to 15&nbsp;MB in the fourth hour as the passings thinned out, so
+          memory was given back rather than kept. No gap between readings was over 31&nbsp;s, so
+          the machine did not sleep.
+          <br><br>
+          Seen and not changed: fakefeed puts its first mat one sixth of the way along the course
+          even when it is named START, so the first passing came twenty minutes after the
+          connection. A real start mat is crossed at once. Here it helped: twenty minutes of a
+          connection carrying only keepalives is a quiet link held well past
+          <code>idle_timeout</code>.
+        </td>
+      </tr>
     </tbody>
   </table>
   </div>

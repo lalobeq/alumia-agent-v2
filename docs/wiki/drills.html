@@ -237,6 +237,61 @@ drift over 4h0m1s and 465 samples:
 </section>
 
 <section>
+  <h2>Four hours again, 22 November 2026</h2>
+  <p>
+    Run again at dd25f4e, after the second verifier pass on every agent package. The same
+    command, seed <code>1795397172803641000</code>, with the realistic race run the next day on
+    its own (below):
+  </p>
+  <pre><code>7,647 races · 3,520 server faults · 5,727 feed faults
+920 restarts · 698 kills · 1,913 re-runs
+
+reconciled: 69,809 passings, both sides, by identity
+
+drift over 4h0m2s and 466 samples:
+  goroutines  13 → 15  (peak 15)
+  agent rss   21 MB → 33.6 MB  (peak 37.4 MB)
+  outbox      4 KB → 18.7 MB
+  slowest outbox read  67 ms</code></pre>
+  <p>
+    Close to the September run on every line. The slowest read doubled, but it is one highest
+    value, read by the test and not by the agent, and nothing records when it happened.
+  </p>
+  <div class="callout rule">
+    <span class="label">What the drift numbers measure</span>
+    <p>
+      The agent is restarted or killed about 1,600 times in four hours, so one agent process lives
+      about nine seconds on average. The goroutine and memory lines show that each new process
+      starts the same however large the outbox has grown. They do not show that one process
+      leaks nothing over an afternoon. Only the realistic race measures that: one connection held
+      open for the whole run.
+    </p>
+  </div>
+
+  <div class="callout rule">
+    <span class="label">The realistic race, 23 November</span>
+    <p>
+      2,000 runners over six mats, one fakefeed, no faults, and the agent on its default settings,
+      so <code>idle_timeout</code> was 3&nbsp;min against a 30&nbsp;s keepalive.
+      <code>-length 2h40m</code>, so the slowest runner finished at four hours and the whole race
+      could be compared at the end.
+    </p>
+    <p>
+      <b>One connection for four hours</b>, 10,259 messages all acknowledged and none sent twice,
+      30 keepalives all answered, and <code>reconcile</code> finding the same 12,000 passings on
+      both sides. Nothing in the agent&rsquo;s log after its startup lines. Goroutines 17 for the
+      whole race; resident memory at most 34&nbsp;MB, and back down to 15&nbsp;MB as the passings
+      thinned out.
+    </p>
+    <p>
+      Fakefeed puts its first mat, even one named START, a sixth of the way along the course, so
+      the first passing came twenty minutes after the connection. That made the start a long quiet
+      link carried by keepalives alone, which is the case <code>idle_timeout</code> must not cut.
+    </p>
+  </div>
+</section>
+
+<section>
   <h2>What they cannot reach</h2>
   <div class="callout trap">
     <span class="label">Trap &middot; the disk cannot be made to fail from outside</span>
