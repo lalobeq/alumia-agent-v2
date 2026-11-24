@@ -258,14 +258,11 @@
   <div class="eyebrow">Instrucciones para la prueba</div>
   <h1>Instala el agente, conéctalo a Timing&nbsp;&amp;&nbsp;Scoring y comprueba que no pierde ninguna pasada</h1>
   <p class="lead">
-    Gracias por ayudarme con esto. Son pasos cortos, en orden, y cada uno te dice qué
+    Son pasos cortos, en orden, y cada uno te dice qué
     debes ver si todo va bien. Marca cada paso al terminarlo: la barra de arriba guarda tu avance
     aunque cierres la página.
   </p>
   <ul class="facts">
-    <li><b>Tiempo:</b> unos 45 minutos, más la carrera de prueba</li>
-    <li><b>Necesitas:</b> permisos de administrador</li>
-    <li><b>Windows:</b> 10 u 11, de 64 bits</li>
     <li><b>Versión:</b> 23 nov 2026 · dd25f4e</li>
   </ul>
 </header>
@@ -376,7 +373,6 @@
       <li><code>demoserver.exe</code> — el servidor de prueba.</li>
       <li><code>alumia.toml</code> — la configuración del agente, ya preparada. No hay que cambiarla.</li>
       <li><code>iniciar-servidor.bat</code> — arranca el servidor de prueba con doble clic.</li>
-      <li><code>agente-en-ventana.bat</code> — solo si no puedes instalar el servicio (ver paso 5).</li>
       <li><code>instrucciones.html</code> — esta página.</li>
     </ul>
     <p style="color:var(--ink-2);margin:10px 0 0">
@@ -398,15 +394,11 @@
     <p class="why">Casi todos los comandos de esta guía la necesitan. Déjala abierta hasta el final.</p>
     <ol class="do">
       <li>Presiona la tecla <span class="k">⊞ Windows</span> y escribe <code>cmd</code>.</li>
-      <li>Presiona <span class="k">Ctrl</span> + <span class="k">Shift</span> + <span class="k">Enter</span>
-        (o clic derecho en <span class="ui">Símbolo del sistema</span> → <span class="ui">Ejecutar como administrador</span>).</li>
+      <li>Clic derecho en <span class="ui">Símbolo del sistema</span> → <span class="ui">Ejecutar como administrador</span>.</li>
       <li>Acepta la pregunta de Windows con <span class="ui">Sí</span>.</li>
     </ol>
     <div class="note good"><b>Cómo saber que está bien</b>
       La barra de título de la ventana dice <span class="ui">Administrador</span>.</div>
-    <div class="note info"><b>Para pegar un comando</b>
-      Usa el botón <span class="ui">Copiar</span> de cada recuadro, haz clic en la ventana negra,
-      presiona <span class="k">Ctrl</span> + <span class="k">V</span> y luego <span class="k">Enter</span>.</div>
   </div>
 
   <div class="card step" data-step="s3">
@@ -504,9 +496,6 @@ AlumiaRelayAgent: running</pre></div>
     <div class="note warn"><b>Lee la ruta de la primera línea</b>
       Tiene que ser <span class="path">C:\Alumia\alumia.toml</span>. Una ruta equivocada es la forma
       típica en que falla un servicio, y no falla al instalar sino al arrancar.</div>
-    <div class="note info"><b>Si Windows no te deja usar permisos de administrador</b>
-      Sáltate este paso y haz doble clic en <span class="path">agente-en-ventana.bat</span>: corre el
-      mismo agente en una ventana. No la cierres. En ese caso, salta también las pruebas F y G.</div>
   </div>
 
   <div class="card step" data-step="s7">
@@ -693,8 +682,8 @@ AlumiaRelayAgent: running</pre></div>
     <label class="mark"><input type="checkbox" aria-label="Prueba E hecha"><span class="num">E</span></label>
     <h3>Compara los dos lados</h3>
     <p class="why">
-      La prueba más importante. Compara una por una las pasadas que tiene el agente con las que
-      tiene el servidor. No cuenta: compara cada pasada. Hazla <b>antes</b> de cerrar la ventana del
+      La prueba más importante. Revisa una por una que el servidor tenga exactamente las mismas
+      pasadas que el agente, no solo la misma cantidad. Hazla <b>antes</b> de cerrar la ventana del
       servidor de prueba.
     </p>
     <div class="cmd"><div class="top">Ventana de administrador<button type="button">Copiar</button></div>
