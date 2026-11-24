@@ -1,0 +1,925 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prueba en Windows</title>
+<style>
+  :root {
+    --bg:#f5f6f8; --card:#ffffff; --rule:#e2e4ea; --rule-2:#eef0f4;
+    --ink:#14161b; --ink-2:#4d5366; --ink-3:#868c9f;
+    --accent:#2856c4; --accent-ink:#ffffff; --accent-soft:#e8eefb;
+    --test:#7046c9; --test-soft:#f0eafb;
+    --ok:#1f8a4c; --ok-soft:#e5f4ea;
+    --hold:#9a6400; --hold-soft:#fbf1dc;
+    --silent:#6a5acd; --silent-soft:#eeebfb;
+    --fail:#c02b1e; --fail-soft:#fbe7e5;
+    --code-bg:#11151f; --code-ink:#e5e8f0; --code-dim:#8f97ab; --code-rule:#232a3a;
+    --shadow:0 1px 2px rgba(20,22,27,.05), 0 4px 16px rgba(20,22,27,.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#0e1015; --card:#171a21; --rule:#272b35; --rule-2:#1f232b;
+      --ink:#eceef4; --ink-2:#a8adbf; --ink-3:#727990;
+      --accent:#7ea3ff; --accent-ink:#0e1015; --accent-soft:#1a2340;
+      --test:#b59bff; --test-soft:#251d3d;
+      --ok:#5ad18f; --ok-soft:#14281d;
+      --hold:#e5b74f; --hold-soft:#2b2210;
+      --silent:#a397f2; --silent-soft:#1f1b36;
+      --fail:#ef7468; --fail-soft:#2e1714;
+      --code-bg:#0a0c12; --code-ink:#e5e8f0; --code-dim:#7c849a; --code-rule:#1e2432;
+      --shadow:none;
+    }
+  }
+
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; scroll-padding-top:4.5rem; }
+  body {
+    margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.6 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  code, pre, kbd { font-family:"Cascadia Mono", Consolas, "SF Mono", Menlo, monospace; }
+  a { color:var(--accent); }
+  .wrap { max-width:880px; margin:0 auto; padding:0 16px; }
+
+  /* barra de progreso */
+  .bar {
+    position:sticky; top:0; z-index:10; background:var(--bg);
+    background:color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter:saturate(1.4) blur(8px); border-bottom:1px solid var(--rule);
+  }
+  .bar .wrap { display:flex; align-items:center; gap:14px; height:52px; }
+  .bar .brand { font-weight:650; font-size:.92rem; white-space:nowrap; }
+  .bar .brand span { color:var(--ink-3); font-weight:500; }
+  .meter { flex:1; height:8px; background:var(--rule); border-radius:99px; overflow:hidden; min-width:60px; }
+  .meter i { display:block; height:100%; width:0; background:var(--ok); border-radius:99px; transition:width .3s; }
+  .bar .count { font-size:.85rem; color:var(--ink-2); white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .bar button {
+    font:inherit; font-size:.8rem; color:var(--ink-2); background:none; border:1px solid var(--rule);
+    border-radius:6px; padding:3px 9px; cursor:pointer;
+  }
+
+  /* cabecera */
+  header.hero { padding:44px 0 26px; }
+  .eyebrow { font-size:.8rem; letter-spacing:.08em; text-transform:uppercase; color:var(--accent); font-weight:650; }
+  h1 { font-size:clamp(1.7rem, 4.4vw, 2.5rem); line-height:1.15; margin:.35rem 0 .8rem; letter-spacing:-.01em; }
+  .lead { font-size:1.1rem; color:var(--ink-2); max-width:44rem; margin:0; }
+  .facts { display:flex; flex-wrap:wrap; gap:8px; margin:22px 0 0; padding:0; list-style:none; }
+  .facts li {
+    background:var(--card); border:1px solid var(--rule); border-radius:99px; padding:5px 13px;
+    font-size:.88rem; color:var(--ink-2);
+  }
+  .facts b { color:var(--ink); font-weight:600; }
+
+  /* índice */
+  nav.toc {
+    display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:8px;
+    margin:8px 0 8px; padding:0; list-style:none; counter-reset:toc;
+  }
+  nav.toc a {
+    display:flex; gap:10px; align-items:baseline; text-decoration:none; color:var(--ink);
+    background:var(--card); border:1px solid var(--rule); border-radius:10px; padding:10px 12px;
+    font-size:.93rem; line-height:1.3;
+  }
+  nav.toc a:hover { border-color:var(--accent); }
+  nav.toc a span { color:var(--ink-3); font-variant-numeric:tabular-nums; font-size:.82rem; }
+
+  /* secciones */
+  .part { margin:46px 0 0; }
+  .part > h2 {
+    font-size:1.45rem; margin:0 0 4px; letter-spacing:-.005em; display:flex; align-items:center; gap:10px;
+  }
+  .part > h2 .tag {
+    font-size:.72rem; letter-spacing:.07em; text-transform:uppercase; font-weight:650;
+    color:var(--accent); background:var(--accent-soft); border-radius:6px; padding:2px 8px;
+  }
+  .part.tests > h2 .tag { color:var(--test); background:var(--test-soft); }
+  .part > p.sub { color:var(--ink-2); margin:0 0 18px; max-width:44rem; }
+
+  .card {
+    background:var(--card); border:1px solid var(--rule); border-radius:14px; padding:20px 22px;
+    box-shadow:var(--shadow); margin:0 0 14px;
+  }
+  .card > :first-child { margin-top:0; }
+  .card > :last-child { margin-bottom:0; }
+
+  /* pasos */
+  .step { position:relative; padding-left:74px; transition:border-color .2s, background .2s; }
+  .step .mark { position:absolute; left:20px; top:18px; }
+  .step .mark input { position:absolute; opacity:0; width:38px; height:38px; margin:0; cursor:pointer; }
+  .step .mark .num {
+    display:grid; place-items:center; width:38px; height:38px; border-radius:50%;
+    background:var(--accent-soft); color:var(--accent); font-weight:700; font-size:1rem;
+    border:2px solid transparent; transition:all .2s; pointer-events:none;
+  }
+  .tests .step .mark .num { background:var(--test-soft); color:var(--test); }
+  .step .mark input:focus-visible + .num { border-color:var(--accent); }
+  .step .mark input:checked + .num { background:var(--ok); color:#fff; font-size:0; }
+  .step .mark input:checked + .num::after { content:"✓"; font-size:1.15rem; }
+  .step.done { border-color:var(--ok); border-color:color-mix(in srgb, var(--ok) 45%, var(--rule)); }
+  .step h3 { font-size:1.14rem; margin:6px 0 4px; line-height:1.3; }
+  .step .why { color:var(--ink-2); margin:0 0 12px; }
+  .step.optional h3::after {
+    content:"si aplica"; font-size:.7rem; letter-spacing:.06em; text-transform:uppercase; font-weight:650;
+    color:var(--ink-3); border:1px solid var(--rule); border-radius:5px; padding:1px 6px; margin-left:10px;
+    vertical-align:3px;
+  }
+
+  ol.do, ul.do { margin:10px 0 12px; padding-left:1.3rem; }
+  ol.do li, ul.do li { margin:5px 0; }
+  .k {
+    display:inline-block; font:600 .82rem/1.4 "Segoe UI", system-ui, sans-serif; padding:0 7px;
+    border:1px solid var(--rule); border-bottom-width:2px; border-radius:5px; background:var(--bg);
+    color:var(--ink); white-space:nowrap;
+  }
+  .ui { font-weight:600; color:var(--ink); }
+  .path { font-family:"Cascadia Mono", Consolas, monospace; font-size:.9em; background:var(--rule-2); padding:1px 5px; border-radius:4px; white-space:nowrap; }
+
+  /* comandos */
+  .cmd { margin:12px 0; border-radius:10px; overflow:hidden; background:var(--code-bg); border:1px solid var(--code-rule); }
+  .cmd .top {
+    display:flex; justify-content:space-between; align-items:center; padding:6px 8px 6px 14px;
+    border-bottom:1px solid var(--code-rule); font-size:.76rem; color:var(--code-dim); letter-spacing:.03em;
+  }
+  .cmd .top button {
+    font:600 .76rem/1 "Segoe UI", system-ui, sans-serif; color:var(--code-ink); background:#ffffff14;
+    border:1px solid #ffffff22; border-radius:6px; padding:6px 10px; cursor:pointer;
+  }
+  .cmd .top button:hover { background:#ffffff24; }
+  .cmd pre { margin:0; padding:13px 15px; overflow-x:auto; color:var(--code-ink); font-size:.88rem; line-height:1.55; }
+  .cmd pre .p { color:var(--code-dim); user-select:none; }
+
+  .expect { margin:10px 0 14px; border:1px dashed var(--rule); border-radius:10px; overflow:hidden; }
+  .expect .top { font-size:.76rem; color:var(--ok); font-weight:650; letter-spacing:.03em; padding:6px 14px; background:var(--ok-soft); }
+  .expect pre { margin:0; padding:11px 15px; overflow-x:auto; font-size:.86rem; color:var(--ink-2); background:var(--card); }
+
+  /* avisos */
+  .note { border-radius:10px; padding:12px 14px 12px 44px; margin:12px 0; position:relative; font-size:.95rem; }
+  .note::before { position:absolute; left:14px; top:11px; font-size:1.05rem; line-height:1.4; }
+  .note b:first-child { display:block; margin-bottom:2px; }
+  .note.info { background:var(--accent-soft); }
+  .note.info::before { content:"ℹ"; color:var(--accent); font-weight:700; }
+  .note.warn { background:var(--hold-soft); }
+  .note.warn::before { content:"⚠"; color:var(--hold); }
+  .note.stop { background:var(--fail-soft); }
+  .note.stop::before { content:"⛔"; font-size:.95rem; }
+  .note.good { background:var(--ok-soft); }
+  .note.good::before { content:"✓"; color:var(--ok); font-weight:700; }
+  .note p { margin:4px 0 0; }
+
+  /* diagrama */
+  figure.diagram { margin:0; }
+  figure.diagram svg { width:100%; height:auto; display:block; }
+  figure.diagram figcaption { font-size:.88rem; color:var(--ink-3); margin-top:8px; }
+  .d-box { fill:var(--card); stroke:var(--rule); stroke-width:1.5; }
+  .d-box.main { stroke:var(--accent); stroke-width:2; }
+  .d-title { fill:var(--ink); font:700 15px "Segoe UI", system-ui, sans-serif; }
+  .d-sub { fill:var(--ink-2); font:13px "Segoe UI", system-ui, sans-serif; }
+  .d-mono { fill:var(--ink-2); font:12px "Cascadia Mono", Consolas, monospace; }
+  .d-line { stroke:var(--ink-3); stroke-width:1.6; fill:none; }
+  .d-ack { stroke:var(--ok); stroke-width:1.6; fill:none; stroke-dasharray:5 4; }
+  .d-lab { fill:var(--ink-2); font:600 12px "Segoe UI", system-ui, sans-serif; }
+  .d-lab.ok { fill:var(--ok); }
+  .d-disk { fill:var(--accent-soft); stroke:var(--accent); stroke-width:1.2; }
+  .d-pc { fill:none; stroke:var(--rule); stroke-width:1.5; stroke-dasharray:6 5; }
+  .d-pclab { fill:var(--ink-3); font:600 11px "Segoe UI", system-ui, sans-serif; letter-spacing:.08em; }
+  .d-halo { paint-order:stroke; stroke:var(--card); stroke-width:5px; stroke-linejoin:round; }
+  .arrow-head { fill:var(--ink-3); }
+  .arrow-ok { fill:var(--ok); }
+
+  /* tablas */
+  .table { width:100%; border-collapse:collapse; font-size:.94rem; }
+  .table th { text-align:left; font-size:.76rem; letter-spacing:.05em; text-transform:uppercase; color:var(--ink-3); font-weight:650; padding:0 10px 8px 0; }
+  .table td { border-top:1px solid var(--rule); padding:10px 10px 10px 0; vertical-align:top; }
+  .table td:first-child { white-space:nowrap; }
+  .table.wrap td:first-child { white-space:normal; width:38%; overflow-wrap:anywhere; }
+  .table.wrap td:first-child code { font-size:.86em; }
+  .scroll { overflow-x:auto; }
+
+  /* estados */
+  .states { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px; margin:12px 0; }
+  .state { border-radius:12px; padding:13px 14px; border:1px solid var(--rule); background:var(--card); }
+  .state .w { font:800 1.25rem/1.1 "Segoe UI", system-ui, sans-serif; letter-spacing:.01em; }
+  .state p { margin:6px 0 0; font-size:.9rem; color:var(--ink-2); }
+  .state.ok { background:var(--ok-soft); border-color:transparent; } .state.ok .w { color:var(--ok); }
+  .state.hold { background:var(--hold-soft); border-color:transparent; } .state.hold .w { color:var(--hold); }
+  .state.silent { background:var(--silent-soft); border-color:transparent; } .state.silent .w { color:var(--silent); }
+  .state.fail { background:var(--fail-soft); border-color:transparent; } .state.fail .w { color:var(--fail); }
+
+  /* glosario */
+  dl.words { display:grid; grid-template-columns:minmax(150px, 13rem) 1fr; gap:8px 18px; margin:6px 0 0; }
+  dl.words dt { font-weight:650; }
+  dl.words dd { margin:0; color:var(--ink-2); }
+  @media (max-width:560px) { dl.words { grid-template-columns:1fr; gap:2px; } dl.words dd { margin-bottom:10px; } }
+
+  .rule {
+    border-left:4px solid var(--accent); padding:4px 0 4px 16px; margin:16px 0 0;
+    font-size:1.05rem; color:var(--ink);
+  }
+
+  .files li { margin:6px 0; }
+  .files code { font-weight:600; }
+
+  footer.end { margin:56px 0 40px; padding-top:18px; border-top:1px solid var(--rule); color:var(--ink-3); font-size:.86rem; }
+
+  @media (max-width:560px) {
+    .card { padding:18px 16px; }
+    .step { padding-left:16px; padding-top:66px; }
+    .step .mark { left:16px; top:16px; }
+    .bar .brand span { display:none; }
+  }
+
+  @media print {
+    .bar, .cmd .top button, nav.toc { display:none !important; }
+    body { background:#fff; color:#000; font-size:11pt; }
+    .card { box-shadow:none; break-inside:avoid; }
+    .cmd { background:#fff; border:1px solid #bbb; }
+    .cmd pre { color:#000; }
+    .cmd .top { color:#555; border-color:#bbb; }
+    .part { break-before:auto; }
+  }
+</style>
+</head>
+<body>
+
+<div class="bar" role="status">
+  <div class="wrap">
+    <div class="brand">Alumia <span>· prueba en Windows</span></div>
+    <div class="meter" aria-hidden="true"><i id="meter"></i></div>
+    <div class="count" id="count">0 de 0</div>
+    <button type="button" id="reset" title="Desmarcar todos los pasos">Reiniciar</button>
+  </div>
+</div>
+
+<div class="wrap">
+
+<header class="hero">
+  <div class="eyebrow">Instrucciones para la prueba</div>
+  <h1>Instala el agente, conéctalo a Timing&nbsp;&amp;&nbsp;Scoring y comprueba que no pierde ninguna pasada</h1>
+  <p class="lead">
+    Gracias por ayudarme con esto. Son pasos cortos, en orden, y cada uno te dice qué
+    debes ver si todo va bien. Marca cada paso al terminarlo: la barra de arriba guarda tu avance
+    aunque cierres la página.
+  </p>
+  <ul class="facts">
+    <li><b>Tiempo:</b> unos 45 minutos, más la carrera de prueba</li>
+    <li><b>Necesitas:</b> permisos de administrador</li>
+    <li><b>Windows:</b> 10 u 11, de 64 bits</li>
+    <li><b>Versión:</b> 23 nov 2026 · dd25f4e</li>
+  </ul>
+</header>
+
+<nav class="toc" aria-label="Contenido">
+  <a href="#que-es"><span>1</span> Qué vas a hacer</a>
+  <a href="#preparar"><span>2</span> Preparar la PC</a>
+  <a href="#instalar"><span>3</span> Instalar y arrancar</a>
+  <a href="#conectar"><span>4</span> Conectar Timing &amp; Scoring</a>
+  <a href="#pruebas"><span>5</span> Las pruebas</a>
+  <a href="#terminar"><span>6</span> Terminar y enviarme todo</a>
+  <a href="#problemas"><span>7</span> Si algo falla</a>
+  <a href="#desinstalar"><span>8</span> Desinstalar</a>
+</nav>
+
+<!-- ============================================================ 1 -->
+<section class="part" id="que-es">
+  <h2><span class="tag">Parte 1</span> Qué vas a hacer</h2>
+  <p class="sub">Primero, cómo encajan las piezas. Con esto, todo lo demás tiene sentido.</p>
+
+  <div class="card">
+    <figure class="diagram">
+      <svg viewBox="0 0 780 300" role="img" aria-label="Timing and Scoring envía las pasadas al agente por el puerto 5000; el agente las guarda en el disco, confirma, y las envía al servidor de prueba.">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="arrow-head"/></marker>
+          <marker id="ahok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="arrow-ok"/></marker>
+        </defs>
+
+        <rect x="2" y="14" width="774" height="272" rx="16" class="d-pc"/>
+        <text x="18" y="36" class="d-pclab">TODO EN ESTA PC</text>
+
+        <!-- Timing & Scoring -->
+        <rect x="14" y="78" width="180" height="104" rx="12" class="d-box"/>
+        <text x="104" y="112" text-anchor="middle" class="d-title">Timing &amp; Scoring</text>
+        <text x="104" y="134" text-anchor="middle" class="d-sub">exportador TCP/IP</text>
+        <text x="104" y="156" text-anchor="middle" class="d-sub">en esta misma PC</text>
+
+        <!-- agente -->
+        <rect x="290" y="62" width="210" height="136" rx="12" class="d-box main"/>
+        <text x="395" y="94" text-anchor="middle" class="d-title">Agente Alumia</text>
+        <text x="395" y="115" text-anchor="middle" class="d-sub">servicio de Windows</text>
+        <rect x="322" y="132" width="146" height="44" rx="8" class="d-disk"/>
+        <text x="395" y="151" text-anchor="middle" class="d-sub">guarda en disco</text>
+        <text x="395" y="168" text-anchor="middle" class="d-mono">outbox.db</text>
+
+        <!-- servidor -->
+        <rect x="560" y="78" width="196" height="104" rx="12" class="d-box"/>
+        <text x="658" y="112" text-anchor="middle" class="d-title">Servidor de prueba</text>
+        <text x="658" y="134" text-anchor="middle" class="d-sub">hace de servidor web</text>
+        <text x="658" y="156" text-anchor="middle" class="d-sub">ventana negra</text>
+
+        <!-- flechas -->
+        <path d="M194,108 L286,108" class="d-line" marker-end="url(#ah)"/>
+        <text x="242" y="100" text-anchor="middle" class="d-lab d-halo">pasadas</text>
+        <text x="242" y="72" text-anchor="middle" class="d-mono d-halo">puerto 5000</text>
+
+        <path d="M288,146 L198,146" class="d-ack" marker-end="url(#ahok)"/>
+        <text x="242" y="166" text-anchor="middle" class="d-lab ok d-halo">«recibida»,</text>
+        <text x="242" y="180" text-anchor="middle" class="d-lab ok d-halo">solo después</text>
+        <text x="242" y="194" text-anchor="middle" class="d-lab ok d-halo">de guardarla</text>
+
+        <path d="M500,130 L556,130" class="d-line" marker-end="url(#ah)"/>
+        <text x="528" y="122" text-anchor="middle" class="d-lab d-halo">envía</text>
+
+        <!-- páginas -->
+        <text x="395" y="230" text-anchor="middle" class="d-sub">Página de estado</text>
+        <text x="395" y="250" text-anchor="middle" class="d-mono">127.0.0.1:8090</text>
+        <text x="658" y="210" text-anchor="middle" class="d-sub">Página de resultados</text>
+        <text x="658" y="230" text-anchor="middle" class="d-mono">127.0.0.1:8099</text>
+        <text x="658" y="250" text-anchor="middle" class="d-mono">…:8099/control</text>
+      </svg>
+      <figcaption>
+        Timing &amp; Scoring se conecta al agente, nunca al revés. El agente guarda cada pasada en el
+        disco, le contesta a Timing &amp; Scoring que la recibió, y después la envía al servidor.
+      </figcaption>
+    </figure>
+
+    <p class="rule">
+      La regla de todo el programa: <b>el agente no confirma ninguna pasada hasta tenerla guardada
+      en el disco.</b> Si algo falla antes, Timing &amp; Scoring la conserva y la vuelve a mandar.
+      Una pasada no se puede volver a pedir: el corredor ya pasó. Las pruebas de la parte 5 ponen a
+      prueba justo eso.
+    </p>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 10px">Palabras que vas a ver</h3>
+    <dl class="words">
+      <dt>Pasada</dt>
+      <dd>Cada vez que un chip cruza un tapete. En las pantallas del agente sale en inglés: <i>passing</i>.</dd>
+      <dt>Punto de control</dt>
+      <dd>Cada lugar donde hay un tapete: salida, un kilómetro, meta. En Timing &amp; Scoring se llama <i>location</i>.</dd>
+      <dt>Exportador</dt>
+      <dd>La parte de Timing &amp; Scoring que manda los datos a otro programa. Usaremos el de tipo TCP/IP.</dd>
+      <dt>Servicio de Windows</dt>
+      <dd>Un programa que Windows arranca solo, sin ventana, aunque nadie haya iniciado sesión. Así funcionará el agente en una carrera real.</dd>
+      <dt>Puerto</dt>
+      <dd>Un número que identifica a qué programa de la PC va una conexión. El agente escucha en el 5000.</dd>
+      <dt>Servidor de prueba</dt>
+      <dd><code>demoserver.exe</code>. Hace el papel del servidor web de Alumia, que en esta prueba no se usa. Guarda todo en memoria, así que su ventana debe quedarse abierta hasta el final.</dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 6px">Qué hay en la carpeta</h3>
+    <ul class="files">
+      <li><code>alumia-relay-agent.exe</code> — el agente, el programa que estamos probando.</li>
+      <li><code>demoserver.exe</code> — el servidor de prueba.</li>
+      <li><code>alumia.toml</code> — la configuración del agente, ya preparada. No hay que cambiarla.</li>
+      <li><code>iniciar-servidor.bat</code> — arranca el servidor de prueba con doble clic.</li>
+      <li><code>agente-en-ventana.bat</code> — solo si no puedes instalar el servicio (ver paso 5).</li>
+      <li><code>instrucciones.html</code> — esta página.</li>
+    </ul>
+    <p style="color:var(--ink-2);margin:10px 0 0">
+      Al funcionar, el agente crea dos cosas más en la misma carpeta: <code>outbox.db</code> (la base
+      de datos, con cada pasada) y <code>relay.log</code> (su registro, línea por línea). Son lo que
+      me vas a enviar al final.
+    </p>
+  </div>
+</section>
+
+<!-- ============================================================ 2 -->
+<section class="part" id="preparar">
+  <h2><span class="tag">Parte 2</span> Preparar la PC</h2>
+  <p class="sub">Hazlo en la PC donde va a correr el agente.</p>
+
+  <div class="card step" data-step="s1">
+    <label class="mark"><input type="checkbox" aria-label="Paso 1 hecho"><span class="num">1</span></label>
+    <h3>Abre una ventana de comandos como administrador</h3>
+    <p class="why">Casi todos los comandos de esta guía la necesitan. Déjala abierta hasta el final.</p>
+    <ol class="do">
+      <li>Presiona la tecla <span class="k">⊞ Windows</span> y escribe <code>cmd</code>.</li>
+      <li>Presiona <span class="k">Ctrl</span> + <span class="k">Shift</span> + <span class="k">Enter</span>
+        (o clic derecho en <span class="ui">Símbolo del sistema</span> → <span class="ui">Ejecutar como administrador</span>).</li>
+      <li>Acepta la pregunta de Windows con <span class="ui">Sí</span>.</li>
+    </ol>
+    <div class="note good"><b>Cómo saber que está bien</b>
+      La barra de título de la ventana dice <span class="ui">Administrador</span>.</div>
+    <div class="note info"><b>Para pegar un comando</b>
+      Usa el botón <span class="ui">Copiar</span> de cada recuadro, haz clic en la ventana negra,
+      presiona <span class="k">Ctrl</span> + <span class="k">V</span> y luego <span class="k">Enter</span>.</div>
+  </div>
+
+  <div class="card step" data-step="s3">
+    <label class="mark"><input type="checkbox" aria-label="Paso 2 hecho"><span class="num">2</span></label>
+    <h3>Desbloquea el .zip y descomprímelo en C:\</h3>
+    <p class="why">
+      Windows marca los archivos que llegan por internet o por correo, y a veces no deja ejecutarlos.
+      Quitar esa marca antes de descomprimir evita avisos después.
+    </p>
+    <ol class="do">
+      <li>Clic derecho en <span class="path">Alumia-prueba-windows.zip</span> → <span class="ui">Propiedades</span>.</li>
+      <li>En la pestaña <span class="ui">General</span>, abajo, marca <span class="ui">Desbloquear</span> → <span class="ui">Aceptar</span>.
+        (Si no aparece esa casilla, no hace falta.)</li>
+      <li>Clic derecho otra vez → <span class="ui">Extraer todo…</span></li>
+      <li>Cambia la ruta que propone por <span class="path">C:\</span> y nada más → <span class="ui">Extraer</span>.
+        Si Windows pide permiso para escribir en <span class="path">C:\</span>, acepta.</li>
+    </ol>
+    <div class="note good"><b>Cómo saber que está bien</b>
+      Existe el archivo <span class="path">C:\Alumia\alumia-relay-agent.exe</span>. Si quedó en
+      <span class="path">C:\Alumia\Alumia\…</span> o en <span class="path">Descargas</span>, mueve la carpeta
+      <span class="path">Alumia</span> para que quede directamente en <span class="path">C:\</span>.</div>
+    <div class="note warn"><b>No la pongas en OneDrive, Dropbox ni en una unidad de red</b>
+      La base de datos se escribe mientras corre, y un programa que la copia a medias puede dañarla.</div>
+  </div>
+
+  <div class="card step" data-step="s4">
+    <label class="mark"><input type="checkbox" aria-label="Paso 3 hecho"><span class="num">3</span></label>
+    <h3>Revisa la configuración</h3>
+    <p class="why">El agente lee su archivo y dice si todo está bien antes de instalar nada.</p>
+    <div class="cmd"><div class="top">Ventana de administrador<button type="button">Copiar</button></div>
+<pre><code>cd C:\Alumia
+alumia-relay-agent.exe validate -config alumia.toml</code></pre></div>
+    <p>Escribe toda la configuración que leyó y termina con esta línea:</p>
+    <div class="expect"><div class="top">La última línea debe ser</div>
+<pre>alumia.toml is valid.</pre></div>
+    <div class="note info">
+      Si en lugar de eso ves una lista de problemas, no sigas: mándame una foto de la ventana.
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 3 -->
+<section class="part" id="instalar">
+  <h2><span class="tag">Parte 3</span> Instalar y arrancar</h2>
+  <p class="sub">Primero el servidor de prueba, después el agente, porque el agente le envía todo al servidor.</p>
+
+  <div class="card step" data-step="s5">
+    <label class="mark"><input type="checkbox" aria-label="Paso 4 hecho"><span class="num">4</span></label>
+    <h3>Arranca el servidor de prueba</h3>
+    <p class="why">Hace de servidor web de Alumia y muestra una página de resultados.</p>
+    <ol class="do">
+      <li>Abre la carpeta <span class="path">C:\Alumia</span> en el Explorador.</li>
+      <li>Doble clic en <span class="path">iniciar-servidor.bat</span>. Se abre una ventana negra.</li>
+      <li>Abre en el navegador <a href="http://127.0.0.1:8099/" target="_blank" rel="noopener"><code>http://127.0.0.1:8099/</code></a>.
+        Debe salir la página de resultados, todavía vacía.</li>
+    </ol>
+    <div class="note stop"><b>No cierres esa ventana negra hasta el final de la prueba</b>
+      El servidor de prueba guarda todo en memoria. Si la cierras, pierde lo que recibió y la
+      comparación final (paso&nbsp;E) sale mal aunque el agente haya hecho todo bien.</div>
+    <div class="note info"><b>Si Windows dice «Windows protegió su PC»</b>
+      Haz clic en <span class="ui">Más información</span> → <span class="ui">Ejecutar de todas formas</span>.
+      El programa no está firmado digitalmente, por eso avisa.</div>
+    <details>
+      <summary style="cursor:pointer;font-weight:600">Opcional: que la página muestre tus puntos de control</summary>
+      <p>
+        La página de resultados tiene una columna por punto de control. Ahora espera dos, llamados
+        <code>SALIDA</code> y <code>META</code>. Si en Timing &amp; Scoring se llaman de otra forma,
+        las columnas salen vacías. Eso no afecta para nada a la prueba, pero si lo quieres arreglar:
+      </p>
+      <ol class="do">
+        <li>Clic derecho en <span class="path">iniciar-servidor.bat</span> → <span class="ui">Editar</span>
+          (en Windows 11: <span class="ui">Mostrar más opciones</span> → <span class="ui">Editar</span>).</li>
+        <li>Cambia la línea <code>set PUNTOS=SALIDA,META</code> por tus nombres, en el orden del recorrido,
+          separados por comas y escritos exactamente igual, con las mismas mayúsculas.</li>
+        <li>Guarda, cierra la ventana negra y vuelve a hacer doble clic en el .bat.</li>
+      </ol>
+    </details>
+  </div>
+
+  <div class="card step" data-step="s6">
+    <label class="mark"><input type="checkbox" aria-label="Paso 5 hecho"><span class="num">5</span></label>
+    <h3>Instala el agente como servicio y arráncalo</h3>
+    <p class="why">Así Windows lo mantiene funcionando solo, sin ventana, como en una carrera de verdad.</p>
+    <div class="cmd"><div class="top">Ventana de administrador<button type="button">Copiar</button></div>
+<pre><code>cd C:\Alumia
+alumia-relay-agent.exe service install -config alumia.toml
+alumia-relay-agent.exe service start
+alumia-relay-agent.exe service status</code></pre></div>
+    <div class="expect"><div class="top">Debe responder</div>
+<pre>registering AlumiaRelayAgent with config C:\Alumia\alumia.toml
+AlumiaRelayAgent installed
+start it with:  alumia-relay-agent service start
+AlumiaRelayAgent started
+AlumiaRelayAgent: running</pre></div>
+    <div class="note warn"><b>Lee la ruta de la primera línea</b>
+      Tiene que ser <span class="path">C:\Alumia\alumia.toml</span>. Una ruta equivocada es la forma
+      típica en que falla un servicio, y no falla al instalar sino al arrancar.</div>
+    <div class="note info"><b>Si Windows no te deja usar permisos de administrador</b>
+      Sáltate este paso y haz doble clic en <span class="path">agente-en-ventana.bat</span>: corre el
+      mismo agente en una ventana. No la cierres. En ese caso, salta también las pruebas F y G.</div>
+  </div>
+
+  <div class="card step" data-step="s7">
+    <label class="mark"><input type="checkbox" aria-label="Paso 6 hecho"><span class="num">6</span></label>
+    <h3>Abre la página de estado del agente</h3>
+    <p class="why">
+      Es la pantalla que vería la persona en la mesa de cronometraje. Déjala abierta en una pestaña
+      durante toda la prueba: se actualiza sola cada dos segundos.
+    </p>
+    <ol class="do">
+      <li>Abre <a href="http://127.0.0.1:8090/" target="_blank" rel="noopener"><code>http://127.0.0.1:8090/</code></a>.</li>
+      <li>Debe mostrar en grande <b style="color:var(--ok)">OK</b>, debajo
+        <code>listening. Nothing has connected yet.</code> («escuchando; nadie se ha conectado
+        todavía») y el nombre <code>prueba-windows</code>.</li>
+    </ol>
+
+    <p style="margin-top:16px"><b>La palabra grande</b> es lo único que hay que vigilar. Puede ser una de estas cuatro:</p>
+    <div class="states">
+      <div class="state ok"><div class="w">OK</div><p>Las pasadas llegan y salen hacia el servidor. No hay que hacer nada.</p></div>
+      <div class="state hold"><div class="w">HOLDING</div><p>Llegan y se guardan, pero no salen hacia el servidor. Están a salvo en esta PC y saldrán solas cuando el servidor responda.</p></div>
+      <div class="state silent"><div class="w">SILENT</div><p>No llega nada desde hace cinco minutos. Normal antes de la salida; en carrera, revisa Timing &amp; Scoring.</p></div>
+      <div class="state fail"><div class="w">FAILING</div><p>Llegan pasadas y no se pueden guardar. Es el único estado grave. Avísame.</p></div>
+    </div>
+
+    <p style="margin-top:16px"><b>Las filas de abajo</b>, en español:</p>
+    <div class="scroll">
+    <table class="table">
+      <thead><tr><th>En la página</th><th>Qué significa</th></tr></thead>
+      <tbody>
+        <tr><td><code>Exporters connected</code></td><td>Cuántos exportadores de Timing &amp; Scoring están conectados. En esta prueba, 1.</td></tr>
+        <tr><td><code>Passings stored</code></td><td>Pasadas nuevas guardadas desde que arrancó el agente.</td></tr>
+        <tr><td><code>Already held</code></td><td>Pasadas que llegaron repetidas y que ya estaban guardadas. Solo aparece si pasa. No es un error: se guardan una sola vez.</td></tr>
+        <tr><td><code>Sent to the server</code></td><td>Pasadas que el servidor ya aceptó.</td></tr>
+        <tr><td><code>Waiting to be sent</code></td><td>Pasadas guardadas que todavía no salen. Debe volver a 0.</td></tr>
+        <tr><td><code>Stuck, needs a person</code></td><td>Pasadas que el servidor rechazó. En esta prueba debe ser 0 siempre.</td></tr>
+        <tr><td><code>Running for</code></td><td>Cuánto tiempo lleva el agente funcionando sin reiniciarse.</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 4 -->
+<section class="part" id="conectar">
+  <h2><span class="tag">Parte 4</span> Conectar Timing &amp; Scoring</h2>
+  <p class="sub">El agente ya está escuchando. Ahora le decimos a Timing &amp; Scoring dónde está.</p>
+
+  <div class="card step" data-step="s9">
+    <label class="mark"><input type="checkbox" aria-label="Paso 7 hecho"><span class="num">7</span></label>
+    <h3>Agrega el exportador TCP/IP en Timing &amp; Scoring</h3>
+    <p class="why">
+      Así lo describe el manual de Timing &amp; Scoring versión 2.15. Los nombres de los botones
+      pueden cambiar un poco según tu versión.
+    </p>
+    <ol class="do">
+      <li>En tu evento, haz clic en <span class="ui">Add exporter</span> y elige el mosaico
+        <span class="ui">TCP/IP Export</span>.</li>
+      <li>En el recuadro del exportador, marca <span class="ui">Enable link</span>.</li>
+      <li>Marca las casillas de <b>todos</b> los puntos de control.</li>
+      <li>Abre los ajustes del exportador y escribe:
+        <ul>
+          <li><b>IP:</b> <code>127.0.0.1</code> (quiere decir «esta misma PC»)</li>
+          <li><b>Puerto:</b> <code>5000</code></li>
+        </ul>
+      </li>
+      <li>Marca <span class="ui">Send ping</span> y acepta.</li>
+    </ol>
+    <div class="note warn"><b>No olvides «Send ping»</b>
+      Con esa casilla, Timing &amp; Scoring manda un aviso cada pocos segundos aunque no haya
+      pasadas. Sin ella, si pasan tres minutos sin nada, el agente da la conexión por muerta y la
+      cierra. Así está hecho a propósito, pero en la prueba solo nos estorbaría.</div>
+    <div class="note info"><b>Si puedes, pon un acento o una ñ en un punto de control</b>
+      Por ejemplo, renombra uno a <code>Línea de meta</code> o <code>Montaña</code>. Quiero ver
+      cómo llegan los acentos desde Timing &amp; Scoring: en septiembre todos los nombres eran sin
+      acentos, así que todavía no lo sabemos.</div>
+  </div>
+
+  <div class="card step" data-step="s10">
+    <label class="mark"><input type="checkbox" aria-label="Paso 8 hecho"><span class="num">8</span></label>
+    <h3>Comprueba que se conectó</h3>
+    <p class="why">Mira la página de estado (<code>127.0.0.1:8090</code>). En unos segundos debe cambiar.</p>
+    <div class="note good"><b>Cómo saber que está bien</b>
+      <code>Exporters connected</code> pasa a <b>1</b> y la línea de debajo de OK dice
+      <code>connected, waiting for the first passing.</code> («conectado, esperando la primera pasada»).</div>
+    <p>Si sigue en 0 después de un minuto, mira <a href="#problemas">Si algo falla</a>.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 5 -->
+<section class="part tests" id="pruebas">
+  <h2><span class="tag">Parte 5</span> Las pruebas</h2>
+  <p class="sub">
+    En este orden. Para A, C y D hace falta que lleguen pasadas: chips de verdad cruzando un tapete,
+    o una carrera guardada que Timing &amp; Scoring vuelva a mandar. Lo ideal: unos cientos de
+    pasadas y más de un punto de control. En cada prueba, anota lo que veas en la página de estado
+    (una foto de la pantalla basta).
+  </p>
+
+  <div class="card step" data-step="tA">
+    <label class="mark"><input type="checkbox" aria-label="Prueba A hecha"><span class="num">A</span></label>
+    <h3>Una carrera normal</h3>
+    <p class="why">La base: que todo llegue y salga sin hacer nada raro.</p>
+    <ol class="do">
+      <li>Manda pasadas desde Timing &amp; Scoring durante unos minutos.</li>
+      <li>Mira la página de estado y la de resultados (<code>127.0.0.1:8099</code>).</li>
+      <li>Al terminar, anota cuántas pasadas muestra Timing &amp; Scoring, y cuántas dice el agente
+        en <code>Passings stored</code> y en <code>Sent to the server</code>.</li>
+    </ol>
+    <div class="note good"><b>Debes ver</b>
+      OK todo el tiempo, con <code>passings are arriving and reaching the server.</code> («las
+      pasadas llegan y salen hacia el servidor»). <code>Passings stored</code> sube,
+      <code>Waiting to be sent</code> vuelve a 0, y los corredores aparecen en la página de resultados.</div>
+    <div class="note info">Los nombres de los corredores en la página de resultados son inventados.
+      Es normal: el servidor de prueba no tiene la lista de inscritos.</div>
+  </div>
+
+  <div class="card step optional" data-step="tB">
+    <label class="mark"><input type="checkbox" aria-label="Prueba B hecha"><span class="num">B</span></label>
+    <h3>La misma carrera otra vez</h3>
+    <p class="why">
+      Solo si en A mandaste una carrera guardada. Mándala otra vez, igual. El agente debe darse cuenta de
+      que ya tiene esas pasadas y no guardarlas dos veces. Esto nunca se ha probado con Timing &amp;
+      Scoring de verdad.
+    </p>
+    <div class="note good"><b>Debes ver</b>
+      <code>Passings stored</code> <b>no sube</b>, y aparece <code>Already held</code>, que sube
+      tanto como pasadas mandaste.</div>
+    <div class="note warn">Si <code>Passings stored</code> sube, anótalo con los números de antes y de
+      después: quiere decir que el agente no reconoció pasadas que ya tenía. Sigue con la prueba
+      siguiente de todos modos.</div>
+  </div>
+
+  <div class="card step" data-step="tC">
+    <label class="mark"><input type="checkbox" aria-label="Prueba C hecha"><span class="num">C</span></label>
+    <h3>Se cae la conexión con el servidor</h3>
+    <p class="why">Como si se fuera el internet de la sede a media carrera. Las pasadas no deben perderse.</p>
+    <ol class="do">
+      <li>Abre <a href="http://127.0.0.1:8099/control" target="_blank" rel="noopener"><code>http://127.0.0.1:8099/control</code></a>
+        y haz clic en <span class="ui">Cut the connection</span> («cortar la conexión»).
+        La página dice <code>unreachable</code>.</li>
+      <li>Haz que lleguen pasadas nuevas durante <b>un minuto</b>: chips en el tapete, u otra carrera
+        guardada, distinta de la de A.</li>
+      <li>Mira la página de estado.</li>
+      <li>Vuelve a <code>/control</code> y haz clic en <span class="ui">Restore the connection</span>
+        («restablecer la conexión»).</li>
+    </ol>
+    <div class="note warn"><b>Durante el corte debes ver</b>
+      En unos 20 segundos, la palabra cambia a <b style="color:var(--hold)">HOLDING</b>.
+      <code>Waiting to be sent</code> sube con cada pasada nueva, y la página de resultados se queda quieta.</div>
+    <div class="note good"><b>Al restablecerla debes ver</b>
+      En unos segundos vuelve <b style="color:var(--ok)">OK</b>, <code>Waiting to be sent</code> baja
+      a 0, y la página de resultados se pone al día de golpe.</div>
+  </div>
+
+  <div class="card step" data-step="tD">
+    <label class="mark"><input type="checkbox" aria-label="Prueba D hecha"><span class="num">D</span></label>
+    <h3>Se detiene el agente a media carrera</h3>
+    <p class="why">
+      Mientras el agente está detenido, nadie confirma las pasadas, así que Timing &amp; Scoring
+      debe guardarlas y mandarlas al volver.
+    </p>
+    <ol class="do">
+      <li>Con pasadas llegando, detén el agente:
+        <div class="cmd"><div class="top">Ventana de administrador<button type="button">Copiar</button></div>
+<pre><code>alumia-relay-agent.exe service stop</code></pre></div>
+        La página de estado deja de responder. Es normal: el agente está apagado.</li>
+      <li>Deja que sigan llegando pasadas nuevas durante <b>un minuto</b>.
+        Fíjate si Timing &amp; Scoring muestra algún error en el exportador.</li>
+      <li>Vuelve a arrancarlo:
+        <div class="cmd"><div class="top">Ventana de administrador<button type="button">Copiar</button></div>
+<pre><code>alumia-relay-agent.exe service start</code></pre></div></li>
+      <li>Recarga la página de estado.</li>
+    </ol>
+    <div class="note good"><b>Debes ver</b>
+      Timing &amp; Scoring se vuelve a conectar solo (<code>Exporters connected</code> en 1), llegan
+      las pasadas del minuto en que el agente estuvo apagado, y <code>Waiting to be sent</code>
+      vuelve a 0. Puede aparecer <code>Already held</code>: son pasadas que Timing &amp; Scoring
+      repitió por si acaso. Está bien.</div>
+    <div class="note info">Anota cuánto tardó Timing &amp; Scoring en reconectarse y qué mensajes
+      mostró mientras el agente estaba apagado.</div>
+  </div>
+
+  <div class="card step" data-step="tE">
+    <label class="mark"><input type="checkbox" aria-label="Prueba E hecha"><span class="num">E</span></label>
+    <h3>Compara los dos lados</h3>
+    <p class="why">
+      La prueba más importante. Compara una por una las pasadas que tiene el agente con las que
+      tiene el servidor. No cuenta: compara cada pasada. Hazla <b>antes</b> de cerrar la ventana del
+      servidor de prueba.
+    </p>
+    <div class="cmd"><div class="top">Ventana de administrador<button type="button">Copiar</button></div>
+<pre><code>cd C:\Alumia
+alumia-relay-agent.exe reconcile -config alumia.toml -since 24h &gt; comparacion.txt
+type comparacion.txt</code></pre></div>
+    <div class="expect"><div class="top">Debe decir algo así (con tus números)</div>
+<pre>prueba-windows, over the last 24h0m0s
+
+  in this agent's outbox   1234
+  at the server            1234
+
+  the same 1234 passings, by identity. Nothing is missing.</pre></div>
+    <div class="note warn">Si dice otra cosa, no repitas nada ni intentes arreglarlo: el archivo
+      <code>comparacion.txt</code> se queda en la carpeta y me lo mandas tal cual.</div>
+  </div>
+
+  <div class="card step" data-step="tF">
+    <label class="mark"><input type="checkbox" aria-label="Prueba F hecha"><span class="num">F</span></label>
+    <h3>Cierra sesión de Windows, dos veces</h3>
+    <p class="why">
+      Un servicio debe seguir funcionando cuando alguien cierra sesión. Hay una duda concreta
+      sobre qué pasa la <b>segunda</b> vez, por eso son dos. Al cerrar sesión se cierran tus
+      ventanas, el servidor de prueba y Timing &amp; Scoring incluidos. Por eso esta prueba va
+      después de E.
+    </p>
+    <ol class="do">
+      <li>Antes de empezar, anota lo que dice <code>Running for</code> en la página de estado y la hora.</li>
+      <li>Menú Inicio → tu usuario → <span class="ui">Cerrar sesión</span>. Vuelve a entrar.</li>
+      <li>Otra vez: <span class="ui">Cerrar sesión</span> y vuelve a entrar.</li>
+      <li>Abre una ventana de administrador (paso 1) y escribe:
+        <div class="cmd"><div class="top">Ventana de administrador<button type="button">Copiar</button></div>
+<pre><code>C:\Alumia\alumia-relay-agent.exe service status</code></pre></div></li>
+      <li>Abre otra vez la página de estado.</li>
+    </ol>
+    <div class="note good"><b>Debes ver</b>
+      <code>AlumiaRelayAgent: running</code>, la página responde, y <code>Running for</code> sigue
+      contando desde antes. Si se reinició, empieza otra vez desde poco. Anota qué viste en cada
+      una de las dos veces.</div>
+  </div>
+
+  <div class="card step" data-step="tG">
+    <label class="mark"><input type="checkbox" aria-label="Prueba G hecha"><span class="num">G</span></label>
+    <h3>Reinicia la PC</h3>
+    <p class="why">El servicio debe arrancar solo al encender la PC, sin que nadie inicie sesión ni haga nada.</p>
+    <ol class="do">
+      <li>Reinicia Windows normalmente.</li>
+      <li>Al volver, abre una ventana de administrador y repite el comando de la prueba F.</li>
+      <li>Abre la página de estado.</li>
+    </ol>
+    <div class="note good"><b>Debes ver</b>
+      <code>AlumiaRelayAgent: running</code>, la página en OK, y <code>Running for</code> con los
+      minutos que lleva encendida la PC.</div>
+  </div>
+</section>
+
+<!-- ============================================================ 6 -->
+<section class="part" id="terminar">
+  <h2><span class="tag">Parte 6</span> Terminar y enviarme todo</h2>
+  <p class="sub">Con esto ya puedo revisar todo con calma.</p>
+
+  <div class="card step" data-step="e1">
+    <label class="mark"><input type="checkbox" aria-label="Paso hecho"><span class="num">9</span></label>
+    <h3>Guarda lo que registró Windows</h3>
+    <p class="why">
+      Windows anota cuándo arrancó y se detuvo el servicio. Sirve sobre todo para las pruebas F y G.
+      Cada comando es una sola línea; pégalos de uno en uno.
+    </p>
+    <div class="cmd"><div class="top">Ventana de administrador<button type="button">Copiar</button></div>
+<pre><code>powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='AlumiaRelayAgent'} -MaxEvents 100 | Format-List TimeCreated,Id,Message" &gt; C:\Alumia\eventos-agente.txt</code></pre></div>
+    <div class="cmd"><div class="top">Ventana de administrador<button type="button">Copiar</button></div>
+<pre><code>powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} -MaxEvents 500 | Where-Object Message -match 'Alumia' | Format-List TimeCreated,Id,Message" &gt; C:\Alumia\eventos-sistema.txt</code></pre></div>
+    <p style="color:var(--ink-2)">No escriben nada en pantalla: crean dos archivos .txt en <span class="path">C:\Alumia</span>.</p>
+  </div>
+
+  <div class="card step" data-step="e2">
+    <label class="mark"><input type="checkbox" aria-label="Paso hecho"><span class="num">10</span></label>
+    <h3>Detén el agente y mándame la carpeta</h3>
+    <p class="why">Detenerlo primero hace que la base de datos quede completa en un solo archivo.</p>
+    <div class="cmd"><div class="top">Ventana de administrador<button type="button">Copiar</button></div>
+<pre><code>C:\Alumia\alumia-relay-agent.exe service stop</code></pre></div>
+    <ol class="do">
+      <li>En el Explorador, clic derecho en la carpeta <span class="path">C:\Alumia</span> →
+        <span class="ui">Enviar a</span> → <span class="ui">Carpeta comprimida (en zip)</span>
+        (en Windows 11: <span class="ui">Comprimir en archivo ZIP</span>).</li>
+      <li>Mándame ese .zip. Lo importante de adentro: <code>outbox.db</code>, <code>relay.log</code>
+        (y cualquier <code>relay-….log</code>), <code>comparacion.txt</code> y los dos <code>eventos-….txt</code>.</li>
+    </ol>
+    <div class="note info"><b>Cuéntame también</b>
+      <ul class="do" style="margin-bottom:0">
+        <li>La versión de Windows y la de Timing &amp; Scoring.</li>
+        <li>Cómo mandaste las pasadas (chips o carrera guardada) y cuántas mostraba Timing &amp; Scoring en cada prueba.</li>
+        <li>Los nombres exactos de los puntos de control, incluido el que tenga acento.</li>
+        <li>Lo que anotaste en B, D, F y G, y las fotos de pantalla que hayas tomado.</li>
+        <li>Cualquier cosa de estas instrucciones que te haya confundido.</li>
+      </ul>
+    </div>
+    <div class="note warn">Si quieres seguir usando el agente después, arráncalo otra vez con
+      <code>service start</code>. Si ya no, ve a <a href="#desinstalar">Desinstalar</a>.</div>
+  </div>
+</section>
+
+<!-- ============================================================ 7 -->
+<section class="part" id="problemas">
+  <h2><span class="tag">Parte 7</span> Si algo falla</h2>
+  <p class="sub">Busca lo que ves en la columna de la izquierda. Si no está, mándame una foto de la pantalla.</p>
+  <div class="card scroll">
+    <table class="table wrap">
+      <thead><tr><th>Lo que ves</th><th>Qué es y qué hacer</th></tr></thead>
+      <tbody>
+        <tr><td><code>connecting to the Service Control Manager (this needs an elevated prompt)</code></td>
+            <td>La ventana no es de administrador. Ciérrala y abre otra como en el paso 1.</td></tr>
+        <tr><td><code>AlumiaRelayAgent is already installed</code></td>
+            <td>Ya hay un servicio instalado de antes. Quítalo con <code>alumia-relay-agent.exe service stop</code> y después <code>alumia-relay-agent.exe service remove</code>, y repite el paso 5.</td></tr>
+        <tr><td><code>"alumia-relay-agent.exe" no se reconoce como un comando…</code></td>
+            <td>La ventana no está en la carpeta. Escribe <code>cd C:\Alumia</code> y repite. Si sigue, revisa el paso 2: la carpeta tiene que ser <span class="path">C:\Alumia</span>.</td></tr>
+        <tr><td><code>service start</code> dice <code>started</code>, pero <code>service status</code> dice <code>stopped</code></td>
+            <td>El agente arrancó y se detuvo. El motivo está en el registro de Windows: ejecuta el primer comando del paso 9, abre <span class="path">C:\Alumia\eventos-agente.txt</span> y mándame lo que diga. Casi siempre es que otro programa ya usa el puerto 5000; para verlo: <code>netstat -ano | findstr :5000</code>. Windows lo vuelve a intentar solo cada pocos minutos.</td></tr>
+        <tr><td>La página de estado no abre</td>
+            <td>Comprueba <code>service status</code>. Si dice <code>running</code>, espera unos segundos y recarga.</td></tr>
+        <tr><td><code>Exporters connected</code> sigue en 0</td>
+            <td>Revisa en Timing &amp; Scoring que la IP sea <code>127.0.0.1</code>, el puerto <code>5000</code> y que <span class="ui">Enable link</span> esté marcado. Comprueba que el agente escucha: <code>netstat -an | findstr :5000</code> debe mostrar <code>127.0.0.1:5000 … LISTENING</code>.</td></tr>
+        <tr><td><b style="color:var(--hold)">HOLDING</b> sin haber cortado nada</td>
+            <td>La ventana del servidor de prueba se cerró (vuelve a abrirla con el paso 4), o el corte de la prueba C sigue activo: en <code>/control</code> debe decir <code>answering</code>. Las pasadas están a salvo y saldrán solas.</td></tr>
+        <tr><td><b style="color:var(--fail)">FAILING</b></td>
+            <td>El agente no puede guardar en el disco. Detén la prueba y mándame <code>relay.log</code>. Revisa que el disco no esté lleno.</td></tr>
+        <tr><td><code>Stuck, needs a person</code> mayor que 0</td>
+            <td>El servidor rechazó pasadas. Con el servidor de prueba no debería pasar: anótalo y avísame.</td></tr>
+        <tr><td>Columnas vacías en la página de resultados</td>
+            <td>Los nombres de los puntos de control no coinciden con los del .bat (paso 4, opcional). No afecta a la prueba.</td></tr>
+        <tr><td>El antivirus borra o bloquea un .exe</td>
+            <td>Los programas no están firmados digitalmente. Permite la carpeta <span class="path">C:\Alumia</span> en el antivirus, o avísame.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============================================================ 8 -->
+<section class="part" id="desinstalar">
+  <h2><span class="tag">Parte 8</span> Desinstalar</h2>
+  <p class="sub">Cuando ya me hayas mandado los archivos y no lo necesites más.</p>
+  <div class="card">
+    <div class="cmd"><div class="top">Ventana de administrador<button type="button">Copiar</button></div>
+<pre><code>cd C:\Alumia
+alumia-relay-agent.exe service stop
+alumia-relay-agent.exe service remove</code></pre></div>
+    <p>
+      Después borra la carpeta <span class="path">C:\Alumia</span> y, en Timing &amp; Scoring, el exportador
+      TCP/IP.
+    </p>
+  </div>
+</section>
+
+<footer class="end">
+  Agente Alumia · versión del 23 de noviembre de 2026 (dd25f4e). Esta página funciona sin internet:
+  puedes abrirla directamente desde la carpeta.
+</footer>
+
+</div>
+
+<script>
+(function () {
+  // Copiar comandos.
+  document.querySelectorAll('.cmd .top button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var text = btn.closest('.cmd').querySelector('code').innerText.replace(/\s+$/, '');
+      var done = function () {
+        btn.textContent = 'Copiado ✓';
+        setTimeout(function () { btn.textContent = 'Copiar'; }, 1600);
+      };
+      var fallback = function () {
+        var t = document.createElement('textarea');
+        t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+        document.body.appendChild(t); t.select();
+        try { document.execCommand('copy'); done(); } catch (e) { btn.textContent = 'Selecciona y copia'; }
+        t.remove();
+      };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done, fallback);
+      } else {
+        fallback();
+      }
+    });
+  });
+
+  // Avance, guardado en este navegador si se puede.
+  var KEY = 'alumia-prueba-windows-1';
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { saved = {}; }
+
+  var steps = Array.prototype.slice.call(document.querySelectorAll('.step'));
+  var meter = document.getElementById('meter');
+  var count = document.getElementById('count');
+
+  function paint() {
+    var n = 0;
+    steps.forEach(function (s) {
+      var on = s.querySelector('input[type=checkbox]').checked;
+      s.classList.toggle('done', on);
+      if (on) n++;
+    });
+    meter.style.width = (steps.length ? (100 * n / steps.length) : 0) + '%';
+    count.textContent = n + ' de ' + steps.length;
+  }
+
+  steps.forEach(function (s) {
+    var box = s.querySelector('input[type=checkbox]');
+    var id = s.getAttribute('data-step');
+    box.checked = !!saved[id];
+    box.addEventListener('change', function () {
+      saved[id] = box.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {}
+      paint();
+    });
+  });
+
+  document.getElementById('reset').addEventListener('click', function () {
+    steps.forEach(function (s) { s.querySelector('input[type=checkbox]').checked = false; });
+    saved = {};
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    paint();
+  });
+
+  paint();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+# Configuración del agente para la prueba en Windows con Timing & Scoring.
+#
+# No hace falta cambiar nada. Copia la carpeta entera a C:\Alumia: las rutas
+# de abajo se leen desde la carpeta de este archivo, así que la base de datos y
+# el registro quedan junto a él.
+#
+# No es una plantilla para una carrera de verdad. Para eso está
+# alumia.example.toml y la guía de instalación en Windows del proyecto.
+
+agent_id = "prueba-windows"
+
+[[source]]
+name = "timing-scoring"
+# Solo esta PC: Timing & Scoring corre en la misma máquina que el agente, así
+# que nadie más de la red puede conectarse, y Windows no pregunta por el
+# firewall. El exportador TCP/IP de T&S debe apuntar a 127.0.0.1, puerto 5000.
+# Si algún día T&S está en otra PC, esto pasa a ser "0.0.0.0:5000" y hay que
+# abrir el puerto en el firewall.
+listen = "127.0.0.1:5000"
+
+[store]
+path = "outbox.db"
+
+[upload]
+# El servidor de prueba, en esta misma PC. El agente solo acepta http sin
+# cifrar hacia la propia máquina, por eso el servidor de prueba corre aquí.
+endpoint = "http://127.0.0.1:8099/v1/passings"
+
+# La clave va en este archivo porque un servicio de Windows no ve las variables
+# de entorno de quien lo instaló. Debe ser la misma que en iniciar-servidor.bat.
+api_key = "prueba-windows"
+
+# Reintentos rápidos. En la prueba del corte de conexión, al restablecerla, las
+# pasadas pendientes salen en segundos y no al cabo de un minuto.
+retry_min = "500ms"
+retry_max = "5s"
+
+[status]
+listen = "127.0.0.1:8090"
+
+[log]
+# debug, y a propósito: así el agente registra cada mensaje tal como llegó de
+# Timing & Scoring, antes de interpretarlo. Es lo que queremos estudiar después
+# de la prueba. En una carrera real se usa "info".
+file = "relay.log"
+level = "debug"
